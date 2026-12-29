@@ -20,7 +20,7 @@ use codec::{
     draw_base64_config, draw_base64_file_dropzone, draw_base64_header, draw_base64_preview,
     draw_mode_menu,
 };
-use compare::{draw_compare_header, draw_compare_toolbar};
+use compare::{draw_compare_header, draw_compare_tab_menu, draw_compare_toolbar};
 use json_formatter::{
     draw_json_header, draw_json_query, draw_json_tree, draw_send_menu, draw_tool_tabs,
 };
@@ -85,6 +85,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.toolkit_page() == Some(ToolId::JsonFormatter) && app.toolkit.json_tab_menu.is_some() {
         draw_json_tab_menu(app, frame);
+    }
+    if app.toolkit_page() == Some(ToolId::TextCompare) && app.toolkit.compare_tab_menu.is_some() {
+        draw_compare_tab_menu(app, frame);
     }
     if app.toolkit.send_open {
         draw_send_menu(app, frame);

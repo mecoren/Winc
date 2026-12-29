@@ -235,8 +235,35 @@ impl App {
         }
     }
 
-    /// 拖放文件到 Base64 左区：文件类编码接受文件并立即编码，返回是否已处理。
+    /// 拖放文件到工具页：文本比较按落点窗格装入 A/B 侧；Base64 文件编码读取并立即编码。
+    /// 返回是否已处理。
     pub(crate) fn toolkit_drop_file(&mut self, path: &Path, x: f32, y: f32) -> bool {
+        if self.toolkit_page() == Some(ToolId::TextCompare) {
+            let side = if self
+                .toolkit_tool_pane_rect(ToolId::TextCompare, self.toolkit.compare.input, true)
+                .is_some_and(|rect| rect.contains(x, y))
+            {
+                Some(true)
+            } else if self
+                .toolkit_tool_pane_rect(ToolId::TextCompare, self.toolkit.compare.output, false)
+                .is_some_and(|rect| rect.contains(x, y))
+            {
+                Some(false)
+            } else {
+                None
+            };
+            let Some(original) = side else {
+                return false;
+            };
+            if let Ok(text) = read_text_for_compare(path) {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                self.compare_set_side(original, &text, name.as_deref());
+                self.request_redraw();
+            }
+            return true;
+        }
         if self.toolkit_page() != Some(ToolId::Base64Codec) || !self.base64_is_file_encode() {
             return false;
         }
@@ -319,6 +346,16 @@ impl App {
             name: name.into_boxed_str(),
         });
     }
+}
+
+/// 读取拖放到文本比较面板的文本文件（非 UTF-8 时按 UTF-8 有损解码）。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：工具箱的文件来自本机文件对话框或拖放"
+)]
+fn read_text_for_compare(path: &Path) -> Result<String, std::io::Error> {
+    let bytes = std::fs::read(path)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// 把 UTF-8 字节偏移换算为 1 基的 `(行, 列)`。

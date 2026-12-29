@@ -61,6 +61,30 @@ impl App {
                 }
             }
         }
+        if self.tools_enabled() && self.toolkit.active == Some(ToolId::TextCompare) {
+            let revision = |id: Option<DocumentId>| {
+                id.and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+                    .map_or(0, |doc| doc.revision)
+            };
+            let revisions = (
+                revision(self.toolkit.compare.input),
+                revision(self.toolkit.compare.output),
+            );
+            if self.toolkit.compare_seen_revisions != Some(revisions) {
+                self.toolkit.compare_seen_revisions = Some(revisions);
+                self.compare_sync_active_content();
+                self.toolkit.compare_auto_due = Some(now + super::compare_docs::COMPARE_AUTO_DELAY);
+                super::prefs::schedule_save(self);
+            }
+            if let Some(due) = self.toolkit.compare_auto_due {
+                if now >= due {
+                    self.toolkit.compare_auto_due = None;
+                    self.toolkit_compare_refresh();
+                } else {
+                    wake = Some(wake.map_or(due, |current| current.min(due)));
+                }
+            }
+        }
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);

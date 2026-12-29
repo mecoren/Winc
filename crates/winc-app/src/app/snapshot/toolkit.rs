@@ -1551,6 +1551,223 @@ fn base64_modes_and_status_report() {
 }
 
 #[test]
+fn text_compare_document_tabs_options_and_persistence() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(prefs.clone());
+    open_tool(&mut app, ToolId::TextCompare);
+    assert_eq!(app.toolkit.compare_docs.len(), 1);
+    assert_eq!(app.toolkit.compare_docs[0].title, "compare-1");
+    assert!(
+        app.toolkit.compare_options.ignore_whitespace,
+        "默认忽略行尾空白差异"
+    );
+    for hit in [
+        ToolkitHit::CompareDocTab(0),
+        ToolkitHit::CompareDocClose(0),
+        ToolkitHit::CompareDocNew,
+        ToolkitHit::CompareWhitespace,
+        ToolkitHit::CompareCase,
+        ToolkitHit::CompareEol,
+        ToolkitHit::CompareSwap,
+        ToolkitHit::ComparePatch,
+        ToolkitHit::CompareClearA,
+        ToolkitHit::CompareClearB,
+    ] {
+        assert!(has_hit(&app, hit), "比较顶栏 / 头部应有 {hit:?}");
+    }
+    let left = app.toolkit.compare.input.expect("左侧输入");
+    let right = app.toolkit.compare.output.expect("右侧输入");
+    let focus_doc = |app: &mut App, doc: winc_editor::DocumentId| {
+        if app
+            .editor
+            .pane_tabs(app.editor.panes.focused)
+            .0
+            .contains(&doc)
+        {
+            return;
+        }
+        if let Some(pane) = app
+            .editor
+            .panes
+            .others
+            .iter()
+            .find(|pane| pane.tabs.contains(&doc))
+        {
+            let id = pane.id;
+            app.focus_pane(id);
+        }
+    };
+
+    // 行尾空白差异默认被忽略；输入变化后经过防抖刷新统计。
+    app.run(winc_editor::Command::Insert("Hello  ".into()));
+    paint(&mut app);
+    focus_doc(&mut app, right);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("Hello".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(350));
+    paint(&mut app);
+    let stats = app.toolkit.compare_stats.expect("应有统计");
+    assert_eq!(
+        (stats.added, stats.removed, stats.modified),
+        (0, 0, 0),
+        "默认忽略行尾空白"
+    );
+    assert_eq!(stats.unchanged, 1);
+
+    // 关闭忽略空白后，行尾空白差异计入修改行。
+    press(&mut app, ToolkitHit::CompareWhitespace);
+    paint(&mut app);
+    let stats = app.toolkit.compare_stats.expect("应有统计");
+    assert_eq!((stats.added, stats.removed, stats.modified), (0, 0, 1));
+    press(&mut app, ToolkitHit::CompareWhitespace);
+    paint(&mut app);
+
+    // 新建对比文档并录入修改行。
+    press(&mut app, ToolkitHit::CompareDocNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.compare_docs.len(), 2);
+    assert_eq!(app.toolkit.compare_docs[1].title, "compare-2");
+    assert_eq!(text(&app, left), "");
+    assert_eq!(text(&app, right), "");
+    focus_doc(&mut app, left);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("alpha\nbeta".into()));
+    paint(&mut app);
+    focus_doc(&mut app, right);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("alpha\nBETA".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(350));
+    paint(&mut app);
+    let stats = app.toolkit.compare_stats.expect("应有统计");
+    assert_eq!(
+        (stats.added, stats.removed, stats.modified, stats.unchanged),
+        (0, 0, 1, 1),
+        "left={:?} right={:?}",
+        text(&app, left),
+        text(&app, right)
+    );
+
+    // 固定第二个文档后排到最前；右键重命名第一个文档。
+    let second_tab = at(&app, ToolkitHit::CompareDocTab(1));
+    right_click(&mut app, second_tab);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::CompareTabMenuPin(1)));
+    press(&mut app, ToolkitHit::CompareTabMenuPin(1));
+    paint(&mut app);
+    assert_eq!(app.compare_sorted_doc_indices(), vec![1, 0]);
+    let first_tab = at(&app, ToolkitHit::CompareDocTab(0));
+    right_click(&mut app, first_tab);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::CompareTabMenuRename(0));
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::ToolkitTabRename);
+    if let Some((_, field)) = app.toolkit.compare_tab_rename.as_mut() {
+        field.set_text("Renamed");
+    }
+    app.finish_toolkit_tab_rename(true);
+    paint(&mut app);
+    assert_eq!(app.toolkit.compare_docs[0].title, "Renamed");
+
+    // 切回第一个文档恢复内容；清空文本 A 更新文档与统计。
+    press(&mut app, ToolkitHit::CompareDocTab(0));
+    paint(&mut app);
+    assert_eq!(text(&app, left), "Hello  ");
+    assert_eq!(text(&app, right), "Hello");
+    press(&mut app, ToolkitHit::CompareClearA);
+    paint(&mut app);
+    assert_eq!(text(&app, left), "");
+    assert_eq!(app.toolkit.compare_docs[0].original, "");
+
+    // 带来源文件名的补丁头。
+    app.compare_set_side(true, "a\nb", Some("old.txt"));
+    app.compare_set_side(false, "a\nc", Some("new.txt"));
+    press(&mut app, ToolkitHit::ComparePatch);
+    paint(&mut app);
+    let patch = app.toolkit.compare_patch.clone().expect("应生成补丁文本");
+    assert!(patch.contains("--- old.txt"), "{patch}");
+    assert!(patch.contains("+++ new.txt"), "{patch}");
+
+    // 拖放文本文件到右侧窗格：记录文件名并按自动标题派生 Tab 名。
+    let dropped_path = dir.path().join("dropped.txt");
+    std::fs::write(&dropped_path, "dropped").expect("写入拖放文件");
+    press(&mut app, ToolkitHit::CompareDocNew);
+    paint(&mut app);
+    let right_rect = app
+        .toolkit_tool_pane_rect(ToolId::TextCompare, app.toolkit.compare.output, false)
+        .expect("右侧窗格");
+    app.drop_file_at(
+        &dropped_path,
+        right_rect.x + right_rect.w / 2.0,
+        right_rect.y + right_rect.h / 2.0,
+    );
+    paint(&mut app);
+    let active = app.compare_active_doc().expect("当前比较文档");
+    assert_eq!(active.modified, "dropped");
+    assert_eq!(active.modified_file_name.as_deref(), Some("dropped.txt"));
+
+    // 偏好写回后在新会话恢复文档、激活项与比较选项。
+    app.toolkit_flush_prefs();
+    let mut restored = toolkit_app();
+    restored.toolkit.prefs_path = Some(prefs);
+    restored.toolkit_load_prefs();
+    assert_eq!(restored.toolkit.compare_docs.len(), 3);
+    assert_eq!(
+        restored.toolkit.compare_docs, app.toolkit.compare_docs,
+        "比较文档应原样恢复"
+    );
+    assert_eq!(restored.toolkit.compare_active, app.toolkit.compare_active);
+    assert!(restored.toolkit.compare_options.ignore_whitespace);
+}
+
+#[test]
+fn text_compare_closes_documents_and_clears_after_last() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    let left = app.toolkit.compare.input.expect("左侧输入");
+    let right = app.toolkit.compare.output.expect("右侧输入");
+    app.compare_set_side(true, "a", None);
+    app.compare_set_side(false, "b", None);
+    assert!(app.toolkit.compare_stats.is_some());
+
+    press(&mut app, ToolkitHit::CompareDocNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.compare_docs.len(), 2);
+    assert_eq!(text(&app, left), "");
+    assert_eq!(text(&app, right), "");
+
+    // 关闭当前（新建的）文档：回到相邻文档并恢复内容。
+    press(&mut app, ToolkitHit::CompareDocClose(1));
+    paint(&mut app);
+    assert_eq!(app.toolkit.compare_docs.len(), 1);
+    assert_eq!(text(&app, left), "a");
+    assert_eq!(text(&app, right), "b");
+    assert!(app.toolkit.compare_stats.is_some());
+
+    // 关闭最后一个文档：清空输入输出与统计，保留工具页可继续新建。
+    press(&mut app, ToolkitHit::CompareDocClose(0));
+    paint(&mut app);
+    assert!(app.toolkit.compare_docs.is_empty());
+    assert!(app.toolkit.compare_active.is_none());
+    assert_eq!(text(&app, left), "");
+    assert_eq!(text(&app, right), "");
+    assert!(app.toolkit.compare_stats.is_none());
+    press(&mut app, ToolkitHit::CompareDocNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.compare_docs.len(), 1);
+    assert_eq!(app.toolkit.compare_docs[0].title, "compare-1");
+}
+
+#[test]
 fn text_compare_ignore_options_and_swap() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::TextCompare);

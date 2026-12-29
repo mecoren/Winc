@@ -10,8 +10,9 @@ use similar::{Algorithm, DiffOp, TextDiff};
 
 /// 比较选项（对应三个 ignore 开关）。
 ///
-/// 默认全部为 `false`：忽略空白 / 大小写 / 换行符需要显式开启。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// 默认只忽略每行行尾空白（与 qraft 的 `DEFAULT_COMPARE_OPTIONS` 一致）；忽略大小写 /
+/// 换行符需要显式开启。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiffOptions {
     /// 忽略每行行尾空白。
     pub ignore_whitespace: bool,
@@ -21,13 +22,26 @@ pub struct DiffOptions {
     pub ignore_eol: bool,
 }
 
-/// 差异统计：新增 / 删除 / 未变更行数。
+impl Default for DiffOptions {
+    fn default() -> Self {
+        Self {
+            ignore_whitespace: true,
+            ignore_case: false,
+            ignore_eol: false,
+        }
+    }
+}
+
+/// 差异统计：新增 / 删除 / 修改 / 未变更行数（与 qraft 的 `DiffStats` 同口径：
+/// 替换块内左右配对的行计入 `modified`，余量才计入新增 / 删除）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DiffStats {
-    /// 新增行数。
+    /// 纯新增行数。
     pub added: usize,
-    /// 删除行数。
+    /// 纯删除行数。
     pub removed: usize,
+    /// 替换块内左右配对的修改行数。
+    pub modified: usize,
     /// 未变更行数。
     pub unchanged: usize,
 }
@@ -357,15 +371,16 @@ pub fn compute_diff_with_names(
                 new_index,
                 new_len,
             } => {
-                stats.removed += old_len;
-                stats.added += new_len;
+                let paired = old_len.min(new_len);
+                stats.modified += paired;
+                stats.removed += old_len - paired;
+                stats.added += new_len - paired;
                 blocks.push(DiffBlock {
                     orig_start: Some(old_index + 1),
                     orig_end: Some(old_index + old_len),
                     mod_start: Some(new_index + 1),
                     mod_end: Some(new_index + new_len),
                 });
-                let paired = old_len.min(new_len);
                 for offset in 0..paired {
                     let mut left = make_cell(&old_lines, old_index + offset, ChangeTag::Delete);
                     let mut right = make_cell(&new_lines, new_index + offset, ChangeTag::Insert);
@@ -892,8 +907,9 @@ mod tests {
         assert_eq!(row.right.as_ref().map(|cell| cell.text.as_str()), Some("B"));
         assert_eq!(row.left.as_ref().map(|cell| cell.line_no), Some(2));
         assert_eq!(row.right.as_ref().map(|cell| cell.line_no), Some(2));
-        assert_eq!(result.stats.added, 1);
-        assert_eq!(result.stats.removed, 1);
+        assert_eq!(result.stats.added, 0);
+        assert_eq!(result.stats.removed, 0);
+        assert_eq!(result.stats.modified, 1);
         assert_eq!(result.stats.unchanged, 2);
     }
 
@@ -959,25 +975,44 @@ mod tests {
     }
 
     #[test]
-    fn defaults_do_not_ignore_whitespace_or_eol_or_case() {
+    fn defaults_ignore_whitespace_but_not_eol_or_case() {
         assert_eq!(
             DiffOptions::default(),
             DiffOptions {
-                ignore_whitespace: false,
+                ignore_whitespace: true,
                 ignore_case: false,
                 ignore_eol: false,
             }
         );
-        let result = compute_diff("a  \nb", "a\nb", DiffOptions::default());
-        assert!(result.rows.iter().any(|row| row.kind != RowKind::Equal));
+        let trailing = compute_diff("a  \nb", "a\nb", DiffOptions::default());
+        assert!(trailing.rows.iter().all(|row| row.kind == RowKind::Equal));
+        let strict = compute_diff(
+            "a  \nb",
+            "a\nb",
+            DiffOptions {
+                ignore_whitespace: false,
+                ..DiffOptions::default()
+            },
+        );
+        assert!(strict.rows.iter().any(|row| row.kind != RowKind::Equal));
     }
 
     #[test]
     fn ignore_eol_normalizes_crlf() {
-        let strict = compute_diff("a\r\nb", "a\nb", DiffOptions::default());
+        let strict = compute_diff(
+            "a\r\nb",
+            "a\nb",
+            DiffOptions {
+                ignore_whitespace: false,
+                ..DiffOptions::default()
+            },
+        );
         assert!(strict.rows.iter().any(|row| row.kind != RowKind::Equal));
-        assert_eq!(strict.stats.added, 1);
-        assert_eq!(strict.stats.removed, 1);
+        assert_eq!(strict.stats.added, 0);
+        assert_eq!(strict.stats.removed, 0);
+        // 仅第一行（`a\r` 与 `a`）不同，第二行 `b` 相同。
+        assert_eq!(strict.stats.modified, 1);
+        assert_eq!(strict.stats.unchanged, 1);
 
         let relaxed = DiffOptions {
             ignore_eol: true,

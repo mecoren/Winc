@@ -276,7 +276,9 @@ impl App {
     }
 
     /// 处理 JSON 文档 Tab 重命名输入框中的按键：回车提交，Esc 取消，其余交给输入框。
-    pub(in crate::app) fn on_key_json_tab_rename(
+    /// 处理文档 Tab 重命名输入框（JSON / 文本比较共用）中的按键：回车提交，Esc 取消，
+    /// 其余交给输入框。
+    pub(in crate::app) fn on_key_toolkit_tab_rename(
         &mut self,
         event: &winit::event::KeyEvent,
         base: &str,
@@ -284,16 +286,27 @@ impl App {
     ) {
         use winit::keyboard::{Key, NamedKey};
 
-        if self.focus != Focus::ToolkitTabRename || self.toolkit.json_tab_rename.is_none() {
+        let editing =
+            self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some();
+        if self.focus != Focus::ToolkitTabRename || !editing {
             if self.focus == Focus::ToolkitTabRename {
                 self.set_focus(Focus::Editor);
             }
             return;
         }
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => self.json_finish_rename(false),
-            Key::Named(NamedKey::Enter) if !cmd => self.json_finish_rename(true),
+            Key::Named(NamedKey::Escape) => self.finish_toolkit_tab_rename(false),
+            Key::Named(NamedKey::Enter) if !cmd => self.finish_toolkit_tab_rename(true),
             _ => self.on_key_field(event, base, cmd),
+        }
+    }
+
+    /// 结束当前文档 Tab 重命名（JSON 或文本比较）：`commit` 为真时写回标题。
+    pub(crate) fn finish_toolkit_tab_rename(&mut self, commit: bool) {
+        if self.toolkit.json_tab_rename.is_some() {
+            self.json_finish_rename(commit);
+        } else if self.toolkit.compare_tab_rename.is_some() {
+            self.compare_finish_rename(commit);
         }
     }
 

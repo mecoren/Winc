@@ -107,7 +107,9 @@ tools-compare-ignore-eol = 忽略换行
 tools-compare-swap = 交换
 tools-compare-export-patch = 导出补丁
 tools-compare-similarity = 相似 { $percent }%
-tools-compare-stats = +{ $added } −{ $removed } ={ $unchanged }
+tools-compare-run = 比较
+tools-compare-clear = 清空
+tools-compare-stats = +{ $added } −{ $removed } ~{ $modified }
 tools-favorites = 收藏
 tools-json-tab-rename = 重命名
 tools-json-tab-pin = 固定

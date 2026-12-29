@@ -79,6 +79,13 @@ pub(crate) fn load_prefs(app: &mut App) {
     app.toolkit.json_active = active;
     app.toolkit.json_history =
         winc_toolkit::json_ops::normalize_history(root.get("json_formatter_history_v1"));
+    let (docs, active) =
+        winc_toolkit::prefs::normalize_compare_docs(root.get("text_compare_docs_v1"));
+    app.toolkit.compare_docs = docs;
+    app.toolkit.compare_active = active;
+    let options =
+        winc_toolkit::prefs::normalize_compare_options(root.get("text_compare_options_v1"));
+    app.compare_apply_options(options);
     let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
     app.toolkit.indent = indent_from_choice(choice);
     let collapsed = winc_toolkit::prefs::normalize_collapsed(
@@ -99,7 +106,21 @@ pub(crate) fn save_prefs(app: &mut App) {
     if app.toolkit.json_active.is_some() && app.toolkit.json.input.is_some() {
         app.json_sync_active_content();
     }
+    if app.toolkit.compare_active.is_some() && app.toolkit.compare.input.is_some() {
+        app.compare_sync_active_content();
+    }
     let mut root = read_root(&path);
+    root.insert(
+        "text_compare_docs_v1".into(),
+        winc_toolkit::prefs::compare_docs_value(
+            &app.toolkit.compare_docs,
+            app.toolkit.compare_active.as_deref(),
+        ),
+    );
+    root.insert(
+        "text_compare_options_v1".into(),
+        winc_toolkit::prefs::compare_options_value(app.compare_options_value()),
+    );
     root.insert(
         "json_formatter_docs_v1".into(),
         winc_toolkit::prefs::json_docs_value(

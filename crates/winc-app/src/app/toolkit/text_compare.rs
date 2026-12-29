@@ -26,8 +26,9 @@ impl App {
         let Some(language) = winc_syntax::by_id("text") else {
             return;
         };
-        let old = DiffSide::new(t!("tools-compare-a-title"), &old_text, None, language);
-        let new = DiffSide::new(t!("tools-compare-b-title"), &new_text, None, language);
+        let (old_title, new_title) = self.compare_side_titles();
+        let old = DiffSide::new(old_title, &old_text, None, language);
+        let new = DiffSide::new(new_title, &new_text, None, language);
         let view = DiffView::new_with(old, new, self.editor.diff_indent_heuristic);
         // 保存输入文本并关闭工具文档，再打开差异标签。
         self.toolkit_dismiss(None);
@@ -36,6 +37,18 @@ impl App {
         self.relayout();
         self.show_first_hunk(index);
         self.request_redraw();
+    }
+
+    /// 返回当前比较文档两侧的来源标题：打开了文件时用文件名，否则用「文本 A / 文本 B」。
+    fn compare_side_titles(&self) -> (String, String) {
+        let doc = self.compare_active_doc();
+        let old = doc
+            .and_then(|doc| doc.original_file_name.clone())
+            .unwrap_or_else(|| t!("tools-compare-a-title").to_owned());
+        let new = doc
+            .and_then(|doc| doc.modified_file_name.clone())
+            .unwrap_or_else(|| t!("tools-compare-b-title").to_owned());
+        (old, new)
     }
 
     /// 返回文本比较两侧的全文。
@@ -69,8 +82,9 @@ impl App {
         self.toolkit.message = None;
     }
 
-    /// 交换比较两侧的内容。
+    /// 交换比较两侧的内容与来源文件名。
     pub(super) fn toolkit_compare_swap(&mut self) {
+        self.compare_sync_active_content();
         let Some((left, right)) = self.toolkit_compare_texts() else {
             return;
         };
@@ -81,7 +95,15 @@ impl App {
         if let Some(output) = docs.output {
             self.doc_replace(output, &left);
         }
+        self.toolkit.compare.saved_input = right.clone();
+        self.toolkit.compare.saved_output = left;
+        if let Some(index) = self.compare_active_index() {
+            self.toolkit.compare_docs[index].swap();
+        }
+        self.toolkit.message = None;
+        self.compare_mark_synced();
         self.toolkit_compare_refresh();
+        super::prefs::schedule_save(self);
     }
 
     /// 导出统一格式补丁文件。
@@ -98,12 +120,13 @@ impl App {
             return;
         }
         let options = self.toolkit.compare_options;
+        let (old_title, new_title) = self.compare_side_titles();
         let result = compare::compute_diff_with_names(
             &normalize_compare(&left, options),
             &normalize_compare(&right, options),
             options,
-            t!("tools-compare-a-title"),
-            t!("tools-compare-b-title"),
+            &old_title,
+            &new_title,
         );
         self.toolkit.compare_patch = Some(result.patch);
         self.toolkit.message = None;

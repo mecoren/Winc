@@ -647,8 +647,10 @@ impl App {
         if self.tabs.rename.is_some() && self.focus != Focus::TabRename {
             self.finish_tab_rename(true);
         }
-        if self.toolkit.json_tab_rename.is_some() && self.focus != Focus::ToolkitTabRename {
-            self.json_finish_rename(true);
+        if (self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some())
+            && self.focus != Focus::ToolkitTabRename
+        {
+            self.finish_toolkit_tab_rename(true);
         }
         let prompt = self.panels.name_input.is_some() || self.bars.goto_input.is_some();
         if self.focus == Focus::Prompt && !prompt {
@@ -660,7 +662,10 @@ impl App {
         if self.focus == Focus::ToolkitSearch && !self.toolkit_search_shown() {
             self.focus = Focus::Editor;
         }
-        if self.focus == Focus::ToolkitTabRename && self.toolkit.json_tab_rename.is_none() {
+        if self.focus == Focus::ToolkitTabRename
+            && self.toolkit.json_tab_rename.is_none()
+            && self.toolkit.compare_tab_rename.is_none()
+        {
             self.focus = Focus::Editor;
         }
         if self.focus == Focus::TerminalRename && self.terminal.rename.is_none() {

@@ -50,11 +50,19 @@ impl App {
             Focus::Prompt => self.prompt_field_mut(),
             Focus::Toolkit => Some(&mut self.toolkit.query_field),
             Focus::ToolkitSearch => Some(&mut self.toolkit.search),
-            Focus::ToolkitTabRename => self
-                .toolkit
-                .json_tab_rename
-                .as_mut()
-                .map(|(_, field)| field),
+            Focus::ToolkitTabRename => {
+                if self.toolkit.json_tab_rename.is_some() {
+                    self.toolkit
+                        .json_tab_rename
+                        .as_mut()
+                        .map(|(_, field)| field)
+                } else {
+                    self.toolkit
+                        .compare_tab_rename
+                        .as_mut()
+                        .map(|(_, field)| field)
+                }
+            }
             Focus::GlobalQuery => Some(&mut self.panels.global.query),
             Focus::CommitMessage => Some(&mut self.git.commit.message),
             Focus::GlobalReplace => Some(&mut self.panels.global.replace),

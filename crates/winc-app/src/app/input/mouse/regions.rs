@@ -665,6 +665,7 @@ impl App {
             .toolkit
             .json_tab_rename
             .as_ref()
+            .or(self.toolkit.compare_tab_rename.as_ref())
             .map(|(_, field)| (Focus::ToolkitTabRename, true, field));
         let tab_rename = self.tabs.rename.as_ref().map(|(_, field)| {
             let shown = self.tabs.rename_rect.is_some_and(|r| r.contains(x, y));

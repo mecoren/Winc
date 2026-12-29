@@ -107,7 +107,9 @@ tools-compare-ignore-eol = Ignore line endings
 tools-compare-swap = Swap
 tools-compare-export-patch = Export Patch
 tools-compare-similarity = Similar { $percent }%
-tools-compare-stats = +{ $added } −{ $removed } ={ $unchanged }
+tools-compare-run = Compare
+tools-compare-clear = Clear
+tools-compare-stats = +{ $added } −{ $removed } ~{ $modified }
 tools-favorites = Favorites
 tools-json-tab-rename = Rename
 tools-json-tab-pin = Pin

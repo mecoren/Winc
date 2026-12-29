@@ -7,6 +7,7 @@
 
 mod auto;
 mod codec;
+mod compare_docs;
 mod json_docs;
 mod json_formatter;
 mod prefs;
@@ -198,10 +199,28 @@ pub(crate) enum ToolkitHit {
     SendMenu,
     /// 「发送到」菜单：选择目标。
     SendPick(SendTarget),
+    /// 文本比较文档 Tab：切换到对应下标（`compare_docs` 下标）。
+    CompareDocTab(usize),
+    /// 文本比较文档 Tab 的关闭按钮。
+    CompareDocClose(usize),
+    /// 文本比较文档 Tab 栏的「+」：新建对比文档。
+    CompareDocNew,
+    /// 文本比较文档 Tab 右键菜单：重命名。
+    CompareTabMenuRename(usize),
+    /// 文本比较文档 Tab 右键菜单：固定或取消固定。
+    CompareTabMenuPin(usize),
+    /// 文本比较文档 Tab 右键菜单：关闭。
+    CompareTabMenuClose(usize),
+    /// 文本比较文档 Tab 右键菜单：点击菜单外关闭。
+    CompareTabMenuDismiss,
     /// 文本比较：打开文件到文本 A。
     CompareOpenA,
     /// 文本比较：打开文件到文本 B。
     CompareOpenB,
+    /// 文本比较：清空文本 A。
+    CompareClearA,
+    /// 文本比较：清空文本 B。
+    CompareClearB,
     /// JSON：跳到输入文档中出错的行列。
     ErrorChip,
     /// Base64 的转换方向。
@@ -339,6 +358,20 @@ pub(crate) struct ToolkitState {
     pub json_tab_menu: Option<JsonTabMenu>,
     /// 正在重命名的 JSON 文档 Tab（下标与输入框）。
     pub json_tab_rename: Option<(usize, TextField)>,
+    /// 文本比较多文档工作区的文档，按创建顺序排列。
+    pub compare_docs: Vec<winc_toolkit::prefs::CompareDoc>,
+    /// 当前激活的文本比较文档标识。
+    pub compare_active: Option<String>,
+    /// 文本比较文档 Tab 的右键菜单。
+    pub compare_tab_menu: Option<JsonTabMenu>,
+    /// 正在重命名的文本比较文档 Tab（下标与输入框）。
+    pub compare_tab_rename: Option<(usize, TextField)>,
+    /// 新文本比较文档标识的递增序号。
+    pub compare_doc_seq: u64,
+    /// 文本比较输入变化后等待刷新统计的时刻。
+    pub compare_auto_due: Option<Instant>,
+    /// 最近一次同步的文本比较两侧文档修订号。
+    pub compare_seen_revisions: Option<(u64, u64)>,
     /// 新 JSON 文档标识的递增序号。
     pub json_doc_seq: u64,
     /// JSON 输入变化后等待自动格式化的时刻（400ms 防抖）。
@@ -572,6 +605,18 @@ impl App {
             return true;
         }
         if self.toolkit.json_tab_menu.take().is_some() {
+            self.request_redraw();
+        }
+        if self.toolkit_page() == Some(ToolId::TextCompare)
+            && let Some(ToolkitHit::CompareDocTab(index)) =
+                winc_layout::hit(&self.hits.toolkit, x, y)
+        {
+            self.toolkit.menu = None;
+            self.toolkit.compare_tab_menu = Some(JsonTabMenu { index, x, y });
+            self.request_redraw();
+            return true;
+        }
+        if self.toolkit.compare_tab_menu.take().is_some() {
             self.request_redraw();
         }
         if self.tools_enabled()
@@ -837,11 +882,25 @@ impl App {
         {
             self.toolkit.json_tab_menu = None;
         }
-        if self.toolkit.json_tab_rename.is_some()
-            && !matches!(hit, ToolkitHit::JsonTabMenuRename(_))
-            && self.focus == Focus::ToolkitTabRename
+        if self.toolkit.compare_tab_menu.is_some()
+            && !matches!(
+                hit,
+                ToolkitHit::CompareTabMenuRename(_)
+                    | ToolkitHit::CompareTabMenuPin(_)
+                    | ToolkitHit::CompareTabMenuClose(_)
+                    | ToolkitHit::CompareTabMenuDismiss
+            )
         {
-            self.json_finish_rename(true);
+            self.toolkit.compare_tab_menu = None;
+        }
+        if self.focus == Focus::ToolkitTabRename
+            && (self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some())
+            && !matches!(
+                hit,
+                ToolkitHit::JsonTabMenuRename(_) | ToolkitHit::CompareTabMenuRename(_)
+            )
+        {
+            self.finish_toolkit_tab_rename(true);
         }
         if self.toolkit.send_open && !matches!(hit, ToolkitHit::SendMenu | ToolkitHit::SendPick(_))
         {
@@ -990,8 +1049,28 @@ impl App {
                 self.toolkit.send_open = false;
                 self.toolkit_send_to(target);
             }
+            ToolkitHit::CompareDocTab(index) => self.compare_switch_doc(index),
+            ToolkitHit::CompareDocClose(index) => self.compare_close_doc(index),
+            ToolkitHit::CompareDocNew => self.compare_new_doc(),
+            ToolkitHit::CompareTabMenuRename(index) => {
+                self.toolkit.compare_tab_menu = None;
+                self.compare_start_rename(index);
+            }
+            ToolkitHit::CompareTabMenuPin(index) => {
+                self.toolkit.compare_tab_menu = None;
+                self.compare_toggle_pin_doc(index);
+            }
+            ToolkitHit::CompareTabMenuClose(index) => {
+                self.toolkit.compare_tab_menu = None;
+                self.compare_close_doc(index);
+            }
+            ToolkitHit::CompareTabMenuDismiss => {
+                self.toolkit.compare_tab_menu = None;
+            }
             ToolkitHit::CompareOpenA => self.toolkit_pick_compare_file(false),
             ToolkitHit::CompareOpenB => self.toolkit_pick_compare_file(true),
+            ToolkitHit::CompareClearA => self.compare_set_side(true, "", None),
+            ToolkitHit::CompareClearB => self.compare_set_side(false, "", None),
             ToolkitHit::ErrorChip => self.toolkit_jump_to_error(),
             ToolkitHit::Base64ErrorChip => self.toolkit_base64_jump_to_error(),
             ToolkitHit::Base64Pane => {}
@@ -1039,15 +1118,24 @@ impl App {
             }
             ToolkitHit::PickFile => self.toolkit_pick_file(),
             ToolkitHit::SaveBinary => self.toolkit_save_binary(),
-            ToolkitHit::CompareWhitespace => self.toolkit_compare_toggle(|options| {
-                options.ignore_whitespace = !options.ignore_whitespace;
-            }),
-            ToolkitHit::CompareCase => self.toolkit_compare_toggle(|options| {
-                options.ignore_case = !options.ignore_case;
-            }),
-            ToolkitHit::CompareEol => self.toolkit_compare_toggle(|options| {
-                options.ignore_eol = !options.ignore_eol;
-            }),
+            ToolkitHit::CompareWhitespace => {
+                self.toolkit_compare_toggle(|options| {
+                    options.ignore_whitespace = !options.ignore_whitespace;
+                });
+                prefs::schedule_save(self);
+            }
+            ToolkitHit::CompareCase => {
+                self.toolkit_compare_toggle(|options| {
+                    options.ignore_case = !options.ignore_case;
+                });
+                prefs::schedule_save(self);
+            }
+            ToolkitHit::CompareEol => {
+                self.toolkit_compare_toggle(|options| {
+                    options.ignore_eol = !options.ignore_eol;
+                });
+                prefs::schedule_save(self);
+            }
             ToolkitHit::CompareSwap => self.toolkit_compare_swap(),
             ToolkitHit::ComparePatch => self.toolkit_compare_export_patch(),
             ToolkitHit::Run => self.toolkit_run(),
@@ -1117,6 +1205,8 @@ impl App {
         self.toolkit.query_scroll = 0.0;
         self.toolkit.query_max_scroll = 0.0;
         self.toolkit.compare_open_side = None;
+        self.toolkit.compare_tab_menu = None;
+        self.toolkit.compare_tab_rename = None;
         match tool {
             ToolId::JsonFormatter => {
                 self.json_ensure_docs();
@@ -1186,8 +1276,9 @@ impl App {
             .editor
             .show_output_at(None, output_title, &docs.saved_output);
         if let Some(right) = right {
-            self.editor.remove_from_pane(right, input_id);
+            // 先切回原窗格，右侧新窗格才会进入 `others`，移除重复打开在右侧的输入文档。
             self.editor.focus_pane(front);
+            self.editor.remove_from_pane(right, input_id);
         }
         if let Some(language) = language
             && let Some(index) = self.editor.index_of(output_id)
@@ -1210,7 +1301,16 @@ impl App {
 
     /// 打开文本比较页：左右两篇可编辑的未命名文档。
     fn toolkit_open_compare(&mut self) {
-        let docs = self.docs(ToolId::TextCompare);
+        self.compare_ensure_docs();
+        let (original, modified) = self
+            .compare_active_doc()
+            .map(|doc| (doc.original.clone(), doc.modified.clone()))
+            .unwrap_or_default();
+        let docs = ToolDocs {
+            saved_input: original,
+            saved_output: modified,
+            ..self.docs(ToolId::TextCompare)
+        };
         let left_index = self
             .editor
             .open_untitled_with(t!("tools-compare-a-title"), &docs.saved_input);
@@ -1222,8 +1322,8 @@ impl App {
             .open_untitled_with(t!("tools-compare-b-title"), &docs.saved_output);
         let right_id = self.editor.documents[right_index].id;
         if let Some(right_pane) = right {
-            self.editor.remove_from_pane(right_pane, left);
             self.editor.focus_pane(front);
+            self.editor.remove_from_pane(right_pane, left);
         }
         if let Some(index) = self
             .editor
@@ -1237,6 +1337,8 @@ impl App {
             output: Some(right_id),
             ..docs
         };
+        self.compare_mark_synced();
+        self.toolkit_compare_refresh();
     }
 
     /// 关闭当前工具页：保存并关闭工具文档，活动标签恢复为 `keep`（若仍在编辑器中）。
@@ -1247,6 +1349,9 @@ impl App {
         if tool == ToolId::JsonFormatter && self.json_active_index().is_some() {
             self.json_sync_active_content();
         }
+        if tool == ToolId::TextCompare && self.compare_active_index().is_some() {
+            self.compare_sync_active_content();
+        }
         self.toolkit_save_text(tool);
         let docs = self.docs(tool);
         for id in [docs.input, docs.output].into_iter().flatten() {
@@ -1256,6 +1361,9 @@ impl App {
         }
         if tool == ToolId::JsonFormatter {
             self.json_mark_input_synced();
+            prefs::save_prefs(self);
+        } else if tool == ToolId::TextCompare {
+            self.compare_mark_synced();
             prefs::save_prefs(self);
         }
         let docs_mut = self.docs_mut(tool);
@@ -1285,6 +1393,9 @@ impl App {
         let saved_output = docs.output.and_then(|id| self.doc_text(id));
         if tool == ToolId::JsonFormatter {
             self.json_sync_active_content();
+        }
+        if tool == ToolId::TextCompare {
+            self.compare_sync_active_content();
         }
         let docs_mut = self.docs_mut(tool);
         if let Some(text) = saved_input {
@@ -1343,17 +1454,12 @@ impl App {
             Some(ToolId::Base64Codec) => self.toolkit_base64_load_file(path),
             Some(ToolId::TextCompare) => match std::fs::read_to_string(path) {
                 Ok(text) => {
-                    let docs = self.docs(ToolId::TextCompare);
-                    let id = if self.toolkit.compare_open_side.take().unwrap_or(false) {
-                        docs.output
-                    } else {
-                        docs.input
-                    };
-                    if let Some(id) = id {
-                        self.doc_replace(id, &text);
-                    }
+                    let side_b = self.toolkit.compare_open_side.take().unwrap_or(false);
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    self.compare_set_side(!side_b, &text, name.as_deref());
                     self.toolkit.message = None;
-                    self.toolkit_compare_refresh();
                     self.request_redraw();
                 }
                 Err(error) => {
