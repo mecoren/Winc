@@ -1,0 +1,281 @@
+//! 工具箱的文件读写、历史记录、输入替换与输出复制等公共操作。
+
+use std::path::Path;
+
+use winc_editor::panes::PaneId;
+
+use super::*;
+
+impl App {
+    /// 文件选择完成：JSON 读入文本、Base64 读入字节并立即编码。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：工具箱的文件来自本机文件对话框"
+    )]
+    pub(in crate::app) fn toolkit_file_opened(&mut self, path: &Path) {
+        match self.toolkit.active {
+            Some(ToolId::JsonFormatter) => match codec::read_toolkit_text(path) {
+                Ok(text) => {
+                    if let Some(input) = self.toolkit.json.input {
+                        self.doc_replace(input, &text);
+                        self.json_mark_input_synced();
+                    }
+                    self.toolkit.message = None;
+                    self.toolkit.json_repair_report = None;
+                    self.toolkit_format(false);
+                    self.request_redraw();
+                }
+                Err(error) => {
+                    let prefix = t!("tools-json-parse-failed");
+                    self.toolkit.json_repair_report = Some(format!("{prefix}{error}"));
+                    self.request_redraw();
+                }
+            },
+            Some(ToolId::Base64Codec) => self.toolkit_base64_load_file(path),
+            Some(ToolId::TextCompare) => match codec::read_toolkit_text(path) {
+                Ok(text) => {
+                    let side_b = self.toolkit.compare_open_side.take().unwrap_or(false);
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    self.compare_set_side(!side_b, &text, name.as_deref());
+                    self.toolkit.message = None;
+                    self.request_redraw();
+                }
+                Err(error) => {
+                    self.toolkit.message = Some(toolkit_error(format!("{error}")));
+                    self.request_redraw();
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// 另存为完成：把补丁或 Base64 解码得到的二进制数据写入文件。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：工具箱的保存路径来自本机文件对话框"
+    )]
+    pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
+        if self.toolkit.active == Some(ToolId::TextCompare)
+            && let Some(patch) = self.toolkit.compare_patch.take()
+        {
+            match std::fs::write(path, patch) {
+                Ok(()) => {
+                    let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                    self.toolkit.message = Some(ToolMessage { text, error: false });
+                }
+                Err(error) => {
+                    let prefix = t!("tools-base64-save-failed");
+                    self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                }
+            }
+            self.request_redraw();
+            return;
+        }
+        let Some(binary) = self.toolkit.binary.as_ref() else {
+            return;
+        };
+        match std::fs::write(path, &binary.bytes) {
+            Ok(()) => {
+                let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                self.toolkit.message = Some(ToolMessage { text, error: false });
+            }
+            Err(error) => {
+                let prefix = t!("tools-base64-save-failed");
+                self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// 把输入文档整体替换为 `text`。
+    pub(super) fn doc_replace(&mut self, id: DocumentId, text: &str) -> bool {
+        let Some(doc) = self.editor.documents.iter_mut().find(|doc| doc.id == id) else {
+            return false;
+        };
+        let end = doc.text().rope().map(|rope| rope.len_chars()).unwrap_or(0);
+        let after = Selection::point(text.chars().count());
+        doc.replace_text_range(0..end, text.to_owned(), after)
+    }
+
+    /// 记录一条 JSON 历史（自动格式化成功后、保存当前或关闭前）。
+    pub(super) fn toolkit_record_history(&mut self, content: &str) {
+        let now = now_millis();
+        self.toolkit.json_history_next = self.toolkit.json_history_next.wrapping_add(1);
+        let id = format!("{now}-{}", self.toolkit.json_history_next);
+        if json_ops::record_history(&mut self.toolkit.json_history, content, now, id) {
+            prefs::schedule_save(self);
+        }
+    }
+
+    /// 把当前输入保存为一条历史记录。
+    pub(super) fn toolkit_history_save(&mut self) {
+        if let Some(text) = self.toolkit_docs_text(ToolId::JsonFormatter)
+            && !text.trim().is_empty()
+        {
+            self.toolkit_record_history(&text);
+        }
+    }
+
+    /// 恢复一条历史：当前文档为空（或没有文档）时填入当前文档，否则新建 Tab 承载，
+    /// 避免覆盖未保存内容；随后立即格式化并关闭历史面板。
+    pub(super) fn toolkit_history_restore(&mut self, index: usize) {
+        let Some(entry) = self.toolkit.json_history.get(index).cloned() else {
+            return;
+        };
+        self.json_ensure_docs();
+        let current_empty = self
+            .json_active_doc()
+            .is_none_or(|doc| doc.content.trim().is_empty());
+        if current_empty {
+            self.json_set_active_content(&entry.content);
+        } else {
+            self.json_new_doc(&entry.content);
+        }
+        self.toolkit.json_history_open = false;
+        self.toolkit.json_history_confirm = None;
+        self.toolkit_format(false);
+    }
+
+    /// 清空 JSON 输入、输出与查询结果。
+    pub(super) fn toolkit_clear(&mut self) {
+        if let Some(input) = self.toolkit.json.input {
+            self.doc_replace(input, "");
+            self.json_mark_input_synced();
+        }
+        if let Some(index) = self.json_active_index() {
+            self.toolkit.json_docs[index].update_content("");
+            self.toolkit.json_docs[index].content.clear();
+            prefs::schedule_save(self);
+        }
+        self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_repair_report = None;
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_query_key = None;
+        self.toolkit.message = None;
+        self.toolkit.query_result.clear();
+        self.toolkit.query_error = None;
+        self.toolkit.query_ran = false;
+        self.toolkit.query_count = 0;
+        self.toolkit.query_scroll = 0.0;
+        self.toolkit.query_max_scroll = 0.0;
+        let language = self.editor.find_language("json");
+        self.toolkit_write_output(
+            ToolId::JsonFormatter,
+            t!("tools-json-output-title"),
+            "",
+            language,
+        );
+    }
+
+    /// 跳到输入文档中出错的行列（点击错误定位按钮）。
+    pub(super) fn toolkit_jump_to_error(&mut self) {
+        let Some(input) = self.toolkit.json.input else {
+            return;
+        };
+        let Some(json::JsonError::Syntax { line, column }) = self.toolkit.json_report.error else {
+            return;
+        };
+        if let Some(pane) = self.pane_of_doc(input)
+            && pane != self.editor.panes.focused
+        {
+            self.focus_pane(pane);
+        }
+        let Some(index) = self.editor.documents.iter().position(|d| d.id == input) else {
+            return;
+        };
+        let position = self.editor.documents[index].text().rope().map(|rope| {
+            let line_index = line
+                .saturating_sub(1)
+                .min(rope.len_lines().saturating_sub(1));
+            let start = rope.line_to_char(line_index);
+            let len = rope.line(line_index).len_chars();
+            start + column.saturating_sub(1).min(len)
+        });
+        if let Some(position) = position {
+            self.editor.documents[index].selection = Selection::point(position);
+        }
+        self.activate_tab(index);
+    }
+
+    /// 返回文档 `id` 所在的窗格。
+    pub(super) fn pane_of_doc(&self, id: DocumentId) -> Option<PaneId> {
+        let focused = self.editor.panes.focused;
+        if self.editor.pane_tabs(focused).0.contains(&id) {
+            return Some(focused);
+        }
+        self.editor
+            .panes
+            .others
+            .iter()
+            .find(|p| p.tabs.contains(&id))
+            .map(|p| p.id)
+    }
+
+    /// 把结果写进输出标签（按 `language` 着色）；输出标签已关闭时新建一个，再回到输入文档。
+    pub(super) fn toolkit_write_output(
+        &mut self,
+        tool: ToolId,
+        title: &str,
+        text: &str,
+        language: Option<&'static Language>,
+    ) {
+        let docs = self.docs(tool);
+        let id = if let Some(id) = docs.output
+            && self.editor.refresh_output_at(id, title, None, text)
+        {
+            id
+        } else {
+            let id = self.editor.show_output_at(None, title, text);
+            self.docs_mut(tool).output = Some(id);
+            if let Some(input) = docs.input
+                && let Some(index) = self.editor.documents.iter().position(|d| d.id == input)
+            {
+                self.editor.active = Some(index);
+            }
+            id
+        };
+        if let Some(language) = language
+            && let Some(index) = self.editor.documents.iter().position(|d| d.id == id)
+        {
+            self.editor.documents[index].choose_language(language);
+        }
+        if tool == ToolId::JsonFormatter {
+            self.toolkit.tree = None;
+            self.toolkit.tree_touched = false;
+            self.toolkit.tree_collapsed.clear();
+            self.toolkit.tree_scroll = 0.0;
+            self.toolkit.tree_max_scroll = 0.0;
+            if self.toolkit.json_view == JsonView::Tree {
+                self.toolkit_rebuild_tree();
+            }
+        }
+    }
+
+    /// 复制当前工具的输出到剪贴板；JSONPath 视图复制查询结果。
+    pub(super) fn toolkit_copy(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        if tool == ToolId::JsonFormatter && self.toolkit.json_view == JsonView::JsonPath {
+            if self.toolkit.query_result.is_empty() {
+                return;
+            }
+            let text = self.toolkit.query_result.clone();
+            self.set_clipboard(text, false);
+            self.flash(t!("tools-copied"));
+            return;
+        }
+        let output = match tool {
+            ToolId::JsonFormatter => self.toolkit.json.output,
+            ToolId::Base64Codec => self.toolkit.base64.output,
+            ToolId::TextCompare => None,
+        };
+        let Some(text) = output.and_then(|id| self.doc_text(id)) else {
+            return;
+        };
+        self.set_clipboard(text, false);
+        self.flash(t!("tools-copied"));
+    }
+}

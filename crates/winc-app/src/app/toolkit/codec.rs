@@ -255,7 +255,7 @@ impl App {
             let Some(original) = side else {
                 return false;
             };
-            if let Ok(text) = read_text_for_compare(path) {
+            if let Ok(text) = read_toolkit_text(path) {
                 let name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned());
@@ -348,14 +348,16 @@ impl App {
     }
 }
 
-/// 读取拖放到文本比较面板的文本文件（非 UTF-8 时按 UTF-8 有损解码）。
+/// 读取工具箱使用的文本文件：沿用编辑器的编码识别（UTF-8/UTF-16/GBK/Big5 等），
+/// 与 Tauri 参考壳经 `fs_read_text_file_encoded` 读取的容错一致。
 #[allow(
     clippy::disallowed_methods,
     reason = "只访问本机：工具箱的文件来自本机文件对话框或拖放"
 )]
-fn read_text_for_compare(path: &Path) -> Result<String, std::io::Error> {
+pub(super) fn read_toolkit_text(path: &Path) -> Result<String, std::io::Error> {
     let bytes = std::fs::read(path)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let (text, _) = winc_editor::encoding::decode_unknown(&bytes);
+    Ok(text)
 }
 
 /// 把 UTF-8 字节偏移换算为 1 基的 `(行, 列)`。

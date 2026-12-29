@@ -1768,6 +1768,31 @@ fn text_compare_closes_documents_and_clears_after_last() {
 }
 
 #[test]
+fn text_compare_drop_decodes_utf16_text_file() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("utf16.txt");
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend("hello".encode_utf16().flat_map(u16::to_le_bytes));
+    std::fs::write(&path, bytes).expect("写入 UTF-16 文件");
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    let left_rect = app
+        .toolkit_tool_pane_rect(ToolId::TextCompare, app.toolkit.compare.input, true)
+        .expect("左侧窗格");
+    app.drop_file_at(
+        &path,
+        left_rect.x + left_rect.w / 2.0,
+        left_rect.y + left_rect.h / 2.0,
+    );
+    paint(&mut app);
+    let left = app.toolkit.compare.input.expect("左侧输入");
+    assert_eq!(text(&app, left), "hello");
+    let active = app.compare_active_doc().expect("当前文档");
+    assert_eq!(active.original_file_name.as_deref(), Some("utf16.txt"));
+    assert_eq!(active.title, "utf16.txt");
+}
+
+#[test]
 fn text_compare_ignore_options_and_swap() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::TextCompare);
