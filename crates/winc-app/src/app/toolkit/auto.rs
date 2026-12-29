@@ -37,6 +37,30 @@ impl App {
                 self.toolkit_refresh_query();
             }
         }
+        if self.tools_enabled() && self.toolkit.active == Some(ToolId::Base64Codec) {
+            let revision = self
+                .toolkit
+                .base64
+                .input
+                .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+                .map(|doc| doc.revision);
+            if let Some(revision) = revision
+                && self.toolkit.base64_seen_revision != Some(revision)
+            {
+                self.toolkit.base64_seen_revision = Some(revision);
+                if self.base64_auto_enabled() {
+                    self.toolkit.base64_auto_due = Some(now + super::codec::BASE64_AUTO_DELAY);
+                }
+            }
+            if let Some(due) = self.toolkit.base64_auto_due {
+                if now >= due {
+                    self.toolkit.base64_auto_due = None;
+                    self.toolkit_base64_run();
+                } else {
+                    wake = Some(wake.map_or(due, |current| current.min(due)));
+                }
+            }
+        }
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);

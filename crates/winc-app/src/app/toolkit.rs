@@ -214,10 +214,10 @@ pub(crate) enum ToolkitHit {
     HexUpper,
     /// Base64：编码文件时输出带 Data URL 前缀。
     DataUrl,
-    /// Base64：展开或收起输出格式菜单。
-    FormatMenu,
-    /// Base64：选择一种输出格式。
-    FormatPick(base64::OutputFormat),
+    /// Base64：跳到输入文档中出错的行列。
+    Base64ErrorChip,
+    /// Base64 文件编码拖放区 / 二进制预览面板：拦截落点，不切换窗格。
+    Base64Pane,
     /// Base64：展开或收起模式菜单。
     ModeMenu,
     /// Base64：选择一种模式。
@@ -328,6 +328,7 @@ pub(crate) struct JsonTabMenu {
 /// 工具箱的状态。
 #[derive(Debug, Default)]
 pub(crate) struct ToolkitState {
+    // 字段见下；`new` 里给 Base64 的 Data URL 前缀设与 qraft 一致的默认开启。
     /// 当前显示的工具页；回到编辑器时为 `None`。
     pub active: Option<ToolId>,
     /// JSON 多文档工作区的文档，按创建顺序排列。
@@ -444,10 +445,18 @@ pub(crate) struct ToolkitState {
     pub file_name: Option<String>,
     /// Base64 最近一次运行的状态摘要（输入、输出字节与耗时）。
     pub base64_report: Base64Report,
-    /// Base64 解码输出的格式。
-    pub format: base64::OutputFormat,
-    /// Base64 输出格式菜单是否展开。
-    pub format_open: bool,
+    /// Base64 输入变化后等待自动执行的时刻（400ms 防抖）。
+    pub base64_auto_due: Option<Instant>,
+    /// 最近一次已同步的 Base64 输入文档修订号。
+    pub base64_seen_revision: Option<u64>,
+    /// Base64 最近一次解码错误的完整文案（预览面板显示）。
+    pub base64_error: Option<String>,
+    /// Base64 解码错误在输入中的字节偏移（用于错误定位 chip）。
+    pub base64_error_offset: Option<usize>,
+    /// Base64 宽松回退等提示（输出头部显示）。
+    pub base64_alert: Option<String>,
+    /// Base64 二进制结果为图片时解码出的位图（预览面板绘制）。
+    pub base64_image: Option<winc_preview::image::Pixels>,
     /// 最近一次运行的提示。
     pub message: Option<ToolMessage>,
     /// 文本比较选项。
@@ -464,6 +473,16 @@ pub(crate) struct ToolkitState {
     pub base64: ToolDocs,
     /// 文本比较的文档。
     pub compare: ToolDocs,
+}
+
+impl ToolkitState {
+    /// 新建工具箱状态：Base64 的 Data URL 前缀默认开启（与 qraft 的默认勾选一致）。
+    pub(crate) fn new() -> Self {
+        Self {
+            data_url: true,
+            ..Self::default()
+        }
+    }
 }
 
 impl App {
@@ -571,6 +590,21 @@ impl App {
             self.request_redraw();
         }
         false
+    }
+
+    /// 返回工具输入 / 输出文档所在窗格的编辑区矩形（不含上方头部与配置区）。
+    pub(crate) fn toolkit_tool_pane_rect(
+        &self,
+        _tool: ToolId,
+        doc: Option<DocumentId>,
+        _input: bool,
+    ) -> Option<Rect> {
+        let id = doc?;
+        self.panes
+            .rects
+            .iter()
+            .find(|pane| self.editor.pane_tabs(pane.id).0.contains(&id))
+            .map(|pane| pane.editor)
     }
 
     /// 工具页里窗格分隔线的上端（逻辑像素）：从头部行开始，不穿过标签栏或配置面板。
@@ -751,11 +785,6 @@ impl App {
 
     /// 处理工具箱面板、工具标签与工具页上的点击。
     pub(in crate::app) fn toolkit_click(&mut self, hit: ToolkitHit) {
-        if self.toolkit.format_open
-            && !matches!(hit, ToolkitHit::FormatMenu | ToolkitHit::FormatPick(_))
-        {
-            self.toolkit.format_open = false;
-        }
         if self.toolkit.mode_open && !matches!(hit, ToolkitHit::ModeMenu | ToolkitHit::ModePick(_))
         {
             self.toolkit.mode_open = false;
@@ -964,37 +993,49 @@ impl App {
             ToolkitHit::CompareOpenA => self.toolkit_pick_compare_file(false),
             ToolkitHit::CompareOpenB => self.toolkit_pick_compare_file(true),
             ToolkitHit::ErrorChip => self.toolkit_jump_to_error(),
+            ToolkitHit::Base64ErrorChip => self.toolkit_base64_jump_to_error(),
+            ToolkitHit::Base64Pane => {}
             ToolkitHit::Action(action) => {
                 if self.toolkit.action != action {
                     self.toolkit.action = action;
                     self.toolkit.mode_open = false;
-                    self.toolkit.format_open = false;
-                    if action == base64::Action::Encode {
-                        self.toolkit.mode_encode = base64::Mode::Text;
-                    } else {
-                        self.toolkit.mode_decode = base64::Mode::Text;
+                    match action {
+                        base64::Action::Encode => self.toolkit.mode_encode = base64::Mode::Text,
+                        base64::Action::Decode => self.toolkit.mode_decode = base64::Mode::Text,
                     }
-                    self.toolkit.binary = None;
+                    self.toolkit_base64_reset_workspace();
+                    self.toolkit_base64_schedule_auto();
                 }
             }
-            ToolkitHit::UrlSafe => self.toolkit.url_safe = !self.toolkit.url_safe,
-            ToolkitHit::Strict => self.toolkit.strict = !self.toolkit.strict,
-            ToolkitHit::HexUpper => self.toolkit.hex_upper = !self.toolkit.hex_upper,
-            ToolkitHit::DataUrl => self.toolkit.data_url = !self.toolkit.data_url,
-            ToolkitHit::FormatMenu => self.toolkit.format_open = !self.toolkit.format_open,
-            ToolkitHit::FormatPick(format) => {
-                self.toolkit.format = format;
-                self.toolkit.format_open = false;
+            ToolkitHit::UrlSafe => {
+                self.toolkit.url_safe = !self.toolkit.url_safe;
+                self.toolkit_base64_schedule_auto();
+            }
+            ToolkitHit::Strict => {
+                self.toolkit.strict = !self.toolkit.strict;
+                self.toolkit_base64_schedule_auto();
+            }
+            ToolkitHit::HexUpper => {
+                self.toolkit.hex_upper = !self.toolkit.hex_upper;
+                self.toolkit_base64_schedule_auto();
+            }
+            ToolkitHit::DataUrl => {
+                self.toolkit.data_url = !self.toolkit.data_url;
+                self.toolkit_base64_schedule_auto();
             }
             ToolkitHit::ModeMenu => self.toolkit.mode_open = !self.toolkit.mode_open,
             ToolkitHit::ModePick(mode) => {
-                if self.toolkit.action == base64::Action::Encode {
-                    self.toolkit.mode_encode = mode;
+                if self.toolkit_base64_mode() != mode {
+                    match self.toolkit.action {
+                        base64::Action::Encode => self.toolkit.mode_encode = mode,
+                        base64::Action::Decode => self.toolkit.mode_decode = mode,
+                    }
+                    self.toolkit.mode_open = false;
+                    self.toolkit_base64_reset_workspace();
+                    self.toolkit_base64_schedule_auto();
                 } else {
-                    self.toolkit.mode_decode = mode;
+                    self.toolkit.mode_open = false;
                 }
-                self.toolkit.mode_open = false;
-                self.toolkit.binary = None;
             }
             ToolkitHit::PickFile => self.toolkit_pick_file(),
             ToolkitHit::SaveBinary => self.toolkit_save_binary(),
@@ -1050,8 +1091,10 @@ impl App {
         }
         self.toolkit.active = Some(tool);
         self.toolkit.message = None;
-        self.toolkit.format_open = false;
         self.toolkit.mode_open = false;
+        self.toolkit.base64_error = None;
+        self.toolkit.base64_error_offset = None;
+        self.toolkit.base64_alert = None;
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
@@ -1107,6 +1150,13 @@ impl App {
                     t!("tools-base64-output-title"),
                     None,
                 );
+                self.toolkit_base64_mark_synced();
+                if self
+                    .toolkit_docs_text(ToolId::Base64Codec)
+                    .is_some_and(|text| !text.trim().is_empty())
+                {
+                    self.toolkit_base64_schedule_auto();
+                }
             }
             ToolId::TextCompare => self.toolkit_open_compare(),
         }
@@ -1218,8 +1268,8 @@ impl App {
             self.editor.active = Some(index);
         }
         self.toolkit.message = None;
-        self.toolkit.format_open = false;
         self.toolkit.mode_open = false;
+        self.toolkit.base64_auto_due = None;
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
@@ -1290,22 +1340,7 @@ impl App {
                     self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
                 }
             },
-            Some(ToolId::Base64Codec) => match std::fs::read(path) {
-                Ok(bytes) => {
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    self.toolkit.file_bytes = Some(bytes);
-                    self.toolkit.file_name = Some(name);
-                    self.toolkit.binary = None;
-                    self.toolkit_base64_run();
-                    self.request_redraw();
-                }
-                Err(error) => {
-                    self.toolkit.message = Some(toolkit_error(format!("{error}")));
-                }
-            },
+            Some(ToolId::Base64Codec) => self.toolkit_base64_load_file(path),
             Some(ToolId::TextCompare) => match std::fs::read_to_string(path) {
                 Ok(text) => {
                     let docs = self.docs(ToolId::TextCompare);

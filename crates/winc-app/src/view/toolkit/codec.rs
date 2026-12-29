@@ -1,10 +1,16 @@
-//! 开发者工具箱：Base64 转换器的配置面板、模式与输出格式菜单、头部状态。
+//! 开发者工具箱：Base64 转换器的配置面板、模式菜单、头部状态、文件拖放区与二进制预览。
 
 use winc_theme::RADIUS_ROW;
 use winc_toolkit::{ToolId, base64};
 
 use super::*;
 use crate::app::toolkit::{BASE64_CONFIG_H, TOOL_HEADER_H, ToolkitHit};
+
+/// 配置面板中模式按钮的高度（逻辑像素）。
+const MODE_BUTTON_H: f32 = 26.0;
+/// 文件拖放区与预览面板中「选择文件」按钮的宽高。
+const DROP_BUTTON_W: f32 = 104.0;
+const DROP_BUTTON_H: f32 = 28.0;
 
 /// 返回 Base64 配置面板中标签列与控件列的起始 x 坐标，避开顶栏左侧的侧栏开关。
 fn base64_origin(app: &App) -> (f32, f32) {
@@ -16,7 +22,62 @@ fn base64_origin(app: &App) -> (f32, f32) {
     (label_x, ctrl_x)
 }
 
-/// 绘制 Base64 工具页顶部的配置面板：标题、方向、模式（URL 安全、严格模式）与输出格式。
+/// 配置面板两行的 y 坐标（方向行、模式行）。
+fn config_rows(app: &App) -> (f32, f32) {
+    let row1 = app.layout.top_bar.y + 40.0;
+    (row1, row1 + 34.0)
+}
+
+/// 返回当前模式下「模式」一行各开关的文案与点击目标，以及它们在该行的总宽度。
+fn mode_switches(app: &App) -> Vec<(&'static str, bool, ToolkitHit)> {
+    let action = app.toolkit.action;
+    let mode = app.toolkit_base64_mode();
+    let mut switches = Vec::new();
+    if !mode.is_file() {
+        switches.push((
+            t!("tools-base64-url-safe"),
+            app.toolkit.url_safe,
+            ToolkitHit::UrlSafe,
+        ));
+    }
+    if action == base64::Action::Decode && mode == base64::Mode::Hex {
+        switches.push((
+            t!("tools-base64-hex-upper"),
+            app.toolkit.hex_upper,
+            ToolkitHit::HexUpper,
+        ));
+    }
+    if action == base64::Action::Encode && mode.is_file() {
+        switches.push((
+            t!("tools-base64-data-url"),
+            app.toolkit.data_url,
+            ToolkitHit::DataUrl,
+        ));
+    }
+    if action == base64::Action::Decode && !mode.is_file() {
+        switches.push((
+            t!("tools-base64-strict"),
+            app.toolkit.strict,
+            ToolkitHit::Strict,
+        ));
+    }
+    switches
+}
+
+/// 返回模式下拉按钮的矩形；`measure` 用来量开关宽度，绘制与菜单定位共用。
+fn mode_button(app: &App, frame: &mut Frame<'_>) -> Rect {
+    let (_, ctrl_x) = base64_origin(app);
+    let (_, row2_y) = config_rows(app);
+    let mut cx = ctrl_x;
+    for (label, ..) in mode_switches(app) {
+        cx += switch_option_width(app, frame, label) + 14.0;
+    }
+    let label = base64_mode_label(app.toolkit_base64_mode());
+    let width = dropdown_width(app, frame, label).max(144.0);
+    Rect::new(cx, row2_y + 1.0, width, MODE_BUTTON_H)
+}
+
+/// 绘制 Base64 工具页顶部的配置面板：标题、方向行与模式行（开关 + 模式下拉）。
 pub(super) fn draw_base64_config(app: &mut App, frame: &mut Frame<'_>) {
     let l = app.layout;
     let area = Rect::new(l.top_bar.x, l.top_bar.y, l.top_bar.w, BASE64_CONFIG_H);
@@ -58,8 +119,7 @@ pub(super) fn draw_base64_config(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
 
-    let row1_y = area.y + 40.0;
-    let row2_y = row1_y + 34.0;
+    let (row1_y, row2_y) = config_rows(app);
     {
         let p = &*app.palette;
         ui_text_small(
@@ -75,7 +135,7 @@ pub(super) fn draw_base64_config(app: &mut App, frame: &mut Frame<'_>) {
             frame,
             app,
             label_x,
-            Rect::new(label_x, row2_y, CONFIG_LABEL_GAP, 26.0),
+            Rect::new(label_x, row2_y, CONFIG_LABEL_GAP, MODE_BUTTON_H),
             t!("tools-base64-mode"),
             p.text_muted,
             clip,
@@ -95,77 +155,23 @@ pub(super) fn draw_base64_config(app: &mut App, frame: &mut Frame<'_>) {
             ToolkitHit::Action(base64::Action::Decode),
         ),
     ];
-    let segments_w = draw_segments_at(app, frame, ctrl_x, row1_y, &options, clip);
-    let mode = app.toolkit_base64_mode();
-    let mode_label = base64_mode_label(mode);
-    let mode_x = ctrl_x + segments_w + 12.0;
-    let mode_button = Rect::new(
-        mode_x,
-        row1_y,
-        dropdown_width(app, frame, mode_label),
-        SEGMENT_H,
-    );
+    draw_segments_at(app, frame, ctrl_x, row1_y, &options, clip);
+
+    let mut cx = ctrl_x;
+    for (label, on, hit) in mode_switches(app) {
+        cx += draw_switch_option(app, frame, (cx, row2_y), label, on, hit, clip) + 14.0;
+    }
+    let button = Rect::new(cx, row2_y + 1.0, mode_button(app, frame).w, MODE_BUTTON_H);
+    let mode_label = base64_mode_label(app.toolkit_base64_mode());
     draw_dropdown_state(
         app,
         frame,
-        mode_button,
+        button,
         mode_label,
-        false,
+        app.toolkit.mode_open,
         ToolkitHit::ModeMenu,
         clip,
     );
-
-    let file_kind = mode.is_file();
-    let encode = action == base64::Action::Encode;
-    let decode = action == base64::Action::Decode;
-    let mut cx = ctrl_x;
-    if !file_kind {
-        cx += draw_switch_option(
-            app,
-            frame,
-            (cx, row2_y),
-            t!("tools-base64-url-safe"),
-            app.toolkit.url_safe,
-            ToolkitHit::UrlSafe,
-            clip,
-        ) + 14.0;
-    }
-    if decode && mode == base64::Mode::Hex {
-        cx += draw_switch_option(
-            app,
-            frame,
-            (cx, row2_y),
-            t!("tools-base64-hex-upper"),
-            app.toolkit.hex_upper,
-            ToolkitHit::HexUpper,
-            clip,
-        ) + 14.0;
-    }
-    if encode && file_kind {
-        cx += draw_switch_option(
-            app,
-            frame,
-            (cx, row2_y),
-            t!("tools-base64-data-url"),
-            app.toolkit.data_url,
-            ToolkitHit::DataUrl,
-            clip,
-        ) + 14.0;
-    }
-    if !file_kind {
-        cx += draw_switch_option(
-            app,
-            frame,
-            (cx, row2_y),
-            t!("tools-base64-strict"),
-            app.toolkit.strict,
-            ToolkitHit::Strict,
-            clip,
-        ) + 14.0;
-    }
-    let label = format_label(app.toolkit.format);
-    let button = Rect::new(cx, row2_y + 1.0, dropdown_width(app, frame, label), 26.0);
-    draw_dropdown(app, frame, button, label, ToolkitHit::FormatMenu, clip);
 }
 
 /// 返回 Base64 模式的显示名。
@@ -186,37 +192,9 @@ fn base64_mode_label(mode: base64::Mode) -> &'static str {
     }
 }
 
-/// 返回 Base64 模式按钮的矩形，绘制模式菜单时使用。
-fn base64_mode_button(app: &App, frame: &mut Frame<'_>) -> Rect {
-    let l = app.layout;
-    let (_, ctrl_x) = base64_origin(app);
-    let row1_y = l.top_bar.y + 40.0;
-    let action = app.toolkit.action;
-    let options = [
-        (
-            t!("tools-base64-encode"),
-            action == base64::Action::Encode,
-            ToolkitHit::Action(base64::Action::Encode),
-        ),
-        (
-            t!("tools-base64-decode"),
-            action == base64::Action::Decode,
-            ToolkitHit::Action(base64::Action::Decode),
-        ),
-    ];
-    let (_, segments_w) = segment_metrics(app, frame, &options);
-    let label = base64_mode_label(app.toolkit_base64_mode());
-    Rect::new(
-        ctrl_x + segments_w + 12.0,
-        row1_y,
-        dropdown_width(app, frame, label),
-        SEGMENT_H,
-    )
-}
-
-/// 绘制 Base64 模式菜单：展开在模式按钮下方。
+/// 返回 mode 在模式列表（编码或解码）中的布局菜单下方的选项。
 pub(super) fn draw_mode_menu(app: &mut App, frame: &mut Frame<'_>) {
-    let button = base64_mode_button(app, frame);
+    let button = mode_button(app, frame);
     let modes: &[base64::Mode] = match app.toolkit.action {
         base64::Action::Encode => &base64::ENCODE_MODES,
         base64::Action::Decode => &base64::DECODE_MODES,
@@ -235,12 +213,12 @@ pub(super) fn draw_mode_menu(app: &mut App, frame: &mut Frame<'_>) {
         w,
         item_h * labels.len() as f32 + 6.0,
     );
-    let clip = app.layout.top_bar;
+    let top_bar = app.layout.top_bar;
     let clip = Rect::new(
-        clip.x,
-        clip.y,
-        clip.w,
-        (app.layout.status.y - clip.y).max(0.0),
+        top_bar.x,
+        top_bar.y,
+        top_bar.w,
+        (app.layout.status.y - top_bar.y).max(0.0),
     );
     frame.rect_clipped(menu, RADIUS_ROW, p.sidebar_bg, clip);
     let border = Stroke::rounded_rect(menu, RADIUS_ROW);
@@ -280,89 +258,7 @@ pub(super) fn draw_mode_menu(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 返回 Base64 输出格式按钮的矩形，绘制与弹出菜单共用。
-fn base64_format_button(app: &App, frame: &mut Frame<'_>) -> Rect {
-    let l = app.layout;
-    let (_, ctrl_x) = base64_origin(app);
-    let row2_y = l.top_bar.y + 40.0 + 34.0 + 1.0;
-    let url_w = switch_option_width(app, frame, t!("tools-base64-url-safe"));
-    let strict_w = switch_option_width(app, frame, t!("tools-base64-strict"));
-    let x = ctrl_x + url_w + 18.0 + strict_w + 18.0;
-    let label = format_label(app.toolkit.format);
-    Rect::new(x, row2_y, dropdown_width(app, frame, label), 26.0)
-}
-
-/// 绘制输出格式菜单：展开在按钮下方。
-pub(super) fn draw_format_menu(app: &mut App, frame: &mut Frame<'_>) {
-    let button = base64_format_button(app, frame);
-    let labels = base64::OutputFormat::ALL.map(format_label);
-    let p = &*app.palette;
-    let widest = labels
-        .iter()
-        .map(|label| frame.measure(Font::ui(app.fonts.ui_small), label))
-        .fold(0.0_f32, f32::max);
-    let item_h = 26.0;
-    let w = (widest + 24.0).max(button.w);
-    let menu = Rect::new(
-        button.x,
-        button.bottom() + 4.0,
-        w,
-        item_h * labels.len() as f32 + 6.0,
-    );
-    let clip = app.layout.top_bar;
-    let clip = Rect::new(
-        clip.x,
-        clip.y,
-        clip.w,
-        (app.layout.status.y - clip.y).max(0.0),
-    );
-    frame.rect_clipped(menu, RADIUS_ROW, p.sidebar_bg, clip);
-    let border = Stroke::rounded_rect(menu, RADIUS_ROW);
-    frame.stroke(&border, 1.0, p.border, clip);
-    for (index, format) in base64::OutputFormat::ALL.into_iter().enumerate() {
-        let label = labels[index];
-        let row = Rect::new(
-            menu.x + 3.0,
-            menu.y + 3.0 + index as f32 * item_h,
-            menu.w - 6.0,
-            item_h,
-        );
-        let selected = app.toolkit.format == format;
-        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::FormatPick(format));
-        if selected || hovered {
-            frame.rect_clipped(
-                row,
-                RADIUS_ROW - 2.0,
-                if selected { p.selected } else { p.hover },
-                clip,
-            );
-        }
-        let color = if selected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
-        let text_x = row.x + (row.w - text_w) / 2.0;
-        ui_text_small(frame, app, text_x, row, label, color, clip);
-        let hit_rect = row.intersect(clip);
-        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
-            app.hits
-                .toolkit_overlay
-                .push((hit_rect, ToolkitHit::FormatPick(format)));
-        }
-    }
-}
-
-/// 返回解码输出格式的显示名称。
-fn format_label(format: base64::OutputFormat) -> &'static str {
-    match format {
-        base64::OutputFormat::Text => t!("tools-base64-format-text"),
-        base64::OutputFormat::Hex => t!("tools-base64-format-hex"),
-    }
-}
-
-/// 绘制 Base64 工具页的输入、输出头部：左「输入」+「执行/选择文件」，右「输出」+「另存为/复制」。
+/// 绘制 Base64 工具页的输入、输出头部：左「输入 / 文件 / Base64 输入」、右「输出 / 预览」。
 pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
     let l = app.layout;
     let strip = Rect::new(
@@ -375,10 +271,23 @@ pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
     let mid = pane_mid(app);
     let left = Rect::new(strip.x, strip.y, (mid - strip.x).max(0.0), strip.h);
     let right = Rect::new(mid, strip.y, (strip.right() - mid).max(0.0), strip.h);
-    draw_header_title(app, frame, left, t!("tools-input"));
-    draw_header_title(app, frame, right, t!("tools-output"));
-    let encode = app.toolkit.action == base64::Action::Encode;
-    let encode_file = encode && app.toolkit_base64_mode().is_file();
+    let encode_file = app.base64_is_file_encode();
+    let file_decode = app.base64_is_file_decode();
+    let left_title = if encode_file {
+        t!("tools-base64-file-title")
+    } else if file_decode {
+        t!("tools-base64-input-title-base64")
+    } else {
+        t!("tools-input")
+    };
+    let right_title = if file_decode {
+        t!("tools-base64-preview-title")
+    } else {
+        t!("tools-output")
+    };
+    draw_header_title(app, frame, left, left_title);
+    draw_header_title(app, frame, right, right_title);
+
     let mut left_actions = Vec::new();
     if encode_file {
         left_actions.push(HeaderAction::new(
@@ -386,41 +295,70 @@ pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
             icons::open_file,
             Some(ToolkitHit::PickFile),
         ));
+    } else {
+        left_actions.push(HeaderAction::new(
+            t!("tools-execute"),
+            icons::sparkle,
+            Some(ToolkitHit::Run),
+        ));
+        if app.toolkit.action == base64::Action::Decode
+            && let Some((line, column)) = app.base64_error_location()
+        {
+            left_actions.push(HeaderAction {
+                label: t!(
+                    "tools-json-error-chip",
+                    line = line as u64,
+                    column = column as u64
+                ),
+                icon: icons::warning,
+                hit: Some(ToolkitHit::Base64ErrorChip),
+                chevron: false,
+                danger: true,
+            });
+        }
     }
-    left_actions.push(HeaderAction::new(
-        t!("tools-execute"),
-        icons::sparkle,
-        Some(ToolkitHit::Run),
-    ));
+
     let mut right_actions = Vec::new();
-    if app.toolkit.binary.is_some() {
+    if file_decode {
+        if app.toolkit.binary.is_some() {
+            right_actions.push(HeaderAction::new(
+                t!("tools-base64-save-as"),
+                icons::download,
+                Some(ToolkitHit::SaveBinary),
+            ));
+        }
+    } else {
+        if app.toolkit.binary.is_some() {
+            right_actions.push(HeaderAction::new(
+                t!("tools-base64-save-as"),
+                icons::download,
+                Some(ToolkitHit::SaveBinary),
+            ));
+        }
         right_actions.push(HeaderAction::new(
-            t!("tools-base64-save-as"),
-            icons::download,
-            Some(ToolkitHit::SaveBinary),
+            t!("tools-copy-text"),
+            icons::copy,
+            Some(ToolkitHit::Copy),
+        ));
+        let has_output = app.toolkit.binary.is_none()
+            && !app.toolkit_output_text(ToolId::Base64Codec).is_empty();
+        right_actions.push(HeaderAction::new(
+            t!("tools-send-to"),
+            icons::send,
+            has_output.then_some(ToolkitHit::SendMenu),
         ));
     }
-    right_actions.push(HeaderAction::new(
-        t!("tools-copy-text"),
-        icons::copy,
-        Some(ToolkitHit::Copy),
-    ));
-    let has_output =
-        app.toolkit.binary.is_none() && !app.toolkit_output_text(ToolId::Base64Codec).is_empty();
-    right_actions.push(HeaderAction::new(
-        t!("tools-send-to"),
-        icons::send,
-        has_output.then_some(ToolkitHit::SendMenu),
-    ));
-    // 文件类编码：在左侧标题后显示已选文件名与大小。
-    if encode_file && let Some(name) = app.toolkit.file_name.as_ref() {
+
+    if let Some(name) = app.toolkit.file_name.as_ref()
+        && encode_file
+    {
         let size = app
             .toolkit
             .file_bytes
             .as_ref()
             .map_or(0, |bytes| bytes.len());
         let info = format!("{name} · {}", base64::format_bytes(size));
-        let title_w = frame.measure(Font::ui(app.fonts.ui_small), t!("tools-input"));
+        let title_w = frame.measure(Font::ui(app.fonts.ui_small), left_title);
         let actions_w = header_actions_width(app, frame, &left_actions);
         let start = left.x + 12.0 + title_w + 10.0;
         let room = (left.right() - 6.0 - actions_w - 8.0 - start).max(0.0);
@@ -438,15 +376,40 @@ pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
             );
         }
     }
-    // 输出栏动作按钮左侧显示最近一次运行的字节数与耗时。
-    if let Some(status) = base64_status_text(app) {
+
+    let mut status = String::new();
+    if let Some(alert) = app.toolkit.base64_alert.as_ref() {
+        status.push_str("⚠ ");
+        status.push_str(alert);
+    }
+    if let Some(bytes) = base64_status_text(app) {
+        if !status.is_empty() {
+            status.push_str(" · ");
+        }
+        status.push_str(&bytes);
+    }
+    if !status.is_empty() && !file_decode {
         let actions_w = header_actions_width(app, frame, &right_actions);
-        let status_w = frame.measure(Font::ui(app.fonts.ui_small), &status);
+        let room = (right.w - 12.0 - actions_w - 8.0 - 40.0).max(0.0);
+        let shown = ellipsize(frame, &status, app.fonts.ui_small, room);
+        let status_w = frame.measure(Font::ui(app.fonts.ui_small), &shown);
         let x = right.right() - 6.0 - actions_w - 8.0 - status_w;
         if x > right.x + 40.0 {
             let p = &*app.palette;
-            let row = Rect::new(x, right.y, status_w, right.h);
-            ui_text_small(frame, app, x, row, &status, p.text_muted, right);
+            let color = if app.toolkit.base64_alert.is_some() {
+                p.warning
+            } else {
+                p.text_muted
+            };
+            ui_text_small(
+                frame,
+                app,
+                x,
+                Rect::new(x, right.y, status_w, right.h),
+                &shown,
+                color,
+                right,
+            );
         }
     }
     draw_header_actions_right(app, frame, left, &left_actions);
@@ -463,7 +426,7 @@ fn base64_status_text(app: &App) -> Option<String> {
         "tools-json-bytes",
         input = report.input_bytes as u64,
         output = report.output_bytes as u64,
-        ms = report.elapsed_ms,
+        ms = report.elapsed_ms
     ))
 }
 
@@ -474,4 +437,296 @@ fn header_actions_width(app: &App, frame: &mut Frame<'_>, actions: &[HeaderActio
         .map(|action| header_action_width(app, frame, &action.label, action.chevron))
         .sum::<f32>()
         + HEADER_ACTION_GAP * actions.len().saturating_sub(1) as f32
+}
+
+/// 当前编码模式的拖放区占位提示。
+fn encode_file_hint(mode: base64::Mode) -> &'static str {
+    match mode {
+        base64::Mode::Image => t!("tools-base64-encode-image-hint"),
+        base64::Mode::Audio => t!("tools-base64-encode-audio-hint"),
+        base64::Mode::Video => t!("tools-base64-encode-video-hint"),
+        base64::Mode::Pdf => t!("tools-base64-encode-pdf-hint"),
+        _ => t!("tools-base64-encode-file-hint"),
+    }
+}
+
+/// 当前解码模式的预览占位提示。
+fn decode_file_hint(mode: base64::Mode) -> &'static str {
+    match mode {
+        base64::Mode::Image => t!("tools-base64-decode-image-hint"),
+        base64::Mode::Audio => t!("tools-base64-decode-audio-hint"),
+        base64::Mode::Video => t!("tools-base64-decode-video-hint"),
+        base64::Mode::Pdf => t!("tools-base64-decode-pdf-hint"),
+        _ => t!("tools-base64-decode-file-hint"),
+    }
+}
+
+/// 绘制文件类编码的左侧拖放区：覆盖输入编辑器，显示文件信息或选择提示与按钮。
+pub(super) fn draw_base64_file_dropzone(app: &mut App, frame: &mut Frame<'_>) {
+    if !app.base64_is_file_encode() {
+        return;
+    }
+    let Some(rect) =
+        app.toolkit_tool_pane_rect(ToolId::Base64Codec, app.toolkit.base64.input, true)
+    else {
+        return;
+    };
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect(rect, p.editor_bg);
+    let cx = rect.x + rect.w / 2.0;
+    let cy = rect.y + rect.h / 2.0;
+    let mode = app.toolkit_base64_mode();
+    let icon_y = cy - 34.0;
+    if let Some(name) = app.toolkit.file_name.clone() {
+        let size = app
+            .toolkit
+            .file_bytes
+            .as_ref()
+            .map_or(0, |bytes| bytes.len());
+        let mime = base64::mime_for_name(&name);
+        icons::download(frame, (cx, icon_y), p.accent, rect);
+        let line = format!("{name} · {} · {mime}", base64::format_bytes(size));
+        let line = ellipsize(frame, &line, app.fonts.ui_small, rect.w - 32.0);
+        let line_w = frame.measure(Font::ui(app.fonts.ui_small), &line);
+        ui_text_small(
+            frame,
+            app,
+            cx - line_w / 2.0,
+            Rect::new(rect.x, icon_y + 18.0, rect.w, 20.0),
+            &line,
+            p.text_muted,
+            rect,
+        );
+    } else {
+        icons::open_file(frame, (cx, icon_y), p.text_muted, rect);
+        let hint = ellipsize(
+            frame,
+            encode_file_hint(mode),
+            app.fonts.ui_small,
+            rect.w - 32.0,
+        );
+        let hint_w = frame.measure(Font::ui(app.fonts.ui_small), &hint);
+        ui_text_small(
+            frame,
+            app,
+            cx - hint_w / 2.0,
+            Rect::new(rect.x, icon_y + 18.0, rect.w, 20.0),
+            &hint,
+            p.text_muted,
+            rect,
+        );
+    }
+    // 选择文件按钮。
+    let button = Rect::new(
+        cx - DROP_BUTTON_W / 2.0,
+        icon_y + 48.0,
+        DROP_BUTTON_W,
+        DROP_BUTTON_H,
+    );
+    let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::PickFile);
+    frame.rect_clipped(
+        button,
+        RADIUS_ROW,
+        if hovered { p.hover } else { p.sidebar_bg },
+        rect,
+    );
+    let border = Stroke::rounded_rect(button, RADIUS_ROW);
+    frame.stroke(
+        &border,
+        1.0,
+        if hovered { p.accent } else { p.border },
+        rect,
+    );
+    let label = t!("tools-base64-choose-file");
+    let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+    ui_text_small(
+        frame,
+        app,
+        cx - text_w / 2.0,
+        button,
+        label,
+        if hovered { p.text } else { p.text_muted },
+        rect,
+    );
+    app.hits
+        .toolkit_overlay
+        .push((button, ToolkitHit::PickFile));
+    app.hits
+        .toolkit_overlay
+        .push((rect, ToolkitHit::Base64Pane));
+}
+
+/// 绘制文件类解码的右侧预览面板：图片位图预览，其他类型显示文件卡片，出错时显示错误文字。
+pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
+    if !app.base64_is_file_decode() {
+        return;
+    }
+    let Some(rect) =
+        app.toolkit_tool_pane_rect(ToolId::Base64Codec, app.toolkit.base64.output, false)
+    else {
+        return;
+    };
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect(rect, p.editor_bg);
+    let mode = app.toolkit_base64_mode();
+    if let Some(error) = app.toolkit.base64_error.clone() {
+        let font = Font::ui(app.fonts.ui_small);
+        let lines = wrap_text(frame, font, &error, (rect.w - 40.0).max(60.0));
+        let line_h = 18.0;
+        let total = lines.len() as f32 * line_h;
+        let mut y = rect.y + (rect.h - total) / 2.0;
+        for line in lines {
+            let text_w = frame.measure(font, &line);
+            ui_text_small(
+                frame,
+                app,
+                rect.x + (rect.w - text_w) / 2.0,
+                Rect::new(rect.x, y, rect.w, line_h),
+                &line,
+                p.error,
+                rect,
+            );
+            y += line_h;
+        }
+        app.hits
+            .toolkit_overlay
+            .push((rect, ToolkitHit::Base64Pane));
+        return;
+    }
+    let Some(binary) = app.toolkit.binary.clone() else {
+        let hint = ellipsize(
+            frame,
+            decode_file_hint(mode),
+            app.fonts.ui_small,
+            rect.w - 32.0,
+        );
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &hint);
+        ui_text_small(
+            frame,
+            app,
+            rect.x + (rect.w - text_w) / 2.0,
+            Rect::new(rect.x, rect.y + (rect.h - 20.0) / 2.0, rect.w, 20.0),
+            &hint,
+            p.text_muted,
+            rect,
+        );
+        app.hits
+            .toolkit_overlay
+            .push((rect, ToolkitHit::Base64Pane));
+        return;
+    };
+    if let Some(image) = app.toolkit.base64_image.as_ref() {
+        let pad = 14.0;
+        let (avail_w, avail_h) = ((rect.w - pad * 2.0).max(1.0), (rect.h - pad * 2.0).max(1.0));
+        let scale = (avail_w / image.width as f32)
+            .min(avail_h / image.height as f32)
+            .min(1.0);
+        let w = (image.width as f32 * scale).max(1.0);
+        let h = (image.height as f32 * scale).max(1.0);
+        let dest = Rect::new(
+            rect.x + (rect.w - w) / 2.0,
+            rect.y + (rect.h - h) / 2.0,
+            w,
+            h,
+        );
+        frame.pixels_scaled(dest, image.width, image.height, &image.rgba, rect);
+    } else {
+        // 非图片：文件卡片（名称 / MIME / 大小），另存为按钮在右上头部。
+        let card_w = 260.0_f32.min(rect.w - 32.0);
+        let card_h = 132.0_f32.min(rect.h - 32.0);
+        let card = Rect::new(
+            rect.x + (rect.w - card_w) / 2.0,
+            rect.y + (rect.h - card_h) / 2.0,
+            card_w,
+            card_h,
+        );
+        frame.rect_clipped(card, RADIUS_ROW, p.sidebar_bg, rect);
+        let border = Stroke::rounded_rect(card, RADIUS_ROW);
+        frame.stroke(&border, 1.0, p.border, rect);
+        let cx = card.x + card.w / 2.0;
+        icons::download(frame, (cx, card.y + 34.0), p.accent, card);
+        let ext = mime_ext(binary.mime);
+        let name = format!("decoded.{ext}");
+        let name_w = frame.measure(Font::ui(app.fonts.ui), &name);
+        ui_text(
+            frame,
+            app,
+            cx - name_w / 2.0,
+            Rect::new(card.x, card.y + 58.0, card.w, 20.0),
+            &name,
+            p.text,
+            card,
+        );
+        let meta = format!(
+            "{} · {}",
+            binary.mime,
+            base64::format_bytes(binary.bytes.len())
+        );
+        let meta = ellipsize(frame, &meta, app.fonts.ui_small, card.w - 16.0);
+        let meta_w = frame.measure(Font::ui(app.fonts.ui_small), &meta);
+        ui_text_small(
+            frame,
+            app,
+            cx - meta_w / 2.0,
+            Rect::new(card.x, card.y + 82.0, card.w, 20.0),
+            &meta,
+            p.text_muted,
+            card,
+        );
+    }
+    app.hits
+        .toolkit_overlay
+        .push((rect, ToolkitHit::Base64Pane));
+}
+
+/// 返回 MIME 对应的默认扩展名（预览卡片文件名使用）。
+fn mime_ext(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        "image/x-icon" => "ico",
+        "application/pdf" => "pdf",
+        "audio/mpeg" => "mp3",
+        "audio/wav" => "wav",
+        "audio/ogg" => "ogg",
+        "video/mp4" => "mp4",
+        "video/webm" => "webm",
+        _ => "bin",
+    }
+}
+
+/// 按最大宽度逐字折行（保留原有换行）。
+fn wrap_text(frame: &mut Frame<'_>, font: Font, text: &str, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.split('\n') {
+        if raw.is_empty() {
+            lines.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for ch in raw.chars() {
+            let mut candidate = line.clone();
+            candidate.push(ch);
+            if !line.is_empty() && frame.measure(font, &candidate) > max_w {
+                lines.push(std::mem::take(&mut line));
+                line.push(ch);
+            } else {
+                line = candidate;
+            }
+        }
+        lines.push(line);
+    }
+    lines
 }

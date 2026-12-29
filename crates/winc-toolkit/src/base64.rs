@@ -15,9 +15,9 @@ use base64::engine::{DecodePaddingMode, GeneralPurposeConfig};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Action {
     /// 编码为 Base64。
-    #[default]
     Encode,
-    /// 从 Base64 解码。
+    /// 从 Base64 解码（默认方向，与 qraft 一致）。
+    #[default]
     Decode,
 }
 

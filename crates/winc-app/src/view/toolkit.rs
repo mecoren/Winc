@@ -16,7 +16,10 @@ use winc_toolkit::ToolId;
 use super::*;
 use crate::app::toolkit::{JsonView, ToolkitHit};
 
-use codec::{draw_base64_config, draw_base64_header, draw_format_menu, draw_mode_menu};
+use codec::{
+    draw_base64_config, draw_base64_file_dropzone, draw_base64_header, draw_base64_preview,
+    draw_mode_menu,
+};
 use compare::{draw_compare_header, draw_compare_toolbar};
 use json_formatter::{
     draw_json_header, draw_json_query, draw_json_tree, draw_send_menu, draw_tool_tabs,
@@ -64,8 +67,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
             JsonView::Text => {}
         }
     }
-    if app.toolkit_page() == Some(ToolId::Base64Codec) && app.toolkit.format_open {
-        draw_format_menu(app, frame);
+    if app.toolkit_page() == Some(ToolId::Base64Codec) {
+        draw_base64_file_dropzone(app, frame);
+        draw_base64_preview(app, frame);
     }
     if app.toolkit_page() == Some(ToolId::Base64Codec) && app.toolkit.mode_open {
         draw_mode_menu(app, frame);
@@ -357,18 +361,6 @@ pub(super) fn draw_switch_option(
 /// 返回下拉按钮的宽度。
 pub(super) fn dropdown_width(app: &App, frame: &mut Frame<'_>, label: &str) -> f32 {
     10.0 + frame.measure(Font::ui(app.fonts.ui_small), label) + 16.0
-}
-
-/// 绘制一个下拉按钮（当前值与向下箭头）。
-pub(super) fn draw_dropdown(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    hit: ToolkitHit,
-    clip: Rect,
-) {
-    draw_dropdown_state(app, frame, rect, label, app.toolkit.format_open, hit, clip);
 }
 
 /// 绘制一个带展开状态的下拉按钮（当前值与向下箭头）。

@@ -233,7 +233,7 @@ impl App {
             },
             word_highlights: Vec::new(),
             search_dialog: Default::default(),
-            toolkit: crate::app::toolkit::ToolkitState::default(),
+            toolkit: crate::app::toolkit::ToolkitState::new(),
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
                 project_watch: None,

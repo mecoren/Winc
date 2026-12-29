@@ -1,6 +1,13 @@
-//! 开发者工具箱：Base64 转换器的运行、文件读写与错误文案。
+//! 开发者工具箱：Base64 转换器的运行、自动执行、文件读写、错误定位与预览数据。
+
+use std::path::Path;
+use std::time::Duration;
 
 use super::*;
+use crate::app::Focus;
+
+/// Base64 文本 / 文件解码输入变化后的自动执行防抖窗口（毫秒），与 qraft 一致。
+pub(crate) const BASE64_AUTO_DELAY: Duration = Duration::from_millis(400);
 
 impl App {
     /// 返回 Base64 当前方向对应的模式。
@@ -11,20 +18,70 @@ impl App {
         }
     }
 
-    /// 运行 Base64 转换：文本类走多模式执行，文件类编码读取已选文件字节。
+    /// 当前是否为文件类编码（左侧显示拖放区，不自动执行）。
+    pub(crate) fn base64_is_file_encode(&self) -> bool {
+        self.toolkit.action == base64::Action::Encode && self.toolkit_base64_mode().is_file()
+    }
+
+    /// 当前是否为文件类解码（右侧显示二进制预览面板）。
+    pub(crate) fn base64_is_file_decode(&self) -> bool {
+        self.toolkit.action == base64::Action::Decode && self.toolkit_base64_mode().is_file()
+    }
+
+    /// 当前模式是否由自动执行驱动（文本类编解码与文件类解码；文件编码靠选文件触发）。
+    pub(super) fn base64_auto_enabled(&self) -> bool {
+        !self.base64_is_file_encode()
+    }
+
+    /// 把输入文档当前修订号记为已同步，取消待执行的自动执行。
+    pub(super) fn toolkit_base64_mark_synced(&mut self) {
+        let revision = self
+            .toolkit
+            .base64
+            .input
+            .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+            .map(|doc| doc.revision);
+        self.toolkit.base64_seen_revision = revision;
+        self.toolkit.base64_auto_due = None;
+    }
+
+    /// 安排一次 400ms 后的自动执行（方向 / 模式 / 选项变化后调用）。
+    pub(super) fn toolkit_base64_schedule_auto(&mut self) {
+        if self.toolkit_page() == Some(ToolId::Base64Codec) && self.base64_auto_enabled() {
+            self.toolkit.base64_auto_due = Some(Instant::now() + BASE64_AUTO_DELAY);
+        }
+    }
+
+    /// 清空输出、二进制结果、已选文件与错误 / 告警（保留输入文本），
+    /// 对应 qraft 切换方向 / 模式时的 `resetWorkspace`。
+    pub(super) fn toolkit_base64_reset_workspace(&mut self) {
+        self.toolkit.binary = None;
+        self.toolkit.base64_image = None;
+        self.toolkit.file_bytes = None;
+        self.toolkit.file_name = None;
+        self.toolkit.base64_error = None;
+        self.toolkit.base64_error_offset = None;
+        self.toolkit.base64_alert = None;
+        self.toolkit.base64_report = Base64Report::default();
+        self.toolkit.message = None;
+        if self.toolkit_page() == Some(ToolId::Base64Codec) {
+            self.toolkit_write_output(
+                ToolId::Base64Codec,
+                t!("tools-base64-output-title"),
+                "",
+                None,
+            );
+        }
+        self.toolkit_base64_mark_synced();
+    }
+
+    /// 运行 Base64 转换：文本类走多模式执行，文件类编码读取已选文件字节；
+    /// 文件类解码输出二进制预览数据。
     pub(super) fn toolkit_base64_run(&mut self) {
         let action = self.toolkit.action;
-        let mut mode = self.toolkit_base64_mode();
-        if action == base64::Action::Decode
-            && matches!(
-                mode,
-                base64::Mode::Text | base64::Mode::Url | base64::Mode::Css | base64::Mode::Html
-            )
-            && self.toolkit.format == base64::OutputFormat::Hex
-        {
-            mode = base64::Mode::Hex;
-        }
+        let mode = self.toolkit_base64_mode();
         let started = Instant::now();
+        self.toolkit_base64_mark_synced();
         if action == base64::Action::Encode && mode.is_file() {
             let Some(bytes) = self.toolkit.file_bytes.clone() else {
                 self.toolkit.message = Some(toolkit_error(t!("tools-base64-no-file").to_owned()));
@@ -35,6 +92,10 @@ impl App {
             let out =
                 base64::encode_bytes(&bytes, self.toolkit.url_safe, self.toolkit.data_url, mime);
             self.toolkit.binary = None;
+            self.toolkit.base64_image = None;
+            self.toolkit.base64_error = None;
+            self.toolkit.base64_error_offset = None;
+            self.toolkit.base64_alert = None;
             self.toolkit.message = None;
             self.toolkit.base64_report = Base64Report {
                 input_bytes: bytes.len(),
@@ -53,6 +114,23 @@ impl App {
             self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             return;
         };
+        // 空输入：与 qraft 的自动路径一致，清空输出与预览但不报错。
+        if text.trim().is_empty() {
+            self.toolkit.binary = None;
+            self.toolkit.base64_image = None;
+            self.toolkit.base64_error = None;
+            self.toolkit.base64_error_offset = None;
+            self.toolkit.base64_alert = None;
+            self.toolkit.base64_report = Base64Report::default();
+            self.toolkit.message = None;
+            self.toolkit_write_output(
+                ToolId::Base64Codec,
+                t!("tools-base64-output-title"),
+                "",
+                None,
+            );
+            return;
+        }
         match base64::execute(
             &text,
             action,
@@ -71,15 +149,22 @@ impl App {
                     output_bytes: output_len,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                 };
-                let alert = outcome.alert.map(|text| ToolMessage { text, error: false });
+                self.toolkit.base64_error = None;
+                self.toolkit.base64_error_offset = None;
+                self.toolkit.base64_alert = outcome.alert;
+                self.toolkit.message = None;
                 if let Some(binary) = outcome.binary {
                     let summary = format!(
                         "{} · {}",
                         binary.mime,
                         base64::format_bytes(binary.bytes.len()),
                     );
+                    self.toolkit.base64_image = binary
+                        .mime
+                        .starts_with("image/")
+                        .then(|| winc_preview::image::decode_bytes(&binary.bytes).ok())
+                        .flatten();
                     self.toolkit.binary = Some(binary);
-                    self.toolkit.message = alert;
                     self.toolkit_write_output(
                         ToolId::Base64Codec,
                         t!("tools-base64-output-title"),
@@ -88,7 +173,7 @@ impl App {
                     );
                 } else {
                     self.toolkit.binary = None;
-                    self.toolkit.message = alert;
+                    self.toolkit.base64_image = None;
                     self.toolkit_write_output(
                         ToolId::Base64Codec,
                         t!("tools-base64-output-title"),
@@ -97,8 +182,110 @@ impl App {
                     );
                 }
             }
-            Err(err) => self.toolkit.message = Some(toolkit_error(base64_error(err))),
+            Err(err) => {
+                let prefix = if action == base64::Action::Decode {
+                    t!("tools-base64-decode-failed")
+                } else {
+                    t!("tools-base64-execute-failed")
+                };
+                let message = format!("{prefix}{}", base64_error(err.clone()));
+                self.toolkit.base64_error_offset = base64_error_offset(&err, &text);
+                self.toolkit.base64_error = Some(message.clone());
+                self.toolkit.base64_alert = None;
+                self.toolkit.binary = None;
+                self.toolkit.base64_image = None;
+                self.toolkit.base64_report = Base64Report::default();
+                self.toolkit.message = None;
+                self.toolkit_write_output(
+                    ToolId::Base64Codec,
+                    t!("tools-base64-output-title"),
+                    &message,
+                    None,
+                );
+            }
         }
+    }
+
+    /// 读取一个本地文件到文件类编码模式并立即编码（文件对话框与拖放共用）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：工具箱的文件来自本机文件对话框或拖放"
+    )]
+    pub(super) fn toolkit_base64_load_file(&mut self, path: &Path) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.toolkit.file_bytes = Some(bytes);
+                self.toolkit.file_name = Some(name);
+                self.toolkit.binary = None;
+                self.toolkit.base64_image = None;
+                self.toolkit.base64_error = None;
+                self.toolkit.base64_error_offset = None;
+                self.toolkit.base64_alert = None;
+                self.toolkit.message = None;
+                self.toolkit_base64_run();
+                self.request_redraw();
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(format!("{error}")));
+            }
+        }
+    }
+
+    /// 拖放文件到 Base64 左区：文件类编码接受文件并立即编码，返回是否已处理。
+    pub(crate) fn toolkit_drop_file(&mut self, path: &Path, x: f32, y: f32) -> bool {
+        if self.toolkit_page() != Some(ToolId::Base64Codec) || !self.base64_is_file_encode() {
+            return false;
+        }
+        let Some(rect) =
+            self.toolkit_tool_pane_rect(ToolId::Base64Codec, self.toolkit.base64.input, true)
+        else {
+            return false;
+        };
+        if !rect.contains(x, y) {
+            return false;
+        }
+        self.toolkit_base64_load_file(path);
+        true
+    }
+
+    /// 解码错误的行列（1 基）：由错误字节偏移换算到输入原文。
+    pub(crate) fn base64_error_location(&self) -> Option<(usize, usize)> {
+        let offset = self.toolkit.base64_error_offset?;
+        let input = self.toolkit.base64.input?;
+        let text = self.doc_text(input)?;
+        Some(offset_to_line_column(&text, offset))
+    }
+
+    /// 点击错误定位 chip：聚焦输入窗格并跳到出错的行列。
+    pub(super) fn toolkit_base64_jump_to_error(&mut self) {
+        let Some(offset) = self.toolkit.base64_error_offset else {
+            return;
+        };
+        let Some(input) = self.toolkit.base64.input else {
+            return;
+        };
+        let Some(text) = self.doc_text(input) else {
+            return;
+        };
+        let mut byte = offset.min(text.len());
+        while byte > 0 && !text.is_char_boundary(byte) {
+            byte -= 1;
+        }
+        let position = text[..byte].chars().count();
+        if let Some(pane) = self.pane_of_doc(input)
+            && pane != self.editor.panes.focused
+        {
+            self.focus_pane(pane);
+        }
+        if let Some(index) = self.editor.documents.iter().position(|d| d.id == input) {
+            self.editor.documents[index].selection = Selection::point(position);
+            self.activate_tab(index);
+        }
+        self.set_focus(Focus::Editor);
     }
 
     /// 弹出文件选择框，为 Base64 文件类编码选择文件。
@@ -134,8 +321,39 @@ impl App {
     }
 }
 
+/// 把 UTF-8 字节偏移换算为 1 基的 `(行, 列)`。
+pub(crate) fn offset_to_line_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut byte = offset.min(text.len());
+    while byte > 0 && !text.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    let before = &text[..byte];
+    let line = before.bytes().filter(|&b| b == b'\n').count() + 1;
+    let column = before
+        .rsplit_once('\n')
+        .map_or(before, |(_, tail)| tail)
+        .chars()
+        .count()
+        + 1;
+    (line, column)
+}
+
+/// 从 Base64 错误中提取原始输入中的字节偏移（供错误定位 chip 使用）。
+fn base64_error_offset(err: &base64::Base64Error, input: &str) -> Option<usize> {
+    match err {
+        base64::Base64Error::InvalidCharacter { index, .. } => {
+            input.char_indices().nth(*index).map(|(offset, _)| offset)
+        }
+        base64::Base64Error::InvalidBase64(message) => {
+            let (_, offset) = message.rsplit_once("[offset=")?;
+            offset.trim_end_matches(']').parse().ok()
+        }
+        _ => None,
+    }
+}
+
 /// 返回 MIME 对应的默认扩展名（二进制解码另存为时使用）。
-fn mime_ext(mime: &str) -> &'static str {
+pub(crate) fn mime_ext(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
         "image/jpeg" => "jpg",

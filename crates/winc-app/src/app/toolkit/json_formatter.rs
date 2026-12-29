@@ -462,6 +462,22 @@ impl App {
         if y >= l.top_bar.y && y < header_bottom {
             return true;
         }
+        if tool == ToolId::Base64Codec {
+            if self.base64_is_file_encode()
+                && self
+                    .toolkit_tool_pane_rect(tool, self.toolkit.base64.input, true)
+                    .is_some_and(|rect| rect.contains(x, y))
+            {
+                return true;
+            }
+            if self.base64_is_file_decode()
+                && self
+                    .toolkit_tool_pane_rect(tool, self.toolkit.base64.output, false)
+                    .is_some_and(|rect| rect.contains(x, y))
+            {
+                return true;
+            }
+        }
         tool == ToolId::JsonFormatter
             && self.toolkit.json_view != JsonView::Text
             && self
@@ -726,6 +742,9 @@ impl App {
             }
             SendTarget::Base64Codec => {
                 self.toolkit_dismiss(None);
+                // 发往 Base64 的文本按「编码为 Base64」处理；避免默认解码方向直接把文本当编码拒绝。
+                self.toolkit.action = base64::Action::Encode;
+                self.toolkit.mode_encode = base64::Mode::Text;
                 self.toolkit_open(ToolId::Base64Codec);
                 self.toolkit_set_input(ToolId::Base64Codec, &text);
                 self.toolkit_base64_run();

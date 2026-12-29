@@ -229,9 +229,10 @@ fn toolkit_shortcuts_run_clear_and_copy() {
     paint(&mut app);
     let b64_input = app.toolkit.base64.input.expect("应有输入文档");
     let b64_output = app.toolkit.base64.output.expect("应有输出文档");
-    app.run(winc_editor::Command::Insert("hi".into()));
+    // Base64 默认方向为解码。
+    app.run(winc_editor::Command::Insert("aGk=".into()));
     assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
-    assert_eq!(text(&app, b64_output), "aGk=");
+    assert_eq!(text(&app, b64_output), "hi");
     assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
     assert_eq!(text(&app, b64_input), "");
     assert_eq!(text(&app, b64_output), "");
@@ -673,12 +674,14 @@ fn base64_config_top_and_strict_and_hex_output() {
         app.layout.editor.y >= app.layout.top_bar.y + BASE64_CONFIG_H + TOOL_HEADER_H - 0.01,
         "编辑区让出顶部配置与输入输出头部"
     );
+    // 默认方向为解码（与 qraft 一致）。
+    assert_eq!(app.toolkit.action, winc_toolkit::base64::Action::Decode);
     for hit in [
         ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
         ToolkitHit::Action(winc_toolkit::base64::Action::Decode),
         ToolkitHit::UrlSafe,
         ToolkitHit::Strict,
-        ToolkitHit::FormatMenu,
+        ToolkitHit::ModeMenu,
         ToolkitHit::Run,
         ToolkitHit::Copy,
     ] {
@@ -687,77 +690,119 @@ fn base64_config_top_and_strict_and_hex_output() {
             "顶部配置与头部应有 {hit:?}"
         );
     }
+    let input = app.toolkit.base64.input.expect("应有输入文档");
     let output = app.toolkit.base64.output.expect("应有输出文档");
 
-    app.run(winc_editor::Command::Insert("hi".into()));
-    paint(&mut app);
-    press(&mut app, ToolkitHit::Run);
-    paint(&mut app);
-    assert_eq!(text(&app, output), "aGk=");
-
-    // 切到解码，输入编码后的文本。
-    press(
-        &mut app,
-        ToolkitHit::Action(winc_toolkit::base64::Action::Decode),
-    );
-    paint(&mut app);
-    app.run(winc_editor::Command::SelectAll);
+    // 默认解码：宽松模式接受缺少填充的输入。
     app.run(winc_editor::Command::Insert("aGVsbG8".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     assert_eq!(text(&app, output), "hello");
+    assert!(app.toolkit.base64_error.is_none());
 
-    // 严格模式：缺少填充的输入被拒绝。
+    // 严格模式：缺少填充的输入被拒绝，错误写入输出框并记录定位状态。
     press(&mut app, ToolkitHit::Strict);
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
-    assert!(app.toolkit.message.as_ref().is_some_and(|m| m.error));
-    assert_eq!(text(&app, output), "hello");
+    assert!(app.toolkit.base64_error.is_some());
+    assert!(text(&app, output).contains("解码失败"));
 
-    // 补上填充后严格模式通过。
-    app.run(winc_editor::Command::Insert("=".into()));
+    // 补上填充后严格模式通过，错误状态清空。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("aGVsbG8=".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
-    assert!(app.toolkit.message.is_none());
+    assert!(app.toolkit.base64_error.is_none());
     assert_eq!(text(&app, output), "hello");
 
-    // 输出格式切到 Hex：非 UTF-8 字节也能显示。
-    press(&mut app, ToolkitHit::FormatMenu);
+    // 解码 Hex 模式：非 UTF-8 字节按十六进制显示，可切换大小写。
+    press(&mut app, ToolkitHit::ModeMenu);
     paint(&mut app);
     press(
         &mut app,
-        ToolkitHit::FormatPick(winc_toolkit::base64::OutputFormat::Hex),
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::Hex),
     );
     paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::HexUpper));
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("/w==".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     assert_eq!(text(&app, output), "ff");
+    press(&mut app, ToolkitHit::HexUpper);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "FF");
 
-    // 非法字符：面板显示错误，输出保持上一次结果。
+    // 非法字符：错误写入输出框，错误定位 chip 可跳到出错位置，模式不变。
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("*".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
-    assert!(app.toolkit.message.as_ref().is_some_and(|m| m.error));
-    assert_eq!(text(&app, output), "ff");
+    assert!(app.toolkit.base64_error.is_some());
+    assert!(app.toolkit.base64_error_offset.is_some());
+    assert_eq!(app.base64_error_location(), Some((1, 1)));
+    assert!(text(&app, output).contains("解码失败"));
+    assert!(has_hit(&app, ToolkitHit::Base64ErrorChip));
+    press(&mut app, ToolkitHit::Base64ErrorChip);
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    let doc = app.editor.documents.iter().find(|d| d.id == input).unwrap();
+    assert_eq!(doc.selection.head, 0);
 
-    // 切回编码并留一张截图（设置 WINC_SNAPSHOT_DIR 时）。
+    // 切到编码：严格模式开关隐藏，切换方向会清空输出与错误。
     press(
         &mut app,
         ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit.action, winc_toolkit::base64::Action::Encode);
+    assert!(text(&app, output).is_empty());
+    assert!(app.toolkit.base64_error.is_none());
+    assert!(!has_hit(&app, ToolkitHit::Strict));
+    assert!(has_hit(&app, ToolkitHit::UrlSafe));
+    assert!(!has_hit(&app, ToolkitHit::HexUpper));
+
+    // 文件编码模式：Data URL 开关出现，保留了编码后的文件选择入口。
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::File),
+    );
+    paint(&mut app);
+    assert!(app.base64_is_file_encode());
+    assert!(has_hit(&app, ToolkitHit::DataUrl));
+    assert!(!has_hit(&app, ToolkitHit::UrlSafe));
+    assert!(has_hit(&app, ToolkitHit::PickFile));
+    assert!(
+        app.hits
+            .toolkit_overlay
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Base64Pane),
+        "文件编码应绘制拖放区并拦截落点"
+    );
+
+    // 切回编码 + Text 并留一张截图（设置 WINC_SNAPSHOT_DIR 时）。
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::Text),
     );
     paint(&mut app);
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("hello".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "aGVsbG8=");
     shoot_if_asked(&mut app, "toolkit-base64");
 }
 
@@ -766,6 +811,12 @@ fn base64_url_safe_and_strict_alphabet() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::Base64Codec);
     let output = app.toolkit.base64.output.expect("应有输出文档");
+    // 默认解码方向先切到编码，启用 URL 安全字母表。
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
+    );
+    paint(&mut app);
     press(&mut app, ToolkitHit::UrlSafe);
     paint(&mut app);
     app.run(winc_editor::Command::Insert("hi?".into()));
@@ -787,15 +838,165 @@ fn base64_url_safe_and_strict_alphabet() {
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
-    assert!(app.toolkit.message.as_ref().is_some_and(|m| m.error));
+    assert!(app.toolkit.base64_error.is_some());
+    assert!(text(&app, output).contains("解码失败"));
 
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("aGk_".into()));
     paint(&mut app);
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
-    assert!(app.toolkit.message.is_none());
+    assert!(app.toolkit.base64_error.is_none());
     assert_eq!(text(&app, output), "hi?");
+}
+
+#[test]
+fn base64_auto_runs_after_debounce_but_not_for_file_encode() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Base64Codec);
+    let output = app.toolkit.base64.output.expect("应有输出文档");
+    let now = Instant::now();
+    app.run(winc_editor::Command::Insert("aGk=".into()));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "");
+    app.toolkit_tick(now);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "", "防抖窗口内不执行");
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "hi");
+
+    // 编码方向同样自动执行。
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
+    );
+    paint(&mut app);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("hi".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "aGk=");
+
+    // 文件编码不注册自动执行，靠选择 / 拖放文件触发。
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::File),
+    );
+    paint(&mut app);
+    assert!(app.toolkit.base64_auto_due.is_none());
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("ignored".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now + Duration::from_millis(450));
+    assert!(app.toolkit.base64_auto_due.is_none());
+}
+
+#[test]
+fn base64_file_encode_drop_and_file_decode_preview() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let png_path = dir.path().join("dot.png");
+    let (_, png_bytes) = winc_preview::image::decode_data_url(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    )
+    .expect("有效 PNG");
+    std::fs::write(&png_path, &png_bytes).expect("写入测试图片");
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Base64Codec);
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
+    );
+    paint(&mut app);
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::Image),
+    );
+    paint(&mut app);
+    assert!(app.base64_is_file_encode());
+    assert!(
+        app.hits
+            .toolkit_overlay
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Base64Pane)
+    );
+
+    // 拖放文件到左侧拖放区：读入文件并立即按 Data URL 编码。
+    let left = app
+        .toolkit_tool_pane_rect(ToolId::Base64Codec, app.toolkit.base64.input, true)
+        .expect("左侧窗格");
+    app.drop_file_at(&png_path, left.x + left.w / 2.0, left.y + left.h / 2.0);
+    paint(&mut app);
+    let output = app.toolkit.base64.output.expect("输出文档");
+    assert_eq!(app.toolkit.file_name.as_deref(), Some("dot.png"));
+    assert_eq!(
+        app.toolkit.file_bytes.as_deref(),
+        Some(png_bytes.as_slice())
+    );
+    let encoded = text(&app, output);
+    assert!(
+        encoded.starts_with("data:image/png;base64,"),
+        "文件编码应输出 Data URL: {encoded}"
+    );
+    assert!(app.toolkit.base64_alert.is_none());
+
+    // 切到文件图片解码：输入同一份 Base64，输出二进制预览与图片位图。
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Decode),
+    );
+    paint(&mut app);
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::Image),
+    );
+    paint(&mut app);
+    assert!(app.base64_is_file_decode());
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(
+        winc_toolkit::base64::encode_bytes(&png_bytes, false, false, "image/png"),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(app.toolkit.base64_error.is_none());
+    let binary = app.toolkit.binary.as_ref().expect("应有二进制结果");
+    assert_eq!(binary.mime, "image/png");
+    assert_eq!(binary.bytes, png_bytes);
+    assert!(app.toolkit.base64_image.is_some(), "图片应解码出位图供预览");
+    assert!(has_hit(&app, ToolkitHit::SaveBinary));
+    assert!(
+        app.hits
+            .toolkit_overlay
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Base64Pane),
+        "预览面板应覆盖输出窗格"
+    );
+
+    // 非法 Base64：二进制结果清空，预览面板显示错误。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("*".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(app.toolkit.binary.is_none());
+    assert!(app.toolkit.base64_image.is_none());
+    assert!(app.toolkit.base64_error.is_some());
+    assert!(app.toolkit.base64_error_offset.is_some());
 }
 
 #[test]
@@ -1298,6 +1499,11 @@ fn base64_modes_and_status_report() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::Base64Codec);
     let output = app.toolkit.base64.output.expect("应有输出文档");
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Encode),
+    );
+    paint(&mut app);
 
     app.run(winc_editor::Command::Insert("hi".into()));
     paint(&mut app);
@@ -1341,7 +1547,7 @@ fn base64_modes_and_status_report() {
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     assert_eq!(text(&app, output), "hi");
-    assert!(app.toolkit.message.is_none());
+    assert!(app.toolkit.base64_error.is_none());
 }
 
 #[test]
