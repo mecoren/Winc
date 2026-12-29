@@ -233,6 +233,14 @@ impl App {
             return;
         }
         self.code_editor_key(&event.logical_key, event.physical_key, altgr);
+        if self.toolkit_shortcut_key(
+            &event.logical_key,
+            &base,
+            cmd,
+            self.pointer.modifiers.shift_key(),
+        ) {
+            return;
+        }
 
         // Vim 模式开启时，编辑区的按键先交给 Vim 层，列表中的移动按键换成方向键；Vim 层不处理
         // 的按键继续按原有的顺序处理。
@@ -275,6 +283,7 @@ impl App {
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),
             Focus::Toolkit => self.on_key_toolkit_field(event, &base, cmd),
+            Focus::ToolkitSearch => self.on_key_toolkit_search(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
                 self.on_key_search_dialog(event, &base, cmd)

@@ -654,6 +654,9 @@ impl App {
         if self.focus == Focus::Toolkit && !self.toolkit_query_field_shown() {
             self.focus = Focus::Editor;
         }
+        if self.focus == Focus::ToolkitSearch && !self.toolkit_search_shown() {
+            self.focus = Focus::Editor;
+        }
         if self.focus == Focus::TerminalRename && self.terminal.rename.is_none() {
             self.focus = Focus::Terminal;
         }

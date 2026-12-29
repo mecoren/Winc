@@ -4,6 +4,7 @@
 
 pub mod base64;
 pub mod compare;
+pub mod fuzzy;
 pub mod json;
 pub mod json_csv;
 pub mod json_entity;

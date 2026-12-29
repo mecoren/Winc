@@ -103,8 +103,8 @@ fn tools_sidebar_groups_and_editor_default() {
         );
     }
 
-    // 折叠分类后子工具隐藏，再次展开恢复。
-    press(&mut app, ToolkitHit::Group(0));
+    // 折叠 JSON 所在分类（分组顺序与 qraft 目录一致：编解码器、格式化工具、文本处理）后子工具隐藏，再次展开恢复。
+    press(&mut app, ToolkitHit::Group(1));
     paint(&mut app);
     assert!(
         !app.hits
@@ -118,7 +118,7 @@ fn tools_sidebar_groups_and_editor_default() {
             .iter()
             .any(|(_, h)| *h == ToolkitHit::Tool(ToolId::Base64Codec))
     );
-    press(&mut app, ToolkitHit::Group(0));
+    press(&mut app, ToolkitHit::Group(1));
     paint(&mut app);
     assert!(
         app.hits
@@ -134,6 +134,112 @@ fn tools_sidebar_groups_and_editor_default() {
     paint(&mut app);
     assert_eq!(app.toolkit_page(), None);
     assert_eq!(app.toolkit.json.input, None);
+}
+
+#[test]
+fn tools_sidebar_search_filters_flat_list_and_focuses_field() {
+    let mut app = toolkit_app();
+    // 点击侧栏搜索框获得焦点，输入后显示扁平结果。
+    let header = app.layout.sidebar_header;
+    click(
+        &mut app,
+        (header.x + header.w / 2.0, header.y + header.h / 2.0),
+    );
+    assert_eq!(app.focus, Focus::ToolkitSearch);
+    app.toolkit.search.set_text("json");
+    paint(&mut app);
+    assert!(
+        app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Tool(ToolId::JsonFormatter))
+    );
+    assert!(
+        !app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| matches!(h, ToolkitHit::Group(_))),
+        "搜索态不显示分类分组"
+    );
+    assert!(!app.hits.toolkit.iter().any(|(_, h)| matches!(
+        h,
+        ToolkitHit::Tool(ToolId::Base64Codec | ToolId::TextCompare)
+    )));
+
+    // 模糊匹配：jsf → JSON Formatter。
+    app.toolkit.search.set_text("jsf");
+    paint(&mut app);
+    assert!(
+        app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Tool(ToolId::JsonFormatter))
+    );
+
+    // 无匹配时只显示空态，不出现任何工具条目。
+    app.toolkit.search.set_text("zzzz-no-tool");
+    paint(&mut app);
+    assert!(
+        !app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| matches!(h, ToolkitHit::Tool(_) | ToolkitHit::Group(_)))
+    );
+
+    // Esc 清空搜索并回到编辑器焦点。
+    app.toolkit_clear_search();
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+    assert_eq!(app.toolkit.search.text(), "");
+    assert!(
+        app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::Tool(ToolId::JsonFormatter))
+    );
+}
+
+#[test]
+fn toolkit_shortcuts_run_clear_and_copy() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    let input = app.toolkit.json.input.expect("应有输入文档");
+    let output = app.toolkit.json.output.expect("应有输出文档");
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+
+    // Ctrl+Enter：立即格式化。
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
+
+    // Ctrl+Shift+C：复制输出。
+    assert!(app.toolkit_shortcut_key(&Key::Character("c".into()), "c", true, true));
+    assert_eq!(app.clipboard_text().as_deref(), Some("{\n  \"a\": 1\n}"));
+
+    // Ctrl+L：清空当前 JSON 输入、输出与查询状态。
+    assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
+    assert_eq!(text(&app, input), "");
+    assert_eq!(text(&app, output), "");
+
+    // Base64 同样支持 Ctrl+Enter 执行与 Ctrl+L 清空。
+    press(&mut app, ToolkitHit::Tool(ToolId::Base64Codec));
+    paint(&mut app);
+    let b64_input = app.toolkit.base64.input.expect("应有输入文档");
+    let b64_output = app.toolkit.base64.output.expect("应有输出文档");
+    app.run(winc_editor::Command::Insert("hi".into()));
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    assert_eq!(text(&app, b64_output), "aGk=");
+    assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
+    assert_eq!(text(&app, b64_input), "");
+    assert_eq!(text(&app, b64_output), "");
+
+    // 文本比较不注册 qraft 的这组快捷键。
+    press(&mut app, ToolkitHit::Tool(ToolId::TextCompare));
+    paint(&mut app);
+    assert!(!app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    assert!(!app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
 }
 
 #[test]

@@ -665,6 +665,7 @@ impl App {
                 let focus = match self.field_at(x, y) {
                     Some(Focus::TabRename) => Focus::TabRename,
                     Some(Focus::Toolkit) => Focus::Toolkit,
+                    Some(Focus::ToolkitSearch) => Focus::ToolkitSearch,
                     _ => Focus::Prompt,
                 };
                 self.set_focus(focus);

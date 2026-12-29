@@ -2,9 +2,14 @@
 
 tools-title = 工具箱
 tools-editor = 文本编辑器
+tools-search-placeholder = 搜索工具…
+tools-search-empty = 未找到与「{ $query }」匹配的工具
+tools-desc-json_formatter = 格式化、校验、压缩与转换 JSON，支持修复、排序、树形视图与查询
+tools-desc-base64_codec = 文本、文件、图片、音视频与 PDF 的 Base64 编解码，支持 Hex、ASCII、Basic Auth
+tools-desc-text_compare = 并排比较两段文本，忽略空白、大小写与换行差异，支持补丁导出
 tools-category-format = 格式化工具
 tools-category-encode = 编解码器
-tools-category-text = 文本工具
+tools-category-text = 文本处理
 tools-json_formatter = JSON 格式化器
 tools-base64_codec = Base64 转换器
 tools-text_compare = 文本比较工具

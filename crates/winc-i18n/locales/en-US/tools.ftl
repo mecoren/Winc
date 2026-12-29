@@ -2,9 +2,14 @@
 
 tools-title = Toolkit
 tools-editor = Text Editor
+tools-search-placeholder = Search tools…
+tools-search-empty = No tools matching "{ $query }"
+tools-desc-json_formatter = Format, validate, minify and convert JSON with repair, sorting, tree view and queries
+tools-desc-base64_codec = Encode and decode Base64 for text, files, images, audio, video and PDF with Hex, ASCII and Basic Auth
+tools-desc-text_compare = Compare two texts side by side, ignoring whitespace, case and line endings, with patch export
 tools-category-format = Formatters
-tools-category-encode = Encoders
-tools-category-text = Text tools
+tools-category-encode = Encoders / Decoders
+tools-category-text = Text
 tools-json_formatter = JSON Formatter
 tools-base64_codec = Base64 Converter
 tools-text_compare = Text Compare

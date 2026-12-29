@@ -289,6 +289,8 @@ pub(crate) struct ToolkitState {
     pub collapsed: [bool; TOOL_GROUP_COUNT],
     /// 侧栏右键菜单。
     pub menu: Option<ToolkitContextMenu>,
+    /// 侧栏搜索框。
+    pub search: TextField,
     /// JSON 的缩进方式。
     pub indent: json::Indent,
     /// JSON 页头打开的下拉菜单。
@@ -550,6 +552,102 @@ impl App {
                 self.toolkit_run_query_key();
             }
             _ => self.on_key_field(event, base, cmd),
+        }
+    }
+
+    /// 处理开发者工具箱侧栏搜索框中的按键：Esc 清空并离开，其余交给输入框。
+    pub(in crate::app) fn on_key_toolkit_search(
+        &mut self,
+        event: &winit::event::KeyEvent,
+        base: &str,
+        cmd: bool,
+    ) {
+        use winit::keyboard::{Key, NamedKey};
+
+        if self.focus != Focus::ToolkitSearch || !self.toolkit_search_shown() {
+            self.set_focus(Focus::Editor);
+            return;
+        }
+        match &event.logical_key {
+            Key::Named(NamedKey::Escape) => self.toolkit_clear_search(),
+            _ => self.on_key_field(event, base, cmd),
+        }
+    }
+
+    /// 清空工具箱搜索框并回到编辑器焦点。
+    pub(crate) fn toolkit_clear_search(&mut self) {
+        self.toolkit.search.set_text("");
+        self.set_focus(Focus::Editor);
+        self.request_redraw();
+    }
+
+    /// 工具箱侧栏搜索框当前是否显示。
+    pub(crate) fn toolkit_search_shown(&self) -> bool {
+        self.tools_enabled()
+            && self.panels.sidebar.visible
+            && self.panels.sidebar.view == winc_layout::SidebarView::Tools
+            && self.layout.sidebar_header.w > 0.0
+    }
+
+    /// 处理工具页的全局快捷键（Ctrl/Cmd+Enter 执行、Ctrl/Cmd+L 清空输入、
+    /// Ctrl/Cmd+Shift+C 复制输出），与 qraft 的工具快捷键契约一致。
+    pub(in crate::app) fn toolkit_shortcut_key(
+        &mut self,
+        logical: &winit::keyboard::Key,
+        base: &str,
+        cmd: bool,
+        shift: bool,
+    ) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+
+        let Some(tool) = self.toolkit_page() else {
+            return false;
+        };
+        if !cmd || self.pointer.modifiers.alt_key() {
+            return false;
+        }
+        let handled = match (logical, base, shift) {
+            (Key::Named(NamedKey::Enter), _, false) if tool != ToolId::TextCompare => {
+                self.toolkit_run();
+                true
+            }
+            (_, "l", false) if matches!(tool, ToolId::JsonFormatter | ToolId::Base64Codec) => {
+                self.toolkit_clear_input();
+                true
+            }
+            (_, "c", true) if matches!(tool, ToolId::JsonFormatter | ToolId::Base64Codec) => {
+                self.toolkit_copy();
+                true
+            }
+            _ => false,
+        };
+        if handled {
+            self.request_redraw();
+        }
+        handled
+    }
+
+    /// 清空当前工具的输入与输出（Ctrl/Cmd+L，JSON 与 Base64 使用）。
+    fn toolkit_clear_input(&mut self) {
+        match self.toolkit.active {
+            Some(ToolId::JsonFormatter) => self.toolkit_clear(),
+            Some(ToolId::Base64Codec) => {
+                if let Some(input) = self.toolkit.base64.input {
+                    self.doc_replace(input, "");
+                }
+                self.toolkit.binary = None;
+                self.toolkit.file_bytes = None;
+                self.toolkit.file_name = None;
+                self.toolkit.base64_report = Base64Report::default();
+                self.toolkit.message = None;
+                self.toolkit_write_output(
+                    ToolId::Base64Codec,
+                    t!("tools-base64-output-title"),
+                    "",
+                    None,
+                );
+            }
+            _ => {}
         }
     }
 
@@ -1125,7 +1223,7 @@ impl App {
     }
 
     /// 清空 JSON 输入、输出与查询结果。
-    fn toolkit_clear(&mut self) {
+    pub(super) fn toolkit_clear(&mut self) {
         if let Some(input) = self.toolkit.json.input {
             self.doc_replace(input, "");
         }

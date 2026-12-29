@@ -653,6 +653,14 @@ impl App {
             true,
             &self.toolkit.query_field,
         ));
+        let toolkit_search = (self.tools_enabled()
+            && self.panels.sidebar.visible
+            && self.panels.sidebar.view == winc_layout::SidebarView::Tools)
+            .then_some((
+                Focus::ToolkitSearch,
+                self.layout.sidebar_header.w > 0.0,
+                &self.toolkit.search,
+            ));
         let tab_rename = self.tabs.rename.as_ref().map(|(_, field)| {
             let shown = self.tabs.rename_rect.is_some_and(|r| r.contains(x, y));
             (Focus::TabRename, shown, field)
@@ -707,6 +715,7 @@ impl App {
             .into_iter()
             .chain(prompt)
             .chain(toolkit_query)
+            .chain(toolkit_search)
             .chain(tab_rename)
             .chain(rename)
             .chain(terminal_find)

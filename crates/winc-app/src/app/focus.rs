@@ -15,6 +15,8 @@ pub enum Focus {
     Prompt,
     /// 开发者工具箱的 `JSONPath` 表达式输入框。
     Toolkit,
+    /// 开发者工具箱侧栏的搜索框。
+    ToolkitSearch,
     /// 侧栏搜索面板的查找输入。
     GlobalQuery,
     /// 侧栏搜索面板的替换输入。

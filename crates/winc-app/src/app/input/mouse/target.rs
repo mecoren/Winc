@@ -707,7 +707,10 @@ impl App {
         if (self.bars.goto_input.is_some()
             && self.hits.prompt_bar.is_some_and(|r| r.contains(x, y)))
             || self.name_input_rect().is_some_and(|r| r.contains(x, y))
-            || self.field_at(x, y) == Some(Focus::Toolkit)
+            || matches!(
+                self.field_at(x, y),
+                Some(Focus::Toolkit | Focus::ToolkitSearch)
+            )
         {
             return Target::Prompt;
         }
