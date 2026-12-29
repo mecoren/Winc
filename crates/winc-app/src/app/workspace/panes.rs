@@ -626,6 +626,9 @@ impl App {
 
     /// 点在前台以外的窗格里时该窗格；按在分隔线上是调整大小，不换。
     pub(in crate::app) fn pane_to_press(&self, x: f32, y: f32) -> Option<PaneId> {
+        if self.toolkit_blocks_pane_switch(x, y) {
+            return None;
+        }
         self.background_pane_at(x, y)
             .filter(|_| self.pane_divider_at(x, y).is_none())
     }

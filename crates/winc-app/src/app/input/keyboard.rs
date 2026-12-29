@@ -274,6 +274,7 @@ impl App {
             Focus::Editor => self.on_key_editor(&EditorKey::of(event), cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, &base, cmd),
             Focus::Prompt => self.on_key_prompt(event, &base, cmd),
+            Focus::Toolkit => self.on_key_toolkit_field(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
                 self.on_key_search_dialog(event, &base, cmd)

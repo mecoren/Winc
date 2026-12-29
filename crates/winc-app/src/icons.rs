@@ -641,47 +641,9 @@ pub fn binary(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     draw(frame, Icon::FileBinary, center, 12.0, STROKE, color, clip);
 }
 
-/// 绘制「压缩」图标（四角向内的箭头），约 12×12；与全屏用的 [`shrink`] 同形，尺寸按工具栏图标。
-pub fn minify(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Shrink, center, 12.5, STROKE, color, clip);
-}
-
-/// 绘制「转义」图标（引号），约 11×12。
-pub fn quote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Quote, center, 12.5, STROKE, color, clip);
-}
-
-/// 绘制「去除转义」图标（橡皮擦），约 12×12。
-pub fn eraser(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Eraser, center, 12.5, STROKE, color, clip);
-}
-
-/// 绘制「展开嵌套」图标（上下两个箭头），约 12×12。
-pub fn unfold(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(
-        frame,
-        Icon::ChevronUpDown,
-        center,
-        12.5,
-        STROKE,
-        color,
-        clip,
-    );
-}
-
-/// 绘制「排序」图标，约 12×12。
-pub fn sort(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Sort, center, 12.5, STROKE, color, clip);
-}
-
 /// 绘制「转换为」图标（带代码的文件），约 12×12。
 pub fn file_code(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(frame, Icon::FileCode, center, 12.5, STROKE, color, clip);
-}
-
-/// 绘制「时间戳」图标（时钟），约 12×12。
-pub fn clock(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    draw(frame, Icon::Clock, center, 12.5, STROKE, color, clip);
 }
 
 /// 绘制「发送到」图标，约 12×12。

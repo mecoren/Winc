@@ -120,6 +120,8 @@ pub enum Request {
     NewWindow(Option<PathBuf>),
     /// 新建一个窗口并在其中打开指定文件。
     NewWindowFile(PathBuf),
+    /// 新建一个窗口并直接打开开发者工具箱中的工具。
+    NewWindowTool(winc_toolkit::ToolId),
     /// 打开或聚焦全局单例的独立「设置」窗口。
     OpenSettings(SettingsTarget),
     /// 设置窗口撤销了某个（或全部）Git 仓库的信任，同步通知所有打开的编辑窗口立即生效。
@@ -1042,6 +1044,13 @@ impl Winc {
                             && let Some(app) = self.by_key(key)
                         {
                             app.open_path(&file);
+                        }
+                    }
+                    Request::NewWindowTool(tool) => {
+                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
+                            && let Some(app) = self.by_key(key)
+                        {
+                            app.toolkit_open_external(tool);
                         }
                     }
                     Request::OpenSettings(target) => {

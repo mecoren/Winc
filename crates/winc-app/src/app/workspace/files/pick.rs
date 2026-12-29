@@ -88,6 +88,16 @@ pub enum Pick {
         /// 允许的扩展名列表。
         extensions: Box<[String]>,
     },
+    /// 开发者工具箱选择要读入的文件（JSON 输入文件或 Base64 编码源文件）。
+    ToolkitOpen {
+        /// 允许的扩展名列表；空时不筛选。
+        extensions: Box<[String]>,
+    },
+    /// 开发者工具箱选择二进制解码结果的保存位置。
+    ToolkitSave {
+        /// 默认文件名。
+        name: Box<str>,
+    },
 }
 
 /// 系统文件对话框的选择模式。
@@ -112,7 +122,8 @@ impl Pick {
             | Pick::PluginArchive
             | Pick::ImportSettings
             | Pick::ImportKeymapFile
-            | Pick::PluginInputFile { .. } => PickMode::OpenFile,
+            | Pick::PluginInputFile { .. }
+            | Pick::ToolkitOpen { .. } => PickMode::OpenFile,
             Pick::OpenFolder
             | Pick::PluginFolder
             | Pick::DevelopmentPluginFolder
@@ -125,7 +136,8 @@ impl Pick {
             Pick::SaveAs(_)
             | Pick::SaveProject
             | Pick::ExportSettings
-            | Pick::PluginInputSaveFile { .. } => PickMode::SaveFile,
+            | Pick::PluginInputSaveFile { .. }
+            | Pick::ToolkitSave { .. } => PickMode::SaveFile,
         }
     }
 
@@ -165,6 +177,8 @@ impl Pick {
             Pick::PluginInputFile { .. } => t!("settings-plugin-input-choose-file"),
             Pick::PluginInputFolder { .. } => t!("settings-plugin-input-choose-folder"),
             Pick::PluginInputSaveFile { .. } => t!("settings-plugin-input-save-file"),
+            Pick::ToolkitOpen { .. } => t!("cmd-open-file"),
+            Pick::ToolkitSave { .. } => t!("cmd-save-as"),
         }
     }
 
@@ -194,6 +208,10 @@ impl Pick {
                     extensions.iter().map(String::as_str).collect(),
                 ))
             }
+            Pick::ToolkitOpen { extensions } if !extensions.is_empty() => Some((
+                t!("cmd-open-file"),
+                extensions.iter().map(String::as_str).collect(),
+            )),
             _ => None,
         }
     }
@@ -233,7 +251,9 @@ impl App {
                 (String::new(), dir.clone())
             }
             Pick::PluginInputSaveFile { dir, name, .. } => (name.to_string(), dir.clone()),
-            Pick::Open
+            Pick::ToolkitSave { name } => (name.to_string(), None),
+            Pick::ToolkitOpen { .. }
+            | Pick::Open
             | Pick::OpenFolder
             | Pick::WslFolder(_)
             | Pick::WorktreeFolder
@@ -459,7 +479,9 @@ impl App {
             | Pick::ImportKeymapFile
             | Pick::PluginInputFile { .. }
             | Pick::PluginInputFolder { .. }
-            | Pick::PluginInputSaveFile { .. } => None,
+            | Pick::PluginInputSaveFile { .. }
+            | Pick::ToolkitOpen { .. }
+            | Pick::ToolkitSave { .. } => None,
         };
 
         let Some(path) = path else {
@@ -497,6 +519,8 @@ impl App {
                 PickField::Input(index) => self.plugin_input_picked(index, path),
                 PickField::Setting(setting) => self.plugin_setting_picked(*setting, path),
             },
+            Pick::ToolkitOpen { .. } => self.toolkit_file_opened(&path),
+            Pick::ToolkitSave { .. } => self.toolkit_file_saved(&path),
             Pick::SaveAs(id) => {
                 if self.editable_page(id) {
                     self.save_page(id, Some(path), continuation);

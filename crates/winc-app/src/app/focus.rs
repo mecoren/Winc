@@ -13,6 +13,8 @@ pub enum Focus {
     Replace,
     /// 跳转条，或文件树中输入名字的那一行。
     Prompt,
+    /// 开发者工具箱的 `JSONPath` 表达式输入框。
+    Toolkit,
     /// 侧栏搜索面板的查找输入。
     GlobalQuery,
     /// 侧栏搜索面板的替换输入。

@@ -662,10 +662,10 @@ impl App {
                 self.click_panel(x, y);
             }
             Target::Prompt => {
-                let focus = if self.field_at(x, y) == Some(Focus::TabRename) {
-                    Focus::TabRename
-                } else {
-                    Focus::Prompt
+                let focus = match self.field_at(x, y) {
+                    Some(Focus::TabRename) => Focus::TabRename,
+                    Some(Focus::Toolkit) => Focus::Toolkit,
+                    _ => Focus::Prompt,
                 };
                 self.set_focus(focus);
                 self.click_field(x, y);

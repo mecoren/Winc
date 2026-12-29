@@ -38,6 +38,9 @@ impl App {
         if self.settings.open || self.overlays.picker.open || self.blocks_context_menu(x, y) {
             return;
         }
+        if self.toolkit_context_click(x, y) {
+            return;
+        }
 
         // 正在输入名字时点击了右键：先提交名字，与点击其他位置时相同。
         if self.panels.name_input.is_some()

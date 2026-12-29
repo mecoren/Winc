@@ -11,20 +11,37 @@ pub enum Indent {
     Two,
     /// 四个空格。
     Four,
+    /// 八个空格。
+    Eight,
     /// 一个制表符。
     Tab,
 }
 
 impl Indent {
     /// 全部缩进方式，顺序与工具箱面板中的顺序一致。
-    pub const ALL: [Indent; 3] = [Indent::Two, Indent::Four, Indent::Tab];
+    pub const ALL: [Indent; 4] = [Indent::Two, Indent::Four, Indent::Eight, Indent::Tab];
 
     /// 返回单层缩进所用的字符串。
     pub const fn text(self) -> &'static str {
         match self {
             Indent::Two => "  ",
             Indent::Four => "    ",
+            Indent::Eight => "        ",
             Indent::Tab => "\t",
+        }
+    }
+
+    /// 是否使用制表符缩进。
+    pub const fn is_tab(self) -> bool {
+        matches!(self, Indent::Tab)
+    }
+
+    /// 缩进的空格数；制表符时返回 2。
+    pub const fn spaces(self) -> usize {
+        match self {
+            Indent::Two | Indent::Tab => 2,
+            Indent::Four => 4,
+            Indent::Eight => 8,
         }
     }
 }
@@ -69,7 +86,7 @@ pub struct Stats {
     pub leaves: usize,
     /// 最大嵌套深度（根算 1）。
     pub max_depth: usize,
-    /// 根对象的键名，最多 [`MAX_TOP_LEVEL_KEYS`] 个。
+    /// 根对象的键名，最多 100 个。
     pub top_level_keys: Vec<String>,
 }
 

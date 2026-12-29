@@ -48,6 +48,7 @@ impl App {
             Focus::Search => Some(&mut self.bars.find.input),
             Focus::Replace => Some(&mut self.bars.find.replace_input),
             Focus::Prompt => self.prompt_field_mut(),
+            Focus::Toolkit => Some(&mut self.toolkit.query_field),
             Focus::GlobalQuery => Some(&mut self.panels.global.query),
             Focus::CommitMessage => Some(&mut self.git.commit.message),
             Focus::GlobalReplace => Some(&mut self.panels.global.replace),
@@ -145,6 +146,7 @@ impl App {
                 }
                 Focus::PluginInput => self.plugin_input_field_changed(),
                 Focus::PageField => self.page_field_edited(),
+                Focus::Toolkit => {}
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;

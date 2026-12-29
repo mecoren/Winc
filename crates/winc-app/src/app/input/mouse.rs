@@ -233,6 +233,10 @@ impl App {
             self.input.taps = Default::default();
         }
         let (x, y) = self.pointer.mouse;
+        // 工具箱的 JSON 树形视图与查询结果自己处理滚轮，避免滚动下方的输出编辑器。
+        if self.toolkit_scroll_wheel(x, y, delta) {
+            return;
+        }
         // 可以滚动的语言提示卡片在鼠标下：滚动卡片，卡片保持显示。触控板的手势只在开始于卡片上时
         // 滚动卡片：开始于别处的手势（含惯性滚动）途中，卡片可能出现在指针下。
         let covered = self.covered_by_overlay(x, y);

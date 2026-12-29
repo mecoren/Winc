@@ -271,6 +271,8 @@ pub struct Hits {
     pub(crate) plugin_notes: Vec<(Rect, crate::app::plugins::code::NoteKey)>,
     /// 工具箱图标列与面板上的可点击位置，绘制时记录。
     pub(crate) toolkit: Vec<(Rect, crate::app::toolkit::ToolkitHit)>,
+    /// 工具箱浮层（下拉菜单、历史面板、右键菜单）上的可点击位置；优先于 `toolkit` 命中。
+    pub(crate) toolkit_overlay: Vec<(Rect, crate::app::toolkit::ToolkitHit)>,
 }
 
 impl Hits {
@@ -376,6 +378,7 @@ impl Hits {
             http_runs,
             plugin_notes,
             toolkit,
+            toolkit_overlay,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -467,5 +470,6 @@ impl Hits {
         http_runs.clear();
         plugin_notes.clear();
         toolkit.clear();
+        toolkit_overlay.clear();
     }
 }

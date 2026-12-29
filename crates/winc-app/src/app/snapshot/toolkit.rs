@@ -25,9 +25,19 @@ fn at(app: &App, target: ToolkitHit) -> (f32, f32) {
         .hits
         .toolkit
         .iter()
+        .chain(app.hits.toolkit_overlay.iter())
         .find(|(_, hit)| *hit == target)
         .expect("工具箱上应有这个目标");
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+}
+
+/// 当前帧是否画出了 `target`（含浮层上的目标）。
+fn has_hit(app: &App, target: ToolkitHit) -> bool {
+    app.hits
+        .toolkit
+        .iter()
+        .chain(app.hits.toolkit_overlay.iter())
+        .any(|(_, hit)| *hit == target)
 }
 
 /// 点击工具箱上 `target` 的中心。
@@ -54,6 +64,18 @@ fn text(app: &App, id: winc_editor::DocumentId) -> String {
 /// 启用工具箱，在侧栏工具列表中点开工具 `tool`。
 fn open_tool(app: &mut App, tool: ToolId) {
     press(app, ToolkitHit::Tool(tool));
+    paint(app);
+}
+
+/// 打开 JSON 的「更多」菜单并点击 `target`；条目在菜单下方不可见时先滚到底部。
+fn pick_more(app: &mut App, target: ToolkitHit) {
+    press(app, ToolkitHit::MoreMenu);
+    paint(app);
+    if !has_hit(app, target) {
+        app.toolkit.json_menu_scroll = app.toolkit.json_menu_max_scroll;
+        paint(app);
+    }
+    press(app, target);
     paint(app);
 }
 
@@ -188,14 +210,13 @@ fn json_formatter_formats_and_compacts() {
     paint(&mut app);
     press(&mut app, ToolkitHit::Format);
     paint(&mut app);
-    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}\n");
+    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
     let stats = app.toolkit.json_report.stats.as_ref().expect("应有统计");
     assert_eq!((stats.objects, stats.keys, stats.max_depth), (1, 1, 2));
     assert!(app.toolkit.json_report.error.is_none());
 
-    // 压缩为单行。
-    press(&mut app, ToolkitHit::Minify);
-    paint(&mut app);
+    // 压缩为单行（「更多」菜单）。
+    pick_more(&mut app, ToolkitHit::Minify);
     assert_eq!(text(&app, output), "{\"a\":1}");
 
     // 非法输入：错误信息写入输出框，头部记录错误位置。
@@ -227,16 +248,14 @@ fn json_formatter_formats_and_compacts() {
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("a\"b".into()));
     paint(&mut app);
-    press(&mut app, ToolkitHit::Escape);
-    paint(&mut app);
+    pick_more(&mut app, ToolkitHit::Escape);
     assert_eq!(text(&app, output), "\"a\\\"b\"");
     assert!(app.toolkit.json_report.stats.is_none());
 
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("\"a\\\"b\"".into()));
     paint(&mut app);
-    press(&mut app, ToolkitHit::Unescape);
-    paint(&mut app);
+    pick_more(&mut app, ToolkitHit::Unescape);
     assert_eq!(text(&app, output), "a\"b");
 
     // 正常输入格式化后留一张截图（设置 WINC_SNAPSHOT_DIR 时）。
@@ -517,4 +536,508 @@ fn text_compare_is_a_standalone_page_and_opens_diff() {
     assert_eq!(app.toolkit.compare.saved_output, "other");
     assert!(app.editor.active().is_some_and(|d| d.diff.is_some()));
     assert!(app.toolkit.message.is_none());
+}
+
+#[test]
+fn json_formatter_repairs_sorts_converts_and_keeps_history() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    let input = app.toolkit.json.input.expect("应有输入文档");
+    let output = app.toolkit.json.output.expect("应有输出文档");
+
+    // 修复：尾逗号被移除并写回输入，随后格式化。
+    app.run(winc_editor::Command::Insert("{\"b\":2,\"a\":1,}".into()));
+    paint(&mut app);
+    pick_more(&mut app, ToolkitHit::Repair);
+    assert_eq!(text(&app, input), "{\"b\":2,\"a\":1}");
+    assert_eq!(text(&app, output), "{\n  \"b\": 2,\n  \"a\": 1\n}");
+    assert!(
+        app.toolkit
+            .message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("已修复")),
+        "修复后应有提示"
+    );
+
+    // 排序：按字母正序输出，不写回输入。
+    pick_more(
+        &mut app,
+        ToolkitHit::SortPick(winc_toolkit::json_ops::SortMode::Alpha, false),
+    );
+    assert_eq!(text(&app, output), "{\n  \"a\": 1,\n  \"b\": 2\n}");
+
+    // 转换为实体类与数据格式。
+    pick_more(
+        &mut app,
+        ToolkitHit::ConvertPick(crate::app::toolkit::JsonConvert::Entity(
+            winc_toolkit::json_entity::EntityLanguage::TypeScript,
+        )),
+    );
+    assert!(text(&app, output).contains("export interface Root"));
+
+    pick_more(
+        &mut app,
+        ToolkitHit::ConvertPick(crate::app::toolkit::JsonConvert::Data(
+            winc_toolkit::json_formats::DataFormat::Yaml,
+        )),
+    );
+    // 转换读取输入原文（未写回排序结果），键顺序与输入一致。
+    assert_eq!(text(&app, output), "b: 2\na: 1\n");
+
+    // 时间戳：秒级整数转换为可读时间并写回输入。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"t\":1700000000}".into()));
+    paint(&mut app);
+    pick_more(&mut app, ToolkitHit::TimestampPick(true));
+    let converted = text(&app, input);
+    assert!(
+        converted.contains("\"t\": \"20") && !converted.contains("1700000000"),
+        "时间戳应转换为日期: {converted}"
+    );
+
+    // 历史：格式化后自动记录，可恢复；固定条目在清空时保留。
+    assert!(!app.toolkit.json_history.is_empty(), "应有历史记录");
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"x\":9}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::History);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::HistorySave);
+    paint(&mut app);
+    let saved = app.toolkit.json_history[0].content.clone();
+    assert!(saved.contains("\"x\":9"));
+    press(&mut app, ToolkitHit::HistoryRestore(0));
+    paint(&mut app);
+    assert_eq!(text(&app, input), saved);
+    assert_eq!(text(&app, output), "{\n  \"x\": 9\n}");
+    press(&mut app, ToolkitHit::History);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::HistoryPin(0));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::HistoryClear);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_history.len(), 1);
+    assert!(app.toolkit.json_history[0].pinned);
+}
+
+#[test]
+fn json_formatter_detects_other_formats_and_clears() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    let input = app.toolkit.json.input.expect("应有输入文档");
+    let output = app.toolkit.json.output.expect("应有输出文档");
+
+    app.run(winc_editor::Command::Insert("a: 1".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
+    assert!(
+        app.toolkit
+            .message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("YAML")),
+        "应提示识别为 YAML"
+    );
+
+    pick_more(&mut app, ToolkitHit::Clear);
+    assert_eq!(text(&app, input), "");
+    assert_eq!(text(&app, output), "");
+    assert!(app.toolkit.json_report.stats.is_none());
+}
+
+#[test]
+fn json_formatter_tree_view_collapses_copies_and_scrolls() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert(
+        "{\"a\":{\"b\":{\"c\":1}},\"d\":[1,2]}".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::JsonView(crate::app::toolkit::JsonView::Tree),
+    );
+    paint(&mut app);
+
+    let rows = app.toolkit.tree.as_ref().expect("应构建树").rows.clone();
+    assert_eq!(rows.len(), 6, "默认展开前两层，b 折叠");
+    for hit in [
+        ToolkitHit::TreeExpandAll,
+        ToolkitHit::TreeCollapseAll,
+        ToolkitHit::TreeToggle(0),
+    ] {
+        assert!(
+            app.hits.toolkit.iter().any(|(_, h)| *h == hit),
+            "树形视图应有 {hit:?}"
+        );
+    }
+
+    press(&mut app, ToolkitHit::TreeCollapseAll);
+    paint(&mut app);
+    assert_eq!(app.toolkit.tree.as_ref().unwrap().rows.len(), 1);
+    press(&mut app, ToolkitHit::TreeExpandAll);
+    paint(&mut app);
+    assert_eq!(app.toolkit.tree.as_ref().unwrap().rows.len(), 7);
+
+    // 折叠 a 节点（行 1）：b 与 c 隐藏。
+    press(&mut app, ToolkitHit::TreeToggle(1));
+    paint(&mut app);
+    let keys: Vec<String> = app
+        .toolkit
+        .tree
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| row.key.clone())
+        .collect();
+    assert_eq!(keys, ["$", "a", "d", "[0]", "[1]"]);
+
+    // 复制路径与值。
+    press(&mut app, ToolkitHit::TreeCopyPath(0));
+    assert_eq!(app.clipboard_text().as_deref(), Some("$"));
+    press(&mut app, ToolkitHit::TreeCopyValue(2));
+    assert_eq!(app.clipboard_text().as_deref(), Some("[1,2]"));
+
+    // 滚轮在输出窗格上滚动树形视图，而不是输出编辑器。
+    let items: Vec<String> = (0..200).map(|index| index.to_string()).collect();
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(format!(
+        "[{}]",
+        items.join(",")
+    )));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::TreeExpandAll);
+    paint(&mut app);
+    let rect = app.toolkit_json_output_rect().expect("输出窗格矩形");
+    assert!(
+        app.toolkit.tree_max_scroll > 0.0,
+        "长列表应可滚动: rows={:?} max={} rect={rect:?}",
+        app.toolkit.tree.as_ref().map(|tree| tree.rows.len()),
+        app.toolkit.tree_max_scroll,
+    );
+    app.pointer.mouse = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.on_wheel_event(
+        winit::event::MouseScrollDelta::LineDelta(0.0, -3.0),
+        winit::event::TouchPhase::Moved,
+    );
+    assert!(app.toolkit.tree_scroll > 0.0, "滚轮应向下滚动树形视图");
+}
+
+#[test]
+fn json_formatter_query_view_runs_jsonpath_and_jmespath() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert(
+        "{\"a\":{\"b\":1},\"list\":[1,2]}".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::JsonView(crate::app::toolkit::JsonView::JsonPath),
+    );
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Toolkit, "切到查询视图后输入框获得焦点");
+    assert!(
+        app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| *h == ToolkitHit::QueryRun)
+    );
+    assert!(
+        app.hits
+            .toolkit
+            .iter()
+            .any(|(_, h)| matches!(h, ToolkitHit::QueryEnginePick(_)))
+    );
+
+    app.toolkit.query_field.set_text("$.list[*]");
+    press(&mut app, ToolkitHit::QueryRun);
+    paint(&mut app);
+    assert_eq!(app.toolkit.query_count, 2);
+    assert_eq!(app.toolkit.query_result, "[\n  1,\n  2\n]");
+    assert!(app.toolkit.query_error.is_none());
+
+    // 切到 JMESPath 引擎：清空上次结果后重新执行。
+    press(
+        &mut app,
+        ToolkitHit::QueryEnginePick(winc_toolkit::json_query::QueryEngine::JmesPath),
+    );
+    paint(&mut app);
+    assert!(app.toolkit.query_result.is_empty());
+    app.toolkit.query_field.set_text("list[0]");
+    press(&mut app, ToolkitHit::QueryRun);
+    paint(&mut app);
+    assert_eq!(app.toolkit.query_count, 1);
+    assert_eq!(app.toolkit.query_result, "1");
+
+    // 非法表达式显示错误。
+    app.toolkit.query_field.set_text("list[");
+    press(&mut app, ToolkitHit::QueryRun);
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .query_error
+            .as_ref()
+            .is_some_and(|e| e.contains("表达式错误")),
+        "{:?}",
+        app.toolkit.query_error
+    );
+
+    // 复制查询结果。
+    app.toolkit.query_field.set_text("list[*]");
+    press(&mut app, ToolkitHit::QueryRun);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Copy);
+    assert_eq!(app.clipboard_text().as_deref(), Some("[\n  1,\n  2\n]"));
+
+    // 切回文本视图后焦点回到编辑区。
+    press(
+        &mut app,
+        ToolkitHit::JsonView(crate::app::toolkit::JsonView::Text),
+    );
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Editor);
+}
+
+#[test]
+fn json_formatter_send_to_switches_tool_or_editor() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+
+    // 发送到文本比较 · 文本 A：切到比较页并填入文本。
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    assert!(has_hit(
+        &app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::CompareA)
+    ));
+    press(
+        &mut app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::CompareA),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), Some(ToolId::TextCompare));
+    let left = app.toolkit.compare.input.expect("应有文本 A");
+    assert_eq!(text(&app, left), "{\n  \"a\": 1\n}");
+
+    // 发送到 Base64：输入填入并自动编码。
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::Base64Codec),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), Some(ToolId::Base64Codec));
+    let base64_input = app.toolkit.base64.input.expect("应有 Base64 输入");
+    assert_eq!(text(&app, base64_input), "{\n  \"a\": 1\n}");
+    let base64_output = app.toolkit.base64.output.expect("应有 Base64 输出");
+    assert_eq!(
+        text(&app, base64_output),
+        winc_toolkit::base64::encode("{\n  \"a\": 1\n}", false)
+    );
+
+    // 发送到文本编辑器：退出工具页并以新文档打开输出。
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::Editor),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    let active = app.editor.active().expect("应有活动文档");
+    let content = active.text().rope().expect("应有文本").to_string();
+    assert_eq!(
+        content,
+        winc_toolkit::base64::encode("{\n  \"a\": 1\n}", false)
+    );
+}
+
+#[test]
+fn base64_modes_and_status_report() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Base64Codec);
+    let output = app.toolkit.base64.output.expect("应有输出文档");
+
+    app.run(winc_editor::Command::Insert("hi".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "aGk=");
+    assert_eq!(app.toolkit.base64_report.input_bytes, 2);
+    assert_eq!(app.toolkit.base64_report.output_bytes, 4);
+
+    // 编码 Hex 模式：输入十六进制字节串。
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::Hex),
+    );
+    paint(&mut app);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("6869".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "aGk=");
+
+    // 解码 Basic Auth：剥离 Basic 前缀并解码为 UTF-8。
+    press(
+        &mut app,
+        ToolkitHit::Action(winc_toolkit::base64::Action::Decode),
+    );
+    paint(&mut app);
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::BasicAuth),
+    );
+    paint(&mut app);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("Basic aGk=".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "hi");
+    assert!(app.toolkit.message.is_none());
+}
+
+#[test]
+fn text_compare_ignore_options_and_swap() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    let left = app.toolkit.compare.input.expect("应有文本 A");
+    let right = app.toolkit.compare.output.expect("应有文本 B");
+    app.run(winc_editor::Command::Insert("Hello".into()));
+    paint(&mut app);
+    let right_index = app
+        .editor
+        .documents
+        .iter()
+        .position(|d| d.id == right)
+        .unwrap();
+    app.activate_tab(right_index);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("hello".into()));
+    paint(&mut app);
+
+    press(&mut app, ToolkitHit::CompareCase);
+    paint(&mut app);
+    let stats = app.toolkit.compare_stats.expect("应有统计");
+    assert_eq!((stats.added, stats.removed), (0, 0), "忽略大小写后无差异");
+    assert_eq!(stats.unchanged, 1);
+
+    press(&mut app, ToolkitHit::CompareSwap);
+    paint(&mut app);
+    assert_eq!(text(&app, left), "hello");
+    assert_eq!(text(&app, right), "Hello");
+
+    // 忽略空白：行尾空格差异被忽略。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("hello ".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::CompareWhitespace);
+    paint(&mut app);
+    let stats = app.toolkit.compare_stats.expect("应有统计");
+    assert_eq!((stats.added, stats.removed), (0, 0));
+}
+
+#[test]
+fn favorites_toggle_reorder_and_persist_in_config() {
+    let mut app = toolkit_app();
+    let json_at = at(&app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    right_click(&mut app, json_at);
+    assert!(app.toolkit.menu.is_some(), "右键工具行应弹出菜单");
+    paint(&mut app);
+    for hit in [ToolkitHit::MenuOpenWindow, ToolkitHit::MenuFavorite] {
+        assert!(has_hit(&app, hit), "右键菜单应有 {hit:?}");
+    }
+    press(&mut app, ToolkitHit::MenuFavorite);
+    paint(&mut app);
+    assert_eq!(app.toolkit_favorites(), [ToolId::JsonFormatter]);
+    assert_eq!(app.config.tools_favorites, ["json_formatter"]);
+    assert_eq!(
+        app.hits
+            .toolkit
+            .iter()
+            .filter(|(_, h)| *h == ToolkitHit::Tool(ToolId::JsonFormatter))
+            .count(),
+        2,
+        "收藏区与分类区各显示一行"
+    );
+
+    // 再收藏 Base64：顺序为 [JSON, Base64]。
+    let base64_at = at(&app, ToolkitHit::Tool(ToolId::Base64Codec));
+    right_click(&mut app, base64_at);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MenuFavorite);
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit_favorites(),
+        [ToolId::JsonFormatter, ToolId::Base64Codec]
+    );
+    // 已收藏的工具行右键菜单提供上移 / 下移（边界项禁用）。
+    let base64_at = at(&app, ToolkitHit::Tool(ToolId::Base64Codec));
+    right_click(&mut app, base64_at);
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::MenuMoveUp),
+        "第二个收藏项应有可用的上移"
+    );
+    assert!(
+        !has_hit(&app, ToolkitHit::MenuMoveDown),
+        "最后一个收藏项的下移应禁用"
+    );
+    press(&mut app, ToolkitHit::MenuDismiss);
+    paint(&mut app);
+
+    // 下移 JSON → [Base64, JSON]；再上移恢复。
+    let json_at = at(&app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    right_click(&mut app, json_at);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MenuMoveDown);
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit_favorites(),
+        [ToolId::Base64Codec, ToolId::JsonFormatter]
+    );
+    let json_at = at(&app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    right_click(&mut app, json_at);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MenuMoveUp);
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit_favorites(),
+        [ToolId::JsonFormatter, ToolId::Base64Codec]
+    );
+
+    // 取消收藏 JSON。
+    let json_at = at(&app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    right_click(&mut app, json_at);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MenuFavorite);
+    paint(&mut app);
+    assert_eq!(app.toolkit_favorites(), [ToolId::Base64Codec]);
+    assert_eq!(app.config.tools_favorites, ["base64_codec"]);
 }

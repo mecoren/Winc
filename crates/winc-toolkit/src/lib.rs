@@ -3,7 +3,15 @@
 //! 不依赖界面，也不持有状态：输入文本与参数直接得到结果，界面层负责文档与交互。
 
 pub mod base64;
+pub mod compare;
 pub mod json;
+pub mod json_csv;
+pub mod json_entity;
+pub mod json_formats;
+pub mod json_ops;
+pub mod json_query;
+pub mod json_repair;
+pub mod json_tree;
 
 /// 工具的标识，与 qraft 的 toolId 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,5 +39,10 @@ impl ToolId {
             ToolId::Base64Codec => "base64_codec",
             ToolId::TextCompare => "text_compare",
         }
+    }
+
+    /// 按标识字符串查找工具；未知标识返回 `None`。
+    pub fn from_id(id: &str) -> Option<ToolId> {
+        ToolId::ALL.into_iter().find(|tool| tool.id() == id)
     }
 }

@@ -69,6 +69,21 @@ macro_rules! string_field {
     };
 }
 
+/// 字符串数组设置的 [`Field`]：键名和 [`Config`] 中对应的字段，读入规则见 [`read_string_array`]。
+macro_rules! string_array_field {
+    ($key:literal, $field:ident) => {
+        Field {
+            key: $key,
+            hint: Hint::Array,
+            read: |config, value, name, problems| {
+                if let Some(items) = read_string_array(value, name, problems) {
+                    config.$field = items;
+                }
+            },
+            write: |config| (!config.$field.is_empty()).then(|| string_array_json(&config.$field)),
+        }
+    };
+}
 /// 字重设置：范围见 [`Config::FONT_WEIGHT_RANGE`]，读出时取整。
 macro_rules! weight_field {
     ($field:ident) => {
@@ -681,25 +696,14 @@ fn string_array_json(items: &[String]) -> Json {
 
 /// 项目配置中允许的 `git` 一节字段。
 const PROJECT_GIT: &[Field] = &[GIT_IGNORED_REPOSITORIES];
-
 /// `git.ignoredRepositories` 字段，用户配置和项目配置共用。
-const GIT_IGNORED_REPOSITORIES: Field = Field {
-    key: "ignoredRepositories",
-    hint: Hint::Array,
-    read: |config, value, name, problems| {
-        if let Some(items) = read_string_array(value, name, problems) {
-            config.git_ignored_repositories = items;
-        }
-    },
-    write: |config| {
-        (!config.git_ignored_repositories.is_empty())
-            .then(|| string_array_json(&config.git_ignored_repositories))
-    },
-};
-
+const GIT_IGNORED_REPOSITORIES: Field =
+    string_array_field!("ignoredRepositories", git_ignored_repositories);
 /// `tools` 一节：开发者工具箱模块。
-const TOOLS: &[Field] = &[bool_field!("enabled", tools_enabled)];
-
+const TOOLS: &[Field] = &[
+    bool_field!("enabled", tools_enabled),
+    string_array_field!("favorites", tools_favorites),
+];
 /// `git` 一节。
 const GIT: &[Field] = &[
     bool_field!("enabled", git_enabled),

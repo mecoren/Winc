@@ -10,6 +10,17 @@ homepage.workspace = true
 
 [dependencies]
 winc-editor.workspace = true
+base64 = "0.22"
+chrono = "0.4"
+jmespath = "0.5"
+jsonpath-rust = "1.0"
+rand = "0.8"
+regex.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+similar = "2.7"
+toml = { version = "0.8", features = ["preserve_order"] }
 
 [lints]
 workspace = true
