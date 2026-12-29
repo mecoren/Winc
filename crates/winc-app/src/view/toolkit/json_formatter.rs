@@ -8,7 +8,7 @@ use winc_toolkit::{ToolId, json};
 
 use super::*;
 use crate::app::Focus;
-use crate::app::toolkit::{JsonView, SendTarget, TOOL_HEADER_H, ToolkitHit};
+use crate::app::toolkit::{JsonMenu, JsonView, SendTarget, TOOL_HEADER_H, ToolkitHit};
 use crate::view::workspace::top_bar::{draw_tab_close, draw_tab_fill, tab_close};
 
 /// JSON 文档 Tab 的最大宽度（逻辑像素）。
@@ -208,11 +208,103 @@ pub(super) fn draw_json_header(app: &mut App, frame: &mut Frame<'_>) {
     draw_chrome_strip(app, frame, strip);
     draw_json_input_header(app, frame, left);
     draw_json_output_header(app, frame, right);
+    draw_json_banners(app, frame, strip.bottom(), mid);
 }
 
-/// 绘制输入栏头部：标题「输入」与右对齐的动作按钮。
-fn draw_json_input_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
+/// 绘制输入、输出两侧的报告条：左侧修复 / 展开报告，右侧大数字精度警示。
+fn draw_json_banners(app: &mut App, frame: &mut Frame<'_>, y: f32, mid: f32) {
+    let height = app.toolkit_banner_h();
+    if height <= 0.0 {
+        return;
+    }
+    let l = &app.layout;
+    let strip = Rect::new(l.top_bar.x, y, l.top_bar.w, height);
+    let left = Rect::new(strip.x, strip.y, (mid - strip.x).max(0.0), strip.h);
+    let right = Rect::new(mid, strip.y, (strip.right() - mid).max(0.0), strip.h);
     {
+        let p = &*app.palette;
+        frame.rect(strip, p.editor_bg);
+        frame.rect(
+            Rect::new(strip.x, strip.bottom() - 1.0, strip.w, 1.0),
+            p.border,
+        );
+        frame.rect(Rect::new(mid, strip.y, 1.0, strip.h), p.border);
+    }
+    if let Some(text) = app.toolkit.json_repair_report.clone() {
+        draw_banner(
+            app,
+            frame,
+            left,
+            &text,
+            icons::wrench,
+            app.palette.text_muted,
+            ToolkitHit::RepairReportClose,
+        );
+    }
+    if !app.toolkit.json_precision.is_empty() {
+        let count = app.toolkit.json_precision.len() as u64;
+        let sample = app.toolkit.json_precision[0].raw.clone();
+        let text = t!(
+            "tools-json-precision-warning",
+            count = count,
+            sample = sample
+        );
+        let warning = app.palette.warning;
+        frame.rect(right, warning.alpha(0.08));
+        draw_banner(
+            app,
+            frame,
+            right,
+            &text,
+            icons::warning,
+            warning,
+            ToolkitHit::PrecisionClose,
+        );
+    }
+}
+
+/// 绘制一条带图标与关闭按钮的报告条。
+fn draw_banner(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    icon: HeaderIcon,
+    color: Color,
+    close: ToolkitHit,
+) {
+    if rect.w <= 0.0 {
+        return;
+    }
+    let cy = rect.y + rect.h / 2.0;
+    icon(frame, (rect.x + 14.0, cy), color, rect);
+    let close_rect = Rect::new(rect.right() - 22.0, rect.y, 22.0, rect.h);
+    let room = (close_rect.x - 6.0 - (rect.x + 26.0)).max(0.0);
+    let shown = ellipsize(frame, text, app.fonts.ui_small, room);
+    {
+        let p = &*app.palette;
+        ui_text_small(frame, app, rect.x + 26.0, rect, &shown, p.text_muted, rect);
+    }
+    let hovered = app.pointer.hover == Hover::Toolkit(close);
+    {
+        let p = &*app.palette;
+        if hovered {
+            frame.rect_clipped(close_rect.inset(2.0, 3.0), RADIUS_ROW, p.hover, rect);
+        }
+        icons::close(
+            frame,
+            center(close_rect),
+            5.5,
+            if hovered { p.text } else { p.text_muted },
+            rect,
+        );
+    }
+    app.hits.toolkit.push((close_rect, close));
+}
+
+/// 绘制输入栏头部：标题「输入」、格式提示与右对齐的动作按钮。
+fn draw_json_input_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
+    let title_end = {
         let p = &*app.palette;
         ui_text_small(
             frame,
@@ -222,10 +314,30 @@ fn draw_json_input_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
             t!("tools-input"),
             p.text,
             rect,
-        );
-    }
-    let actions = json_input_actions(app);
+        )
+    };
+    let mut actions = json_input_actions(app);
     let y = rect.y + (rect.h - 1.0 - HEADER_ACTION_H) / 2.0;
+    let available = ((rect.right() - 6.0) - (rect.x + 40.0)).max(0.0);
+    let full_w: f32 = actions
+        .iter()
+        .map(|action| header_action_width(app, frame, &action.label, action.chevron))
+        .sum::<f32>()
+        + HEADER_ACTION_GAP * actions.len().saturating_sub(1) as f32;
+    // 工具栏放不下时，把除格式化 / 错误定位 / 历史以外的按钮收成纯图标（保留顺序与点击区域），
+    // 避免较窄窗口下尾部的「历史」被完全裁掉。
+    if full_w > available {
+        for action in &mut actions {
+            let keep_label = matches!(
+                action.hit,
+                Some(ToolkitHit::Format | ToolkitHit::ErrorChip | ToolkitHit::History)
+            );
+            if !keep_label {
+                action.label.clear();
+                action.chevron = false;
+            }
+        }
+    }
     let widths: Vec<f32> = actions
         .iter()
         .map(|action| header_action_width(app, frame, &action.label, action.chevron))
@@ -238,6 +350,23 @@ fn draw_json_input_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     } else {
         rect.x + 40.0
     };
+    if let Some(hint) = app.toolkit.json_format_hint.clone() {
+        let start = title_end + 10.0;
+        let room = (x - 8.0 - start).max(0.0);
+        if room > 48.0 {
+            let shown = ellipsize(frame, &hint, app.fonts.ui_small, room);
+            let p = &*app.palette;
+            ui_text_small(
+                frame,
+                app,
+                start,
+                Rect::new(start, rect.y, room, rect.h),
+                &shown,
+                p.text_muted,
+                rect,
+            );
+        }
+    }
     for (action, w) in actions.iter().zip(widths) {
         if x >= rect.right() {
             break;
@@ -248,7 +377,8 @@ fn draw_json_input_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     }
 }
 
-/// 返回输入栏的动作按钮，顺序与 qraft 的工具栏一致：打开文件、格式化、错误定位、更多、历史。
+/// 返回输入栏的动作按钮，顺序与 qraft 的工具栏一致：打开文件、格式化、修复、错误定位、
+/// 压缩、转义 / 去除转义、转义提示、展开嵌套、排序、转换、时间戳、历史。
 fn json_input_actions(app: &App) -> Vec<HeaderAction> {
     let mut actions = vec![
         HeaderAction::new(
@@ -262,6 +392,11 @@ fn json_input_actions(app: &App) -> Vec<HeaderAction> {
             Some(ToolkitHit::Format),
         ),
     ];
+    actions.push(HeaderAction::new(
+        t!("tools-json-repair"),
+        icons::wrench,
+        Some(ToolkitHit::Repair),
+    ));
     if let Some(json::JsonError::Syntax { line, column }) = app.toolkit.json_report.error {
         let mut label = t!(
             "tools-json-error-chip",
@@ -281,17 +416,65 @@ fn json_input_actions(app: &App) -> Vec<HeaderAction> {
             danger: true,
         });
     }
-    actions.push(HeaderAction::with_chevron(
-        t!("tools-json-more"),
-        icons::more,
-        Some(ToolkitHit::MoreMenu),
+    actions.push(HeaderAction::new(
+        t!("tools-json-minify"),
+        icon_minify,
+        Some(ToolkitHit::Minify),
     ));
     actions.push(HeaderAction::new(
-        t!("tools-json-history"),
+        t!("tools-json-escape"),
+        icons::braces,
+        Some(ToolkitHit::Escape),
+    ));
+    actions.push(HeaderAction::new(
+        t!("tools-json-unescape"),
+        icons::brackets,
+        Some(ToolkitHit::Unescape),
+    ));
+    if app.toolkit.json_escaped_hint {
+        actions.push(HeaderAction::new(
+            t!("tools-json-escaped-hint"),
+            icons::sparkle,
+            Some(ToolkitHit::Unescape),
+        ));
+    }
+    actions.push(HeaderAction::new(
+        t!("tools-json-expand-nested"),
+        icons::up_down,
+        Some(ToolkitHit::ExpandNested),
+    ));
+    actions.push(HeaderAction::with_chevron(
+        t!("tools-json-sort"),
+        icons::up_down,
+        Some(ToolkitHit::JsonMenuOpen(JsonMenu::Sort)),
+    ));
+    actions.push(HeaderAction::with_chevron(
+        t!("tools-json-convert-to"),
+        icons::file_code,
+        Some(ToolkitHit::JsonMenuOpen(JsonMenu::Convert)),
+    ));
+    actions.push(HeaderAction::with_chevron(
+        t!("tools-json-timestamp"),
+        icons::refresh,
+        Some(ToolkitHit::JsonMenuOpen(JsonMenu::Timestamp)),
+    ));
+    let history = t!("tools-json-history");
+    let label = if app.toolkit.json_history.is_empty() {
+        history.to_owned()
+    } else {
+        format!("{history} {}", app.toolkit.json_history.len().min(50))
+    };
+    actions.push(HeaderAction::new(
+        &label,
         icons::history,
         Some(ToolkitHit::History),
     ));
     actions
+}
+
+/// 压缩按钮的图标：减号（调整到头部图标的边长）。
+fn icon_minify(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    icons::minus(frame, center, 6.5, color, clip);
 }
 
 /// 返回 JSON 语法诊断类别的文案。
@@ -339,11 +522,18 @@ fn draw_json_output_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     let send_w = header_action_width(app, frame, &send.label, false);
     let copy_w = header_action_width(app, frame, &copy.label, false);
     let toggle_w = view_toggle_width(app, frame);
+    let is_query = app.toolkit.json_view == JsonView::JsonPath;
+    let engine_options = query_engine_options(app);
+    let (_, engine_w) = if is_query {
+        segment_metrics(app, frame, &engine_options)
+    } else {
+        (0.0, 0.0)
+    };
+    let engine_gap = if is_query { HEADER_ACTION_GAP } else { 0.0 };
     let toggle_y = rect.y + (rect.h - 1.0 - VIEW_TOGGLE_H) / 2.0;
-    let group_w = toggle_w + HEADER_ACTION_GAP + copy_w + HEADER_ACTION_GAP + send_w;
-    let stats = (app.toolkit.json_view == JsonView::Text)
-        .then(|| json_stats_text(app))
-        .flatten();
+    let group_w =
+        engine_w + engine_gap + toggle_w + HEADER_ACTION_GAP + copy_w + HEADER_ACTION_GAP + send_w;
+    let stats = (!is_query).then(|| json_stats_text(app)).flatten();
     let stats_w = stats
         .as_ref()
         .map_or(0.0, |s| frame.measure(Font::ui(app.fonts.ui_small), s));
@@ -362,9 +552,21 @@ fn draw_json_output_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
         let row = Rect::new(group_x - stats_gap - stats_w, rect.y, stats_w, rect.h);
         ui_text_small(frame, app, row.x, row, stats, p.text_muted, rect);
     }
-    let toggle_rect = Rect::new(group_x, toggle_y, toggle_w, VIEW_TOGGLE_H);
+    let mut next_x = group_x;
+    if is_query {
+        draw_segments_at(
+            app,
+            frame,
+            next_x,
+            rect.y + (rect.h - 1.0 - SEGMENT_H) / 2.0,
+            &engine_options,
+            rect,
+        );
+        next_x += engine_w + engine_gap;
+    }
+    let toggle_rect = Rect::new(next_x, toggle_y, toggle_w, VIEW_TOGGLE_H);
     let copy_rect = Rect::new(
-        group_x + toggle_w + HEADER_ACTION_GAP,
+        toggle_rect.right() + HEADER_ACTION_GAP,
         y,
         copy_w,
         HEADER_ACTION_H,
@@ -378,6 +580,22 @@ fn draw_json_output_header(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
     draw_view_toggle(app, frame, toggle_rect, rect);
     draw_header_action(app, frame, copy_rect, &copy, rect);
     draw_header_action(app, frame, send_rect, &send, rect);
+}
+
+/// 返回查询引擎分段控件的选项（`JSONPath` / `JMESPath`）。
+fn query_engine_options(app: &App) -> [(&'static str, bool, ToolkitHit); 2] {
+    [
+        (
+            t!("tools-json-jsonpath-engine-jsonpath"),
+            app.toolkit.query_engine == QueryEngine::JsonPath,
+            ToolkitHit::QueryEnginePick(QueryEngine::JsonPath),
+        ),
+        (
+            t!("tools-json-jsonpath-engine-jmespath"),
+            app.toolkit.query_engine == QueryEngine::JmesPath,
+            ToolkitHit::QueryEnginePick(QueryEngine::JmesPath),
+        ),
+    ]
 }
 
 /// 返回输出栏的统计文字：「对象: N · 数组: N · 键: N · 深度: N · 输入 → 输出 字节 · Nms」。
@@ -849,71 +1067,10 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
         let p = &*app.palette;
         frame.rect(Rect::new(bar.x, bar.bottom() - 1.0, bar.w, 1.0), p.border);
     }
-    let count_text = if app.toolkit.query_ran {
-        t!(
-            "tools-json-jsonpath-count",
-            count = app.toolkit.query_count as u64
-        )
-    } else {
-        String::new()
-    };
-    let count_w = if count_text.is_empty() {
-        0.0
-    } else {
-        frame.measure(Font::ui(app.fonts.ui_small), &count_text) + 8.0
-    };
-    let run_label = t!("tools-json-jsonpath-run");
-    let run_w = frame.measure(Font::ui(app.fonts.ui_small), run_label) + 20.0;
-    let engine_options = [
-        (
-            t!("tools-json-jsonpath-engine-jsonpath"),
-            app.toolkit.query_engine == QueryEngine::JsonPath,
-            ToolkitHit::QueryEnginePick(QueryEngine::JsonPath),
-        ),
-        (
-            t!("tools-json-jsonpath-engine-jmespath"),
-            app.toolkit.query_engine == QueryEngine::JmesPath,
-            ToolkitHit::QueryEnginePick(QueryEngine::JmesPath),
-        ),
-    ];
-    let (_, engine_w) = segment_metrics(app, frame, &engine_options);
-    let mut right = bar.right() - 8.0;
-    if !count_text.is_empty() {
-        let x = right - count_w;
-        let p = &*app.palette;
-        ui_text_small(frame, app, x + 4.0, bar, &count_text, p.text_muted, bar);
-        right = x;
-    }
-    let control_y = bar.y + (bar.h - 1.0 - SEGMENT_H) / 2.0;
-    let run_rect = Rect::new((right - run_w).max(bar.x), control_y, run_w, SEGMENT_H);
-    {
-        let p = &*app.palette;
-        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::QueryRun);
-        let fill = if hovered {
-            p.accent_fill.alpha(0.9)
-        } else {
-            p.accent_fill
-        };
-        frame.rect_clipped(run_rect, RADIUS_ROW, fill, bar);
-        ui_text_small(
-            frame,
-            app,
-            run_rect.x + 10.0,
-            run_rect,
-            run_label,
-            p.text_on_accent,
-            bar,
-        );
-    }
-    app.hits.toolkit.push((run_rect, ToolkitHit::QueryRun));
-    right = run_rect.x - 6.0;
-    let engine_x = (right - engine_w).max(bar.x);
-    draw_segments_at(app, frame, engine_x, control_y, &engine_options, bar);
-    right = engine_x - 8.0;
     let field_rect = Rect::new(
         bar.x + 10.0,
         bar.y + (bar.h - 1.0 - QUERY_FIELD_H) / 2.0,
-        (right - bar.x - 10.0).max(40.0),
+        (bar.w - 20.0).max(40.0),
         QUERY_FIELD_H,
     );
     let focused = app.focus == Focus::Toolkit;
@@ -922,25 +1079,29 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
         frame.rect_clipped(field_rect, RADIUS_ROW, p.sidebar_bg, bar);
         let border = Stroke::rounded_rect(field_rect, RADIUS_ROW);
         frame.stroke(&border, 1.0, if focused { p.accent } else { p.border }, bar);
+        icons::brackets(
+            frame,
+            (field_rect.x + 11.0, center(field_rect).1),
+            p.text_muted,
+            bar,
+        );
     }
     let inner = Rect::new(
-        field_rect.x + 8.0,
+        field_rect.x + 22.0,
         field_rect.y,
-        (field_rect.w - 16.0).max(0.0),
+        (field_rect.w - 30.0).max(0.0),
         field_rect.h,
     );
+    let placeholder = if app.toolkit.query_engine == QueryEngine::JmesPath {
+        "store.book[*].author"
+    } else {
+        "$.store.book[*].author"
+    };
     let mut field = std::mem::take(&mut app.toolkit.query_field);
-    let caret = draw_bar_field(
-        app,
-        frame,
-        inner,
-        &mut field,
-        t!("tools-json-jsonpath-placeholder"),
-        focused,
-    );
+    let caret = draw_bar_field(app, frame, inner, &mut field, placeholder, focused);
     app.toolkit.query_field = field;
-    if caret.is_some() {
-        app.ime.cursor = caret;
+    if let Some(caret) = caret {
+        app.ime.cursor = Some(caret);
     }
 
     let result = Rect::new(
@@ -949,11 +1110,6 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
         rect.w,
         (rect.bottom() - bar.bottom()).max(0.0),
     );
-    if let Some(error) = app.toolkit.query_error.clone() {
-        app.toolkit.query_max_scroll = 0.0;
-        draw_query_error(app, frame, result, &error);
-        return;
-    }
     if !app.toolkit.query_ran || app.toolkit.query_result.trim().is_empty() {
         app.toolkit.query_max_scroll = 0.0;
         draw_overlay_hint(app, frame, result, t!("tools-json-jsonpath-empty"));
@@ -986,48 +1142,6 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
             result,
         );
     }
-}
-
-/// 在查询结果区顶部绘制换行后的错误文字。
-fn draw_query_error(app: &mut App, frame: &mut Frame<'_>, rect: Rect, error: &str) {
-    let p = &*app.palette;
-    let font = Font::ui(app.fonts.ui_small);
-    let lines = wrap_text(frame, font, error, (rect.w - 24.0).max(40.0));
-    let line_h = 18.0;
-    let room = ((rect.h - 12.0) / line_h).max(0.0) as usize;
-    for (index, line) in lines.iter().take(room).enumerate() {
-        let row = Rect::new(
-            rect.x + 12.0,
-            rect.y + 10.0 + index as f32 * line_h,
-            rect.w - 24.0,
-            line_h,
-        );
-        ui_text_small(frame, app, row.x, row, line, p.error, rect);
-    }
-}
-
-/// 按最大宽度逐字折行（保留原有换行）。
-fn wrap_text(frame: &mut Frame<'_>, font: Font, text: &str, max_w: f32) -> Vec<String> {
-    let mut lines = Vec::new();
-    for raw in text.split('\n') {
-        if raw.is_empty() {
-            lines.push(String::new());
-            continue;
-        }
-        let mut line = String::new();
-        for ch in raw.chars() {
-            let mut candidate = line.clone();
-            candidate.push(ch);
-            if !line.is_empty() && frame.measure(font, &candidate) > max_w {
-                lines.push(std::mem::take(&mut line));
-                line.push(ch);
-            } else {
-                line = candidate;
-            }
-        }
-        lines.push(line);
-    }
-    lines
 }
 
 /// 返回「发送到」菜单的条目：当前工具之外的工具与文本比较两侧、文本编辑器。

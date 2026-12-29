@@ -84,6 +84,9 @@ impl App {
         };
         if self.toolkit.json_docs[index].content != text {
             self.toolkit.json_docs[index].update_content(&text);
+            self.toolkit.json_format_hint =
+                json_ops::detected_format_label(&text).map(str::to_owned);
+            self.toolkit.json_escaped_hint = json_ops::looks_like_escaped_json(&text);
         }
         self.toolkit.json.saved_input = text;
     }
@@ -146,7 +149,11 @@ impl App {
     /// 清空 JSON 的输出去向、统计、查询视图与浮层状态（切换 Tab 或关闭全部文档时使用）。
     fn json_reset_output(&mut self) {
         self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_repair_report = None;
+        self.toolkit.json_precision.clear();
         self.toolkit.json_view = JsonView::Text;
+        self.toolkit.json_query_key = None;
+        self.toolkit.json_history_confirm = None;
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;

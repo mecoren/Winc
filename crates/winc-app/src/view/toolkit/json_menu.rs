@@ -7,7 +7,7 @@ use winc_toolkit::json_formats::DataFormat;
 use winc_toolkit::json_ops::{self, SortMode};
 
 use super::*;
-use crate::app::toolkit::{JsonConvert, JsonMenu, ToolkitHit};
+use crate::app::toolkit::{JsonConvert, JsonHistoryConfirm, JsonMenu, ToolkitHit};
 
 /// 排序菜单的一组条目：组名与（标签、排序方式、是否逆序）列表。
 type SortGroupSpec<'a> = (&'static str, &'a [(&'static str, SortMode, bool)]);
@@ -36,20 +36,7 @@ fn json_menu_rows(menu: JsonMenu) -> Vec<JsonMenuRow> {
         header: true,
     };
     match menu {
-        JsonMenu::More => {
-            rows.push(item(t!("tools-json-repair").to_owned(), ToolkitHit::Repair));
-            rows.push(item(t!("tools-json-minify").to_owned(), ToolkitHit::Minify));
-            rows.push(header(""));
-            rows.push(item(t!("tools-json-escape").to_owned(), ToolkitHit::Escape));
-            rows.push(item(
-                t!("tools-json-unescape").to_owned(),
-                ToolkitHit::Unescape,
-            ));
-            rows.push(item(
-                t!("tools-json-expand-nested").to_owned(),
-                ToolkitHit::ExpandNested,
-            ));
-            rows.push(header(""));
+        JsonMenu::Sort => {
             let groups: [SortGroupSpec<'_>; 3] = [
                 (
                     t!("tools-json-sort-group-basic"),
@@ -87,7 +74,10 @@ fn json_menu_rows(menu: JsonMenu) -> Vec<JsonMenuRow> {
                     ],
                 ),
             ];
-            for (group, entries) in groups {
+            for (group_index, (group, entries)) in groups.into_iter().enumerate() {
+                if group_index > 0 {
+                    rows.push(header(""));
+                }
                 rows.push(header(group));
                 for (label, mode, descending) in entries {
                     rows.push(item(
@@ -96,7 +86,8 @@ fn json_menu_rows(menu: JsonMenu) -> Vec<JsonMenuRow> {
                     ));
                 }
             }
-            rows.push(header(""));
+        }
+        JsonMenu::Convert => {
             rows.push(header(t!("tools-json-entity-class")));
             for language in [
                 EntityLanguage::TypeScript,
@@ -127,8 +118,8 @@ fn json_menu_rows(menu: JsonMenu) -> Vec<JsonMenuRow> {
                     ToolkitHit::ConvertPick(JsonConvert::Data(format)),
                 ));
             }
-            rows.push(header(""));
-            rows.push(header(t!("tools-json-timestamp")));
+        }
+        JsonMenu::Timestamp => {
             rows.push(item(
                 t!("tools-json-timestamp-to-date").to_owned(),
                 ToolkitHit::TimestampPick(true),
@@ -137,8 +128,6 @@ fn json_menu_rows(menu: JsonMenu) -> Vec<JsonMenuRow> {
                 t!("tools-json-timestamp-to-timestamp").to_owned(),
                 ToolkitHit::TimestampPick(false),
             ));
-            rows.push(header(""));
-            rows.push(item(t!("tools-json-clear").to_owned(), ToolkitHit::Clear));
         }
     }
     rows
@@ -375,22 +364,39 @@ pub(super) fn draw_json_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
         .push((l.window, ToolkitHit::JsonTabMenuDismiss));
 }
 
-/// 绘制 JSON 历史面板：标题、保存当前、清空与条目列表。
+/// 绘制 JSON 历史面板：标题、保存当前、清空、关闭与按固定优先排序的条目列表；
+/// 清空 / 删除需要二次确认。
 pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
-    let l = &app.layout;
-    let mid = pane_mid(app);
-    let left_x = l.top_bar.x + 8.0;
-    let width = (mid - left_x - 8.0).clamp(220.0, 460.0);
-    let top = l.top_bar.bottom() + TOOL_HEADER_H + 4.0;
-    let height = (l.status.y - top - 8.0).clamp(120.0, 420.0);
-    let rect = Rect::new(left_x, top, width, height);
-    let clip = l.window;
-    let p = &*app.palette;
+    let window = app.layout.window;
+    let top_bar = app.layout.top_bar;
+    let status_y = app.layout.status.y;
+    let width = 384.0_f32.min((window.w - 16.0).max(220.0));
+    let anchor = app
+        .hits
+        .toolkit
+        .iter()
+        .find(|(_, hit)| *hit == ToolkitHit::History)
+        .map(|(rect, _)| *rect);
+    let top = anchor.map_or(
+        top_bar.bottom() + TOOL_HEADER_H + app.toolkit_banner_h() + 4.0,
+        |rect| rect.bottom() + 4.0,
+    );
+    let x = anchor
+        .map_or(top_bar.x + 8.0, |rect| rect.right() - width)
+        .clamp(
+            window.x + 8.0,
+            (window.right() - width - 8.0).max(window.x + 8.0),
+        );
+    let height = (status_y - top - 8.0).clamp(120.0, 420.0);
+    let rect = Rect::new(x, top, width, height);
+    let clip = window;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, clip);
     let border = Stroke::rounded_rect(rect, RADIUS_ROW);
     frame.stroke(&border, 1.0, p.border, clip);
 
-    // 头部：标题、保存当前、清空。
+    // 头部：标题、保存当前、清空、关闭。
     let header = Rect::new(rect.x + 10.0, rect.y + 6.0, rect.w - 20.0, 26.0);
     ui_text_small(
         frame,
@@ -405,23 +411,60 @@ pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
+    let close_rect = Rect::new(header.right() - 22.0, header.y, 22.0, header.h);
+    {
+        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::HistoryClose);
+        if hovered {
+            frame.rect_clipped(close_rect, RADIUS_ROW, p.hover, clip);
+        }
+        icons::close(
+            frame,
+            center(close_rect),
+            5.5,
+            if hovered { p.text } else { p.text_muted },
+            clip,
+        );
+        app.hits
+            .toolkit_overlay
+            .push((close_rect, ToolkitHit::HistoryClose));
+    }
+    let unpinned = app
+        .toolkit
+        .json_history
+        .iter()
+        .filter(|entry| !entry.pinned)
+        .count();
     let save_label = t!("tools-json-save-current");
     let clear_label = t!("tools-json-clear");
     let save_w = frame.measure(Font::ui(app.fonts.ui_small), save_label) + 16.0;
     let clear_w = frame.measure(Font::ui(app.fonts.ui_small), clear_label) + 16.0;
-    let clear_rect = Rect::new(header.right() - clear_w, header.y, clear_w, header.h);
-    let save_rect = Rect::new(clear_rect.x - 6.0 - save_w, header.y, save_w, header.h);
-    for (button, label, hit) in [
-        (save_rect, save_label, ToolkitHit::HistorySave),
-        (clear_rect, clear_label, ToolkitHit::HistoryClear),
-    ] {
-        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+    let clear_rect = Rect::new(close_rect.x - 4.0 - clear_w, header.y, clear_w, header.h);
+    let save_rect = Rect::new(clear_rect.x - 4.0 - save_w, header.y, save_w, header.h);
+    let buttons = [
+        (save_rect, save_label, ToolkitHit::HistorySave, true),
+        (
+            clear_rect,
+            clear_label,
+            ToolkitHit::HistoryClear,
+            unpinned > 0,
+        ),
+    ];
+    for (button, label, hit, enabled) in buttons {
+        let hovered = enabled && app.pointer.hover == Hover::Toolkit(hit);
         if hovered {
             frame.rect_clipped(button, RADIUS_ROW, p.hover, clip);
         }
-        let color = if hovered { p.text } else { p.text_muted };
+        let color = if !enabled {
+            p.text_dim
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
         ui_text_small(frame, app, button.x + 8.0, button, label, color, clip);
-        app.hits.toolkit_overlay.push((button, hit));
+        if enabled {
+            app.hits.toolkit_overlay.push((button, hit));
+        }
     }
     frame.rect(
         Rect::new(rect.x + 8.0, rect.y + 36.0, rect.w - 16.0, 1.0),
@@ -453,9 +496,11 @@ pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
         );
     } else {
         let row_h = 34.0;
-        let entries = app.toolkit.json_history.clone();
-        for (index, entry) in entries.iter().enumerate() {
-            let row_y = list_top + index as f32 * row_h;
+        let mut entries: Vec<(usize, &json_ops::JsonHistoryEntry)> =
+            app.toolkit.json_history.iter().enumerate().collect();
+        entries.sort_by_key(|(_, entry)| !entry.pinned);
+        for (display, (index, entry)) in entries.into_iter().enumerate() {
+            let row_y = list_top + display as f32 * row_h;
             if row_y + row_h > rect.bottom() {
                 break;
             }
@@ -508,7 +553,14 @@ pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
                 if hovered { p.text } else { p.text_muted },
                 list_clip,
             );
-            let meta = json_ops::relative_time_label(entry.saved_at_ms, now);
+            let chars = t!(
+                "tools-json-chars-unit",
+                count = entry.content.chars().count() as u64
+            );
+            let meta = format!(
+                "{} · {chars}",
+                json_ops::relative_time_label(entry.saved_at_ms, now)
+            );
             let meta_row = Rect::new(row.x + 8.0, row.y + 14.0, text_w, 18.0);
             ui_text_small(
                 frame,
@@ -531,7 +583,122 @@ pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
             }
         }
     }
+
+    if let Some(confirm) = app.toolkit.json_history_confirm {
+        draw_history_confirm(app, frame, rect, confirm);
+    }
     app.hits
         .toolkit_overlay
-        .push((l.window, ToolkitHit::MenuDismiss));
+        .push((window, ToolkitHit::MenuDismiss));
+}
+
+/// 在历史面板上绘制清空 / 删除确认小框。
+fn draw_history_confirm(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    panel: Rect,
+    confirm: JsonHistoryConfirm,
+) {
+    let width = 260.0_f32.min(panel.w - 24.0);
+    let height = 112.0;
+    let rect = Rect::new(
+        panel.x + (panel.w - width) / 2.0,
+        panel.y + (panel.h - height) / 2.0,
+        width,
+        height,
+    );
+    let clip = panel;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.editor_bg, clip);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, clip);
+    let (title, desc, ok_label, ok_hit) = match confirm {
+        JsonHistoryConfirm::Clear => {
+            let count = app
+                .toolkit
+                .json_history
+                .iter()
+                .filter(|entry| !entry.pinned)
+                .count() as u64;
+            (
+                t!("tools-json-history-clear-confirm-title").to_owned(),
+                t!("tools-json-history-clear-confirm-desc", count = count),
+                t!("tools-json-clear").to_owned(),
+                ToolkitHit::HistoryConfirmOk,
+            )
+        }
+        JsonHistoryConfirm::Delete(_) => (
+            t!("tools-json-history-remove-confirm-title").to_owned(),
+            t!("tools-json-history-remove-confirm-desc").to_owned(),
+            t!("tools-json-delete").to_owned(),
+            ToolkitHit::HistoryConfirmOk,
+        ),
+    };
+    let title = ellipsize(frame, &title, app.fonts.ui_small, rect.w - 24.0);
+    ui_text_small(
+        frame,
+        app,
+        rect.x + 12.0,
+        Rect::new(rect.x + 12.0, rect.y + 10.0, rect.w - 24.0, 18.0),
+        &title,
+        p.text,
+        clip,
+    );
+    let desc = ellipsize(frame, &desc, app.fonts.ui_small, rect.w - 24.0);
+    ui_text_small(
+        frame,
+        app,
+        rect.x + 12.0,
+        Rect::new(rect.x + 12.0, rect.y + 30.0, rect.w - 24.0, 18.0),
+        &desc,
+        p.text_muted,
+        clip,
+    );
+    let cancel_label = t!("tools-json-cancel");
+    let ok_w = frame.measure(Font::ui(app.fonts.ui_small), &ok_label) + 20.0;
+    let cancel_w = frame.measure(Font::ui(app.fonts.ui_small), cancel_label) + 20.0;
+    let ok_rect = Rect::new(rect.right() - 12.0 - ok_w, rect.bottom() - 36.0, ok_w, 26.0);
+    let cancel_rect = Rect::new(ok_rect.x - 6.0 - cancel_w, ok_rect.y, cancel_w, 26.0);
+    for (button, label, hit, primary) in [
+        (
+            cancel_rect,
+            cancel_label,
+            ToolkitHit::HistoryConfirmCancel,
+            false,
+        ),
+        (ok_rect, ok_label.as_str(), ok_hit, true),
+    ] {
+        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+        if primary {
+            let fill = if hovered {
+                p.accent_fill.alpha(0.9)
+            } else {
+                p.accent_fill
+            };
+            frame.rect_clipped(button, RADIUS_ROW, fill, clip);
+        } else {
+            frame.rect_clipped(button, RADIUS_ROW, p.sidebar_bg, clip);
+            let border = Stroke::rounded_rect(button, RADIUS_ROW);
+            frame.stroke(&border, 1.0, p.border, clip);
+        }
+        let color = if primary {
+            p.text_on_accent
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+        ui_text_small(
+            frame,
+            app,
+            button.x + (button.w - text_w) / 2.0,
+            button,
+            label,
+            color,
+            clip,
+        );
+        app.hits.toolkit_overlay.push((button, hit));
+    }
 }

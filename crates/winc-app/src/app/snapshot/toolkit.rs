@@ -3,7 +3,7 @@
 use winc_toolkit::ToolId;
 
 use super::*;
-use crate::app::toolkit::{BASE64_CONFIG_H, TOOL_HEADER_H, ToolkitHit};
+use crate::app::toolkit::{BASE64_CONFIG_H, JsonMenu, TOOL_HEADER_H, ToolkitHit};
 
 /// 启用工具箱并以工具箱视图打开侧栏，画出第一帧的界面。
 fn toolkit_app() -> App {
@@ -67,9 +67,10 @@ fn open_tool(app: &mut App, tool: ToolId) {
     paint(app);
 }
 
-/// 打开 JSON 的「更多」菜单并点击 `target`；条目在菜单下方不可见时先滚到底部。
-fn pick_more(app: &mut App, target: ToolkitHit) {
-    press(app, ToolkitHit::MoreMenu);
+/// 打开 JSON 输入栏的下拉菜单（排序 / 转换 / 时间戳）并点击 `target`；
+/// 条目在菜单下方不可见时先滚到底部。
+fn pick_json_menu(app: &mut App, menu: JsonMenu, target: ToolkitHit) {
+    press(app, ToolkitHit::JsonMenuOpen(menu));
     paint(app);
     if !has_hit(app, target) {
         app.toolkit.json_menu_scroll = app.toolkit.json_menu_max_scroll;
@@ -431,14 +432,14 @@ fn json_auto_formats_after_400ms_debounce() {
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("{\"a\":1,}".into()));
     paint(&mut app);
-    pick_more(&mut app, ToolkitHit::Repair);
+    press(&mut app, ToolkitHit::Repair);
     paint(&mut app);
     assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
     assert!(
         app.toolkit
-            .message
+            .json_repair_report
             .as_ref()
-            .is_some_and(|m| m.text.contains("已修复"))
+            .is_some_and(|text| text.contains("已修复"))
     );
 }
 
@@ -521,8 +522,8 @@ fn json_formatter_formats_and_compacts() {
     assert_eq!((stats.objects, stats.keys, stats.max_depth), (1, 1, 2));
     assert!(app.toolkit.json_report.error.is_none());
 
-    // 压缩为单行（「更多」菜单）。
-    pick_more(&mut app, ToolkitHit::Minify);
+    // 压缩为单行（输入栏动作按钮）。
+    press(&mut app, ToolkitHit::Minify);
     assert_eq!(text(&app, output), "{\"a\":1}");
 
     // 非法输入：错误信息写入输出框，头部记录错误位置。
@@ -554,14 +555,16 @@ fn json_formatter_formats_and_compacts() {
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("a\"b".into()));
     paint(&mut app);
-    pick_more(&mut app, ToolkitHit::Escape);
+    press(&mut app, ToolkitHit::Escape);
+    paint(&mut app);
     assert_eq!(text(&app, output), "\"a\\\"b\"");
     assert!(app.toolkit.json_report.stats.is_none());
 
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("\"a\\\"b\"".into()));
     paint(&mut app);
-    pick_more(&mut app, ToolkitHit::Unescape);
+    press(&mut app, ToolkitHit::Unescape);
+    paint(&mut app);
     assert_eq!(text(&app, output), "a\"b");
 
     // 正常输入格式化后留一张截图（设置 WINC_SNAPSHOT_DIR 时）。
@@ -854,35 +857,39 @@ fn json_formatter_repairs_sorts_converts_and_keeps_history() {
     // 修复：尾逗号被移除并写回输入，随后格式化。
     app.run(winc_editor::Command::Insert("{\"b\":2,\"a\":1,}".into()));
     paint(&mut app);
-    pick_more(&mut app, ToolkitHit::Repair);
+    press(&mut app, ToolkitHit::Repair);
+    paint(&mut app);
     assert_eq!(text(&app, input), "{\"b\":2,\"a\":1}");
     assert_eq!(text(&app, output), "{\n  \"b\": 2,\n  \"a\": 1\n}");
     assert!(
         app.toolkit
-            .message
+            .json_repair_report
             .as_ref()
-            .is_some_and(|m| m.text.contains("已修复")),
-        "修复后应有提示"
+            .is_some_and(|text| text.contains("已修复")),
+        "修复后应有报告条"
     );
 
     // 排序：按字母正序输出，不写回输入。
-    pick_more(
+    pick_json_menu(
         &mut app,
+        JsonMenu::Sort,
         ToolkitHit::SortPick(winc_toolkit::json_ops::SortMode::Alpha, false),
     );
     assert_eq!(text(&app, output), "{\n  \"a\": 1,\n  \"b\": 2\n}");
 
     // 转换为实体类与数据格式。
-    pick_more(
+    pick_json_menu(
         &mut app,
+        JsonMenu::Convert,
         ToolkitHit::ConvertPick(crate::app::toolkit::JsonConvert::Entity(
             winc_toolkit::json_entity::EntityLanguage::TypeScript,
         )),
     );
     assert!(text(&app, output).contains("export interface Root"));
 
-    pick_more(
+    pick_json_menu(
         &mut app,
+        JsonMenu::Convert,
         ToolkitHit::ConvertPick(crate::app::toolkit::JsonConvert::Data(
             winc_toolkit::json_formats::DataFormat::Yaml,
         )),
@@ -894,7 +901,11 @@ fn json_formatter_repairs_sorts_converts_and_keeps_history() {
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("{\"t\":1700000000}".into()));
     paint(&mut app);
-    pick_more(&mut app, ToolkitHit::TimestampPick(true));
+    pick_json_menu(
+        &mut app,
+        JsonMenu::Timestamp,
+        ToolkitHit::TimestampPick(true),
+    );
     let converted = text(&app, input);
     assert!(
         converted.contains("\"t\": \"20") && !converted.contains("1700000000"),
@@ -914,16 +925,118 @@ fn json_formatter_repairs_sorts_converts_and_keeps_history() {
     assert!(saved.contains("\"x\":9"));
     press(&mut app, ToolkitHit::HistoryRestore(0));
     paint(&mut app);
-    assert_eq!(text(&app, input), saved);
+    let active_input = app.toolkit.json.input.expect("活动输入文档");
+    assert_eq!(text(&app, active_input), saved);
     assert_eq!(text(&app, output), "{\n  \"x\": 9\n}");
     press(&mut app, ToolkitHit::History);
     paint(&mut app);
     press(&mut app, ToolkitHit::HistoryPin(0));
     paint(&mut app);
+    press(&mut app, ToolkitHit::HistoryClose);
+    paint(&mut app);
+    // 再格式化一份不同内容：产生未固定条目，固定条目显示在最前。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"y\":2}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::History);
+    paint(&mut app);
     press(&mut app, ToolkitHit::HistoryClear);
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::HistoryConfirmOk),
+        "清空历史应先弹出确认"
+    );
+    press(&mut app, ToolkitHit::HistoryConfirmOk);
     paint(&mut app);
     assert_eq!(app.toolkit.json_history.len(), 1);
     assert!(app.toolkit.json_history[0].pinned);
+    assert_eq!(app.toolkit.json_history[0].content, "{\"x\":9}");
+}
+
+#[test]
+fn json_formatter_shows_and_closes_report_and_precision_banners() {
+    use std::time::Instant;
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+
+    // 大数字精度警示：格式化后出现条幅与关闭按钮，关闭后条幅消失。
+    app.run(winc_editor::Command::Insert(
+        "{\"n\":123456789012345678901234567890}".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    assert!(!app.toolkit.json_precision.is_empty());
+    assert!(app.toolkit_banner_h() > 0.0);
+    assert!(has_hit(&app, ToolkitHit::PrecisionClose));
+    press(&mut app, ToolkitHit::PrecisionClose);
+    paint(&mut app);
+    assert!(app.toolkit.json_precision.is_empty());
+    assert_eq!(app.toolkit_banner_h(), 0.0);
+    assert!(
+        !app.hits
+            .toolkit
+            .iter()
+            .any(|(_, hit)| *hit == ToolkitHit::PrecisionClose)
+    );
+
+    // 修复报告条：修复成功后出现，可单独关闭。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"a\":1,}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Repair);
+    paint(&mut app);
+    assert!(app.toolkit.json_repair_report.is_some());
+    assert!(has_hit(&app, ToolkitHit::RepairReportClose));
+    press(&mut app, ToolkitHit::RepairReportClose);
+    paint(&mut app);
+    assert!(app.toolkit.json_repair_report.is_none());
+
+    // 转义文本提示：输入整体是带引号的转义字符串时显示一键去除转义提示。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("\"{\\\"a\\\":1}\"".to_owned()));
+    paint(&mut app);
+    app.toolkit_tick(Instant::now());
+    paint(&mut app);
+    assert!(app.toolkit.json_escaped_hint);
+    press(&mut app, ToolkitHit::Unescape);
+    paint(&mut app);
+    let output = app.toolkit.json.output.expect("输出文档");
+    assert_eq!(text(&app, output), "{\"a\":1}");
+}
+
+#[test]
+fn json_query_updates_live_when_input_or_expression_changes() {
+    use std::time::Instant;
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"list\":[1,2]}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::JsonView(crate::app::toolkit::JsonView::JsonPath),
+    );
+    paint(&mut app);
+    app.toolkit.query_field.set_text("$.list[*]");
+    app.toolkit_refresh_query();
+    paint(&mut app);
+    assert_eq!(app.toolkit.query_result, "[\n  1,\n  2\n]");
+
+    // 输入文档变化后，下一次 tick 自动重算查询结果。
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"list\":[3]}".into()));
+    paint(&mut app);
+    app.toolkit_tick(Instant::now());
+    paint(&mut app);
+    assert_eq!(app.toolkit.query_result, "[\n  3\n]");
+    app.toolkit_tick(Instant::now());
 }
 
 #[test]
@@ -940,13 +1053,20 @@ fn json_formatter_detects_other_formats_and_clears() {
     assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
     assert!(
         app.toolkit
-            .message
-            .as_ref()
-            .is_some_and(|m| m.text.contains("YAML")),
+            .json_format_hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("YAML")),
         "应提示识别为 YAML"
     );
 
-    pick_more(&mut app, ToolkitHit::Clear);
+    // Ctrl+L 清空输入与输出。
+    assert!(app.toolkit_shortcut_key(
+        &winit::keyboard::Key::Character("l".into()),
+        "l",
+        true,
+        false
+    ));
+    paint(&mut app);
     assert_eq!(text(&app, input), "");
     assert_eq!(text(&app, output), "");
     assert!(app.toolkit.json_report.stats.is_none());
@@ -1051,11 +1171,10 @@ fn json_formatter_query_view_runs_jsonpath_and_jmespath() {
     );
     paint(&mut app);
     assert_eq!(app.focus, Focus::Toolkit, "切到查询视图后输入框获得焦点");
-    assert!(
-        app.hits
-            .toolkit
-            .iter()
-            .any(|(_, h)| *h == ToolkitHit::QueryRun)
+    assert_eq!(
+        app.toolkit.query_field.text(),
+        "$.",
+        "进入查询视图默认表达式"
     );
     assert!(
         app.hits
@@ -1065,41 +1184,37 @@ fn json_formatter_query_view_runs_jsonpath_and_jmespath() {
     );
 
     app.toolkit.query_field.set_text("$.list[*]");
-    press(&mut app, ToolkitHit::QueryRun);
+    app.toolkit_refresh_query();
     paint(&mut app);
     assert_eq!(app.toolkit.query_count, 2);
     assert_eq!(app.toolkit.query_result, "[\n  1,\n  2\n]");
     assert!(app.toolkit.query_error.is_none());
 
-    // 切到 JMESPath 引擎：清空上次结果后重新执行。
+    // 切到 JMESPath 引擎后按新引擎重新计算；表达式变化再实时刷新。
     press(
         &mut app,
         ToolkitHit::QueryEnginePick(winc_toolkit::json_query::QueryEngine::JmesPath),
     );
     paint(&mut app);
-    assert!(app.toolkit.query_result.is_empty());
     app.toolkit.query_field.set_text("list[0]");
-    press(&mut app, ToolkitHit::QueryRun);
+    app.toolkit_refresh_query();
     paint(&mut app);
     assert_eq!(app.toolkit.query_count, 1);
     assert_eq!(app.toolkit.query_result, "1");
 
-    // 非法表达式显示错误。
+    // 非法表达式把错误文本写入结果区。
     app.toolkit.query_field.set_text("list[");
-    press(&mut app, ToolkitHit::QueryRun);
+    app.toolkit_refresh_query();
     paint(&mut app);
     assert!(
-        app.toolkit
-            .query_error
-            .as_ref()
-            .is_some_and(|e| e.contains("表达式错误")),
-        "{:?}",
-        app.toolkit.query_error
+        app.toolkit.query_result.contains("JMESPath 表达式错误"),
+        "{}",
+        app.toolkit.query_result
     );
 
     // 复制查询结果。
     app.toolkit.query_field.set_text("list[*]");
-    press(&mut app, ToolkitHit::QueryRun);
+    app.toolkit_refresh_query();
     paint(&mut app);
     press(&mut app, ToolkitHit::Copy);
     assert_eq!(app.clipboard_text().as_deref(), Some("[\n  1,\n  2\n]"));

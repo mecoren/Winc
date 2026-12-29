@@ -17,6 +17,7 @@ impl App {
         self.toolkit.message = None;
         if text.trim().is_empty() {
             self.toolkit.json_report = JsonReport::default();
+            self.toolkit.json_precision.clear();
             let language = self.editor.find_language("json");
             self.toolkit_write_output(ToolId::JsonFormatter, title, "", language);
             return;
@@ -39,29 +40,16 @@ impl App {
                             output_bytes: out.len(),
                             elapsed_ms: started.elapsed().as_millis() as u64,
                         };
+                        self.toolkit.json_precision = precision;
                         let language = self.editor.find_language("json");
                         self.toolkit_write_output(ToolId::JsonFormatter, title, &out, language);
                         self.toolkit_record_history(&text);
-                        if let Some(sample) = precision.first() {
-                            self.toolkit.message = Some(ToolMessage {
-                                text: t!(
-                                    "tools-json-precision-warning",
-                                    count = precision.len() as u64,
-                                    sample = sample.raw.clone(),
-                                ),
-                                error: false,
-                            });
-                        } else if let Some(format) = json_ops::detected_format_label(&text) {
-                            self.toolkit.message = Some(ToolMessage {
-                                text: t!("tools-json-detected-format", format = format),
-                                error: false,
-                            });
-                        }
                     }
                     Err(err) => {
                         let err = err.to_string();
                         let prefix = t!("tools-json-format-failed");
                         let message = format!("{prefix}{err}");
+                        self.toolkit.json_precision.clear();
                         self.toolkit.json_report = JsonReport {
                             stats: None,
                             error: parse_error_location(&err)
@@ -89,6 +77,7 @@ impl App {
                         parse_error_location(&err)
                             .map(|(line, column)| json::JsonError::Syntax { line, column })
                     });
+                self.toolkit.json_precision.clear();
                 self.toolkit.json_report = JsonReport {
                     stats: None,
                     error,
@@ -112,10 +101,8 @@ impl App {
             return;
         }
         if !json_ops::is_json_like(&text) {
-            self.toolkit.message = Some(ToolMessage {
-                text: t!("tools-json-repair-not-json").to_owned(),
-                error: false,
-            });
+            self.toolkit.message = None;
+            self.toolkit.json_repair_report = Some(t!("tools-json-repair-not-json").to_owned());
             return;
         }
         let result = json_repair::repair_json(&text);
@@ -127,17 +114,13 @@ impl App {
                 self.json_mark_input_synced();
             }
             let count: usize = result.actions.iter().map(|action| action.count).sum();
-            // 先格式化（会清空提示），再把修复结果写到面板提示上。
             self.toolkit_format(false);
-            self.toolkit.message = (count > 0).then(|| ToolMessage {
-                text: t!("tools-json-repair-applied", count = count as u64),
-                error: false,
-            });
+            self.toolkit.message = None;
+            self.toolkit.json_repair_report = (count > 0)
+                .then(|| t!("tools-json-repair-applied", count = count as u64).to_owned());
         } else {
-            self.toolkit.message = Some(ToolMessage {
-                text: t!("tools-json-repair-failed").to_owned(),
-                error: true,
-            });
+            self.toolkit.message = None;
+            self.toolkit.json_repair_report = Some(t!("tools-json-repair-failed").to_owned());
         }
     }
 
@@ -152,6 +135,8 @@ impl App {
         }
         let out = json_ops::escape_json_string(&text);
         self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_query_key = None;
         self.toolkit.message = None;
         let language = self.editor.find_language("json");
         self.toolkit_write_output(
@@ -176,6 +161,8 @@ impl App {
             Err(_) => (t!("tools-json-unescape-failed").to_owned(), None),
         };
         self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_query_key = None;
         self.toolkit.message = None;
         self.toolkit_write_output(
             ToolId::JsonFormatter,
@@ -198,16 +185,15 @@ impl App {
             Ok(value) => value,
             Err(error) => {
                 let prefix = t!("tools-json-parse-failed");
-                self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                self.toolkit.message = None;
+                self.toolkit.json_repair_report = Some(format!("{prefix}{error}"));
                 return;
             }
         };
         let (expanded, count) = json_ops::expand_nested_json(&parsed);
         if count == 0 {
-            self.toolkit.message = Some(ToolMessage {
-                text: t!("tools-json-expand-none").to_owned(),
-                error: false,
-            });
+            self.toolkit.message = None;
+            self.toolkit.json_repair_report = Some(t!("tools-json-expand-none").to_owned());
             return;
         }
         if let Ok(pretty) = pretty_value(&expanded, self.json_resolved_indent())
@@ -217,10 +203,9 @@ impl App {
             self.json_mark_input_synced();
         }
         self.toolkit_format(false);
-        self.toolkit.message = Some(ToolMessage {
-            text: t!("tools-json-expand-applied", count = count as u64),
-            error: false,
-        });
+        self.toolkit.message = None;
+        self.toolkit.json_repair_report =
+            Some(t!("tools-json-expand-applied", count = count as u64).to_owned());
     }
 
     /// 按指定模式排序键；结果写入输出框。
@@ -236,6 +221,8 @@ impl App {
             Ok(value) => value,
             Err(error) => {
                 self.toolkit.json_report = JsonReport::default();
+                self.toolkit.json_precision.clear();
+                self.toolkit.json_query_key = None;
                 let prefix = t!("tools-json-sort-failed");
                 let message = format!("{prefix}{error}");
                 self.toolkit_write_output(
@@ -250,6 +237,8 @@ impl App {
         let sorted = json_ops::sort_json_keys_by(&value, mode, descending);
         if let Ok(pretty) = pretty_value(&sorted, self.json_resolved_indent()) {
             self.toolkit.json_report = JsonReport::default();
+            self.toolkit.json_precision.clear();
+            self.toolkit.json_query_key = None;
             self.toolkit.message = None;
             let language = self.editor.find_language("json");
             self.toolkit_write_output(
@@ -274,7 +263,8 @@ impl App {
             Ok(value) => value,
             Err(error) => {
                 let prefix = t!("tools-json-parse-failed");
-                self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                self.toolkit.message = None;
+                self.toolkit.json_repair_report = Some(format!("{prefix}{error}"));
                 return;
             }
         };
@@ -284,10 +274,8 @@ impl App {
             json_ops::dates_to_timestamps(&value)
         };
         if count == 0 {
-            self.toolkit.message = Some(ToolMessage {
-                text: t!("tools-json-timestamp-none").to_owned(),
-                error: false,
-            });
+            self.toolkit.message = None;
+            self.toolkit.json_repair_report = Some(t!("tools-json-timestamp-none").to_owned());
             return;
         }
         if let Ok(pretty) = pretty_value(&converted, self.json_resolved_indent())
@@ -297,10 +285,9 @@ impl App {
             self.json_mark_input_synced();
         }
         self.toolkit_format(false);
-        self.toolkit.message = Some(ToolMessage {
-            text: t!("tools-json-timestamp-applied", count = count as u64),
-            error: false,
-        });
+        self.toolkit.message = None;
+        self.toolkit.json_repair_report =
+            Some(t!("tools-json-timestamp-applied", count = count as u64).to_owned());
     }
 
     /// 转换为数据格式或实体类代码；结果写入输出框。
@@ -313,6 +300,8 @@ impl App {
             return;
         }
         self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_query_key = None;
         self.toolkit.message = None;
         let value = match json_ops::parse_smart(&text) {
             Ok(value) => value,
@@ -406,9 +395,7 @@ impl App {
             self.toolkit.json_menu = None;
             return;
         }
-        let hit = match menu {
-            JsonMenu::More => ToolkitHit::MoreMenu,
-        };
+        let hit = ToolkitHit::JsonMenuOpen(menu);
         self.toolkit.json_menu_anchor = self
             .hits
             .toolkit
@@ -468,7 +455,8 @@ impl App {
         }
         let l = &self.layout;
         let header_bottom = match tool {
-            ToolId::JsonFormatter | ToolId::TextCompare => l.top_bar.bottom() + TOOL_HEADER_H,
+            ToolId::JsonFormatter => l.top_bar.bottom() + TOOL_HEADER_H + self.toolkit_banner_h(),
+            ToolId::TextCompare => l.top_bar.bottom() + TOOL_HEADER_H,
             ToolId::Base64Codec => l.top_bar.y + BASE64_CONFIG_H + TOOL_HEADER_H,
         };
         if y >= l.top_bar.y && y < header_bottom {
@@ -491,13 +479,15 @@ impl App {
         self.toolkit.tree_max_scroll = 0.0;
         self.toolkit.query_scroll = 0.0;
         self.toolkit.query_max_scroll = 0.0;
+        self.toolkit.json_query_key = None;
         self.toolkit.send_open = false;
         match view {
             JsonView::Tree => self.toolkit_rebuild_tree(),
             JsonView::JsonPath => {
-                if !self.toolkit.query_field.text().trim().is_empty() {
-                    self.toolkit_run_query();
+                if self.toolkit.query_field.text().trim().is_empty() {
+                    self.toolkit.query_field.set_text("$.");
                 }
+                self.toolkit_refresh_query();
                 self.set_focus(Focus::Toolkit);
             }
             JsonView::Text => {}
@@ -597,7 +587,30 @@ impl App {
         self.flash(t!("tools-copied"));
     }
 
-    /// 在输入原文上执行当前 `JSONPath` / `JMESPath` 表达式，结果写入查询视图状态。
+    /// 实时刷新 `JSONPath` 查询：输入修订号、表达式或引擎变化时重新执行；
+    /// 与 qraft 的派生查询结果一致，不需要单独点击「运行」。
+    pub(crate) fn toolkit_refresh_query(&mut self) {
+        if self.toolkit_page() != Some(ToolId::JsonFormatter)
+            || self.toolkit.json_view != JsonView::JsonPath
+        {
+            return;
+        }
+        let revision = self
+            .toolkit
+            .json
+            .input
+            .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+            .map_or(0, |doc| doc.revision);
+        let expression = self.toolkit.query_field.text().to_owned();
+        let key = (revision, expression, self.toolkit.query_engine);
+        if self.toolkit.json_query_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.toolkit.json_query_key = Some(key);
+        self.toolkit_run_query();
+    }
+
+    /// 在输入原文上执行当前 `JSONPath` / `JMESPath` 表达式，结果或错误文本写入查询视图状态。
     pub(super) fn toolkit_run_query(&mut self) {
         let expression = self.toolkit.query_field.text().to_owned();
         let source = self
@@ -615,8 +628,8 @@ impl App {
         let value = match json_ops::parse_smart(&source) {
             Ok(value) => value,
             Err(message) => {
-                self.toolkit.query_error =
-                    Some(format!("{}{message}", t!("tools-json-query-parse-failed")));
+                self.toolkit.query_result =
+                    format!("{}{message}", t!("tools-json-query-parse-failed"));
                 return;
             }
         };
@@ -626,11 +639,12 @@ impl App {
                 self.toolkit.query_result = outcome.text;
             }
             Err(error) => {
-                self.toolkit.query_error = Some(format!(
-                    "{}{}",
-                    t!("tools-json-query-expression-error"),
-                    error.message
-                ));
+                let prefix = if self.toolkit.query_engine == QueryEngine::JmesPath {
+                    t!("tools-json-jmespath-expression-error")
+                } else {
+                    t!("tools-json-jsonpath-expression-error")
+                };
+                self.toolkit.query_result = format!("{prefix}{}", error.message);
             }
         }
     }

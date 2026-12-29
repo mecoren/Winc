@@ -34,6 +34,8 @@ use super::*;
 
 /// 工具页输入、输出两手栏头部的高度（逻辑像素）：与 qraft 的编辑器标题栏同高（26，含 1 像素底线）。
 pub(crate) const TOOL_HEADER_H: f32 = 26.0;
+/// JSON 修复报告 / 精度警示条的高度（逻辑像素）。
+pub(crate) const JSON_BANNER_H: f32 = 24.0;
 /// Base64 工具页配置面板的高度（逻辑像素）：从卡片顶部（原标签栏位置）开始，包含标题与两行选项。
 pub(crate) const BASE64_CONFIG_H: f32 = 114.0;
 
@@ -43,8 +45,21 @@ pub(crate) const TOOL_GROUP_COUNT: usize = 3;
 /// JSON 格式化器页头的下拉菜单。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JsonMenu {
-    /// 「更多」菜单：修复、压缩、转义、排序、转换、时间戳与清空。
-    More,
+    /// 键排序。
+    Sort,
+    /// 转换为实体类或数据格式。
+    Convert,
+    /// 时间戳互转。
+    Timestamp,
+}
+
+/// JSON 历史面板里等待确认的操作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JsonHistoryConfirm {
+    /// 清空全部未固定历史。
+    Clear,
+    /// 删除指定历史条目（原始下标）。
+    Delete(usize),
 }
 
 /// 「转换为」菜单的目标。
@@ -131,8 +146,12 @@ pub(crate) enum ToolkitHit {
     Unescape,
     /// JSON：展开嵌套 JSON 字符串并写回输入。
     ExpandNested,
-    /// JSON：打开或收起「更多」菜单。
-    MoreMenu,
+    /// JSON：打开某个下拉菜单（排序 / 转换 / 时间戳）。
+    JsonMenuOpen(JsonMenu),
+    /// JSON：关闭修复报告条。
+    RepairReportClose,
+    /// JSON：关闭精度警示条。
+    PrecisionClose,
     /// JSON：选择一种键排序。
     SortPick(SortMode, bool),
     /// JSON：选择一种转换目标。
@@ -141,18 +160,22 @@ pub(crate) enum ToolkitHit {
     TimestampPick(bool),
     /// JSON：打开或关闭历史面板。
     History,
+    /// JSON：关闭历史面板。
+    HistoryClose,
     /// JSON：保存当前输入到历史。
     HistorySave,
-    /// JSON：清空未固定的历史。
+    /// JSON：请求清空历史（弹确认）。
     HistoryClear,
+    /// JSON：确认清空历史。
+    HistoryConfirmOk,
+    /// JSON：取消历史确认。
+    HistoryConfirmCancel,
     /// JSON：恢复一条历史。
     HistoryRestore(usize),
     /// JSON：固定或取消固定一条历史。
     HistoryPin(usize),
-    /// JSON：删除一条历史。
+    /// JSON：请求删除一条历史（弹确认）。
     HistoryDelete(usize),
-    /// JSON：清空输入与输出。
-    Clear,
     /// JSON：打开本地文件到输入。
     OpenFile,
     /// JSON：切换输出视图（文本 / 树形 / `JSONPath`）。
@@ -169,8 +192,6 @@ pub(crate) enum ToolkitHit {
     TreeCopyValue(usize),
     /// JSON 树形视图：复制推断标签的原始值。
     TreeCopyInferred(usize),
-    /// JSON 查询视图：执行查询。
-    QueryRun,
     /// JSON 查询视图：切换查询引擎。
     QueryEnginePick(QueryEngine),
     /// 输出区：展开或收起「发送到」菜单。
@@ -351,8 +372,20 @@ pub(crate) struct ToolkitState {
     pub json_history_next: u64,
     /// JSON 历史面板是否展开。
     pub json_history_open: bool,
+    /// JSON 历史面板里等待确认的清空 / 删除操作。
+    pub json_history_confirm: Option<JsonHistoryConfirm>,
     /// JSON 格式化器最近一次运行的结果摘要。
     pub json_report: JsonReport,
+    /// JSON 显式操作后的报告条文字（修复、展开嵌套、时间戳等）。
+    pub json_repair_report: Option<String>,
+    /// 最近一次格式化发现的大数字精度问题；为空时不显示警示条。
+    pub json_precision: Vec<json_ops::PrecisionIssue>,
+    /// 输入被识别为 JSON 之外的格式时的提示（如「已识别 YAML」）。
+    pub json_format_hint: Option<String>,
+    /// 输入是转义后的 JSON 字符串（显示一键去除转义提示）。
+    pub json_escaped_hint: bool,
+    /// 最近一次查询使用的输入修订号、表达式与引擎，用于输入或表达式变化后重算。
+    pub json_query_key: Option<(u64, String, QueryEngine)>,
     /// JSON 输出视图。
     pub json_view: JsonView,
     /// JSON 树形视图的折叠路径。
@@ -544,8 +577,23 @@ impl App {
     pub(crate) fn toolkit_split_top(&self) -> Option<f32> {
         let l = &self.layout;
         match self.toolkit_page()? {
-            ToolId::JsonFormatter | ToolId::TextCompare => Some(l.top_bar.bottom()),
+            ToolId::JsonFormatter => {
+                Some(l.top_bar.bottom() + TOOL_HEADER_H + self.toolkit_banner_h())
+            }
+            ToolId::TextCompare => Some(l.top_bar.bottom()),
             ToolId::Base64Codec => Some(l.top_bar.y + BASE64_CONFIG_H),
+        }
+    }
+
+    /// JSON 页是否有修复报告或精度警示条（占一行高度，左右两半各显示一条）。
+    pub(crate) fn toolkit_banner_h(&self) -> f32 {
+        if self.toolkit_page() == Some(ToolId::JsonFormatter)
+            && (self.toolkit.json_repair_report.is_some()
+                || !self.toolkit.json_precision.is_empty())
+        {
+            JSON_BANNER_H
+        } else {
+            0.0
         }
     }
 
@@ -553,7 +601,8 @@ impl App {
     pub(crate) fn toolkit_editor_shift(&self) -> f32 {
         match self.toolkit_page() {
             None => 0.0,
-            Some(ToolId::JsonFormatter | ToolId::TextCompare) => TOOL_HEADER_H,
+            Some(ToolId::JsonFormatter) => TOOL_HEADER_H + self.toolkit_banner_h(),
+            Some(ToolId::TextCompare) => TOOL_HEADER_H,
             Some(ToolId::Base64Codec) => {
                 (BASE64_CONFIG_H + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
             }
@@ -726,7 +775,7 @@ impl App {
             ToolkitHit::SortPick(..) | ToolkitHit::ConvertPick(..) | ToolkitHit::TimestampPick(..)
         );
         if self.toolkit.json_menu.is_some()
-            && !matches!(hit, ToolkitHit::MoreMenu)
+            && !matches!(hit, ToolkitHit::JsonMenuOpen(_))
             && !json_menu_pick
         {
             self.toolkit.json_menu = None;
@@ -735,14 +784,18 @@ impl App {
             && !matches!(
                 hit,
                 ToolkitHit::History
+                    | ToolkitHit::HistoryClose
                     | ToolkitHit::HistorySave
                     | ToolkitHit::HistoryClear
+                    | ToolkitHit::HistoryConfirmOk
+                    | ToolkitHit::HistoryConfirmCancel
                     | ToolkitHit::HistoryRestore(_)
                     | ToolkitHit::HistoryPin(_)
                     | ToolkitHit::HistoryDelete(_)
             )
         {
             self.toolkit.json_history_open = false;
+            self.toolkit.json_history_confirm = None;
         }
         if self.toolkit.json_tab_menu.is_some()
             && !matches!(
@@ -826,7 +879,9 @@ impl App {
             ToolkitHit::Escape => self.toolkit_escape(),
             ToolkitHit::Unescape => self.toolkit_unescape(),
             ToolkitHit::ExpandNested => self.toolkit_expand_nested(),
-            ToolkitHit::MoreMenu => self.toolkit_open_json_menu(JsonMenu::More),
+            ToolkitHit::JsonMenuOpen(menu) => self.toolkit_open_json_menu(menu),
+            ToolkitHit::RepairReportClose => self.toolkit.json_repair_report = None,
+            ToolkitHit::PrecisionClose => self.toolkit.json_precision.clear(),
             ToolkitHit::SortPick(mode, descending) => {
                 self.toolkit.json_menu = None;
                 self.toolkit_sort_by(mode, descending);
@@ -841,12 +896,32 @@ impl App {
             }
             ToolkitHit::History => {
                 self.toolkit.json_history_open = !self.toolkit.json_history_open;
+                self.toolkit.json_history_confirm = None;
+            }
+            ToolkitHit::HistoryClose => {
+                self.toolkit.json_history_open = false;
+                self.toolkit.json_history_confirm = None;
             }
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
-                self.toolkit.json_history.retain(|entry| entry.pinned);
-                prefs::schedule_save(self);
+                self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
             }
+            ToolkitHit::HistoryConfirmOk => {
+                if let Some(confirm) = self.toolkit.json_history_confirm.take() {
+                    match confirm {
+                        JsonHistoryConfirm::Clear => {
+                            self.toolkit.json_history.retain(|entry| entry.pinned);
+                        }
+                        JsonHistoryConfirm::Delete(index) => {
+                            if index < self.toolkit.json_history.len() {
+                                self.toolkit.json_history.remove(index);
+                            }
+                        }
+                    }
+                    prefs::schedule_save(self);
+                }
+            }
+            ToolkitHit::HistoryConfirmCancel => self.toolkit.json_history_confirm = None,
             ToolkitHit::HistoryRestore(index) => self.toolkit_history_restore(index),
             ToolkitHit::HistoryPin(index) => {
                 if let Some(entry) = self.toolkit.json_history.get_mut(index) {
@@ -856,11 +931,9 @@ impl App {
             }
             ToolkitHit::HistoryDelete(index) => {
                 if index < self.toolkit.json_history.len() {
-                    self.toolkit.json_history.remove(index);
+                    self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Delete(index));
                 }
-                prefs::schedule_save(self);
             }
-            ToolkitHit::Clear => self.toolkit_clear(),
             ToolkitHit::OpenFile => self.toolkit_pick_json_file(),
             ToolkitHit::JsonView(view) => self.toolkit_set_json_view(view),
             ToolkitHit::TreeToggle(index) => self.toolkit_tree_toggle(index),
@@ -871,7 +944,6 @@ impl App {
             ToolkitHit::TreeCopyInferred(index) => {
                 self.toolkit_tree_copy(index, TreeCopyKind::Inferred);
             }
-            ToolkitHit::QueryRun => self.toolkit_run_query(),
             ToolkitHit::QueryEnginePick(engine) => {
                 if self.toolkit.query_engine != engine {
                     self.toolkit.query_engine = engine;
@@ -880,6 +952,8 @@ impl App {
                     self.toolkit.query_ran = false;
                     self.toolkit.query_count = 0;
                     self.toolkit.query_scroll = 0.0;
+                    self.toolkit.json_query_key = None;
+                    self.toolkit_refresh_query();
                 }
             }
             ToolkitHit::SendMenu => self.toolkit_toggle_send_menu(),
@@ -982,6 +1056,12 @@ impl App {
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
         self.toolkit.json_view = JsonView::Text;
+        self.toolkit.json_repair_report = None;
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_format_hint = None;
+        self.toolkit.json_escaped_hint = false;
+        self.toolkit.json_query_key = None;
+        self.toolkit.json_history_confirm = None;
         self.toolkit.tree = None;
         self.toolkit.tree_touched = false;
         self.toolkit.tree_collapsed.clear();
@@ -1333,6 +1413,7 @@ impl App {
             self.json_new_doc(&entry.content);
         }
         self.toolkit.json_history_open = false;
+        self.toolkit.json_history_confirm = None;
         self.toolkit_format(false);
     }
 
@@ -1348,6 +1429,9 @@ impl App {
             prefs::schedule_save(self);
         }
         self.toolkit.json_report = JsonReport::default();
+        self.toolkit.json_repair_report = None;
+        self.toolkit.json_precision.clear();
+        self.toolkit.json_query_key = None;
         self.toolkit.message = None;
         self.toolkit.query_result.clear();
         self.toolkit.query_error = None;

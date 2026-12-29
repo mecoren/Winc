@@ -19,6 +19,8 @@ impl App {
                 && self.toolkit.json_seen_revision != Some(revision)
             {
                 self.toolkit.json_seen_revision = Some(revision);
+                self.json_sync_active_content();
+                self.toolkit.json_repair_report = None;
                 self.toolkit.json_auto_due = Some(now + json_docs::AUTO_FORMAT_DELAY);
                 super::prefs::schedule_save(self);
             }
@@ -29,6 +31,10 @@ impl App {
                 } else {
                     wake = Some(wake.map_or(due, |current| current.min(due)));
                 }
+            }
+            // JSONPath 查询随输入、表达式与引擎变化实时重算（与 qraft 的派生结果一致）。
+            if self.toolkit.json_view == JsonView::JsonPath {
+                self.toolkit_refresh_query();
             }
         }
         if let Some(due) = self.toolkit.prefs_due {

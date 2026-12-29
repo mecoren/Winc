@@ -467,6 +467,9 @@ pub(super) fn header_action_width(
     label: &str,
     chevron: bool,
 ) -> f32 {
+    if label.is_empty() {
+        return HEADER_ACTION_PAD * 2.0 + HEADER_ICON;
+    }
     let text = frame.measure(Font::ui(app.fonts.ui_small), label);
     let arrow = if chevron { 2.0 + 6.0 } else { 0.0 };
     HEADER_ACTION_PAD * 2.0 + HEADER_ICON + HEADER_ICON_GAP + text + arrow
@@ -498,20 +501,25 @@ pub(super) fn draw_header_action(
         p.text_muted
     };
     let cy = rect.y + rect.h / 2.0;
-    let icon_at = (rect.x + HEADER_ACTION_PAD + HEADER_ICON / 2.0, cy);
-    (action.icon)(frame, icon_at, color, clip);
-    let label_x = rect.x + HEADER_ACTION_PAD + HEADER_ICON + HEADER_ICON_GAP;
-    let label_row = Rect::new(label_x, rect.y, rect.w, rect.h);
-    let end = ui_text_small(frame, app, label_x, label_row, &action.label, color, clip);
-    if action.chevron {
-        icons::chevron(
-            frame,
-            (end + 2.0 + 3.0, cy),
-            6.0,
-            icons::Direction::Down,
-            color,
-            clip,
-        );
+    if action.label.is_empty() {
+        let icon_at = (rect.x + rect.w / 2.0, cy);
+        (action.icon)(frame, icon_at, color, clip);
+    } else {
+        let icon_at = (rect.x + HEADER_ACTION_PAD + HEADER_ICON / 2.0, cy);
+        (action.icon)(frame, icon_at, color, clip);
+        let label_x = rect.x + HEADER_ACTION_PAD + HEADER_ICON + HEADER_ICON_GAP;
+        let label_row = Rect::new(label_x, rect.y, rect.w, rect.h);
+        let end = ui_text_small(frame, app, label_x, label_row, &action.label, color, clip);
+        if action.chevron {
+            icons::chevron(
+                frame,
+                (end + 2.0 + 3.0, cy),
+                6.0,
+                icons::Direction::Down,
+                color,
+                clip,
+            );
+        }
     }
     if let Some(hit) = action.hit {
         let hit_rect = rect.intersect(clip);
