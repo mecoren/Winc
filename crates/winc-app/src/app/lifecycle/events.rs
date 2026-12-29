@@ -647,6 +647,9 @@ impl App {
         if self.tabs.rename.is_some() && self.focus != Focus::TabRename {
             self.finish_tab_rename(true);
         }
+        if self.toolkit.json_tab_rename.is_some() && self.focus != Focus::ToolkitTabRename {
+            self.json_finish_rename(true);
+        }
         let prompt = self.panels.name_input.is_some() || self.bars.goto_input.is_some();
         if self.focus == Focus::Prompt && !prompt {
             self.focus = Focus::Tree;
@@ -655,6 +658,9 @@ impl App {
             self.focus = Focus::Editor;
         }
         if self.focus == Focus::ToolkitSearch && !self.toolkit_search_shown() {
+            self.focus = Focus::Editor;
+        }
+        if self.focus == Focus::ToolkitTabRename && self.toolkit.json_tab_rename.is_none() {
             self.focus = Focus::Editor;
         }
         if self.focus == Focus::TerminalRename && self.terminal.rename.is_none() {
@@ -1187,6 +1193,7 @@ impl App {
         earliest(&mut wake, self.reading_tick(now));
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
+        earliest(&mut wake, self.toolkit_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
         earliest(&mut wake, self.code_tick(now));
@@ -1375,6 +1382,7 @@ impl App {
             self.back_up_for_quit();
         }
         self.remember_window();
+        self.toolkit_flush_prefs();
         self.vim_persist();
         self.save_session();
         self.shutdown_debugging();

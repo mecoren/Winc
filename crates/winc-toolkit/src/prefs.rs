@@ -1,0 +1,476 @@
+//! 工具箱偏好的持久化数据结构与规整：与 qraft Tauri 壳 `config.json` 的
+//! `tool_prefs.*` 槽位同形，Winc 写到用户状态目录下的 `tool_prefs.json`。
+//!
+//! JSON 格式化器的多文档、历史与缩进，以及文本比较的多文档、比较选项都在这里
+//! 做字段级校验：损坏或缺字段的条目逐项回退默认，不让坏数据拖垮整个文件。
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::compare::derive_title_from_content;
+use crate::json_ops::{IndentChoice, JsonHistoryEntry};
+
+/// JSON 格式化器的一个文档（Tab）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsonDoc {
+    /// 稳定唯一标识。
+    pub id: String,
+    /// Tab 显示名。
+    pub title: String,
+    /// 自动命名（`json-N`）：手工重命名后清除。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_title: Option<String>,
+    /// 是否固定（固定 Tab 排在最前）。
+    pub pinned: bool,
+    /// 当前文档内容。
+    pub content: String,
+    /// 本文档的缩进覆盖；`None` 表示跟随全局缩进。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_override: Option<IndentChoice>,
+}
+
+impl JsonDoc {
+    /// 由内容更新文档并维护自动标题（手工重命名后不再派生）。
+    pub fn update_content(&mut self, content: &str) {
+        self.content = content.to_string();
+        if self.auto_title.is_some() || is_auto_title(&self.title, "json-") {
+            let auto = self
+                .auto_title
+                .clone()
+                .unwrap_or_else(|| self.title.clone());
+            self.title = derive_title_from_content(content).unwrap_or_else(|| auto.clone());
+            self.auto_title = Some(auto);
+        }
+    }
+
+    /// 手工重命名：清空自动标题，后续内容变化不再改写标题。
+    pub fn rename(&mut self, title: &str) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.title = trimmed.to_string();
+        self.auto_title = None;
+    }
+}
+
+/// 标题是否为自动编号（`json-1` / `compare-2`）。
+fn is_auto_title(title: &str, prefix: &str) -> bool {
+    title
+        .strip_prefix(prefix)
+        .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+/// 扫描已有名字中的 `{prefix}N`，返回下一个可用序号（至少从 1 开始）。
+#[must_use]
+pub fn next_auto_number<'a>(prefix: &str, names: impl IntoIterator<Item = &'a str>) -> u64 {
+    names
+        .into_iter()
+        .filter_map(|name| name.strip_prefix(prefix)?.parse::<u64>().ok())
+        .max()
+        .map_or(1, |max| max + 1)
+}
+
+/// 规整一条 JSON 文档；结构非法时返回 `None`。
+fn normalize_json_doc(raw: &Value) -> Option<JsonDoc> {
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let auto_title = raw
+        .get("autoTitle")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let pinned = raw.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+    let content = raw
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let indent_override = raw
+        .get("indentOverride")
+        .and_then(normalize_indent_override);
+    Some(JsonDoc {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        auto_title,
+        pinned,
+        content,
+        indent_override,
+    })
+}
+
+/// 规整文档级缩进覆盖：`useTabs` 必须是布尔值，`size` 必须是 1..=8 的整数。
+#[must_use]
+fn normalize_indent_override(raw: &Value) -> Option<IndentChoice> {
+    let object = raw.as_object()?;
+    let use_tabs = object.get("useTabs")?.as_bool()?;
+    let size = object.get("size")?.as_u64()?;
+    if !(1..=8).contains(&size) {
+        return None;
+    }
+    Some(IndentChoice {
+        size: u32::try_from(size).unwrap_or(2),
+        use_tabs,
+    })
+}
+
+/// 从持久化值还原 JSON 文档工作区：返回文档列表与合法（或 `None`）的活动标识。
+#[must_use]
+pub fn normalize_json_docs(raw: Option<&Value>) -> (Vec<JsonDoc>, Option<String>) {
+    let Some(root) = raw.and_then(Value::as_object) else {
+        return (Vec::new(), None);
+    };
+    let docs: Vec<JsonDoc> = root
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(normalize_json_doc).collect())
+        .unwrap_or_default();
+    let active = root
+        .get("activeDocId")
+        .and_then(Value::as_str)
+        .filter(|id| docs.iter().any(|doc| doc.id == *id))
+        .map(str::to_owned);
+    (docs, active)
+}
+
+/// 序列化 JSON 文档工作区，字段名与 qraft 的 `FormatterDocs` 一致。
+#[must_use]
+pub fn json_docs_value(docs: &[JsonDoc], active_doc_id: Option<&str>) -> Value {
+    json!({
+        "docs": docs,
+        "activeDocId": active_doc_id,
+    })
+}
+
+/// 序列化 JSON 历史记录数组。
+#[must_use]
+pub fn json_history_value(history: &[JsonHistoryEntry]) -> Value {
+    serde_json::to_value(history).unwrap_or_else(|_| Value::Array(Vec::new()))
+}
+
+/// 文本比较的一个对比文档（Tab）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareDoc {
+    /// 稳定唯一标识。
+    pub id: String,
+    /// Tab 显示名。
+    pub title: String,
+    /// 自动命名（`compare-N`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_title: Option<String>,
+    /// 是否固定。
+    pub pinned: bool,
+    /// 原始侧文本。
+    pub original: String,
+    /// 修改侧文本。
+    pub modified: String,
+    /// 原始侧来源文件名（语言推断与补丁头使用）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_file_name: Option<String>,
+    /// 修改侧来源文件名。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_file_name: Option<String>,
+}
+
+impl CompareDoc {
+    /// 更新某一侧内容并维护自动标题（原始侧首行派生）。
+    pub fn set_side(&mut self, original: bool, text: &str) {
+        if original {
+            self.original = text.to_string();
+            if self.auto_title.is_some() || is_auto_title(&self.title, "compare-") {
+                let auto = self
+                    .auto_title
+                    .clone()
+                    .unwrap_or_else(|| self.title.clone());
+                self.title = derive_title_from_content(text).unwrap_or_else(|| auto.clone());
+                self.auto_title = Some(auto);
+            }
+        } else {
+            self.modified = text.to_string();
+        }
+    }
+
+    /// 装入文件：写入内容与文件名；原始侧自动标题优先采用文件名。
+    pub fn set_side_file(&mut self, original: bool, text: &str, file_name: Option<&str>) {
+        if original {
+            self.original = text.to_string();
+            self.original_file_name = file_name.map(str::to_owned);
+            if self.auto_title.is_some() || is_auto_title(&self.title, "compare-") {
+                let auto = self
+                    .auto_title
+                    .clone()
+                    .unwrap_or_else(|| self.title.clone());
+                self.title = file_name
+                    .map(str::to_owned)
+                    .or_else(|| derive_title_from_content(text))
+                    .unwrap_or_else(|| auto.clone());
+                self.auto_title = Some(auto);
+            }
+        } else {
+            self.modified = text.to_string();
+            self.modified_file_name = file_name.map(str::to_owned);
+        }
+    }
+
+    /// 交换两侧内容与来源文件名。
+    pub fn swap(&mut self) {
+        std::mem::swap(&mut self.original, &mut self.modified);
+        std::mem::swap(&mut self.original_file_name, &mut self.modified_file_name);
+    }
+
+    /// 手工重命名。
+    pub fn rename(&mut self, title: &str) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.title = trimmed.to_string();
+        self.auto_title = None;
+    }
+}
+
+/// 规整一条对比文档；结构非法时返回 `None`。
+fn normalize_compare_doc(raw: &Value) -> Option<CompareDoc> {
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let optional = |key: &str| {
+        raw.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Some(CompareDoc {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        auto_title: optional("autoTitle"),
+        pinned: raw.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        original: raw
+            .get("original")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        modified: raw
+            .get("modified")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        original_file_name: optional("originalFileName"),
+        modified_file_name: optional("modifiedFileName"),
+    })
+}
+
+/// 从持久化值还原文本比较文档工作区。
+#[must_use]
+pub fn normalize_compare_docs(raw: Option<&Value>) -> (Vec<CompareDoc>, Option<String>) {
+    let Some(root) = raw.and_then(Value::as_object) else {
+        return (Vec::new(), None);
+    };
+    let docs: Vec<CompareDoc> = root
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(normalize_compare_doc).collect())
+        .unwrap_or_default();
+    let active = root
+        .get("activeDocId")
+        .and_then(Value::as_str)
+        .filter(|id| docs.iter().any(|doc| doc.id == *id))
+        .map(str::to_owned);
+    (docs, active)
+}
+
+/// 序列化文本比较文档工作区。
+#[must_use]
+pub fn compare_docs_value(docs: &[CompareDoc], active_doc_id: Option<&str>) -> Value {
+    json!({
+        "docs": docs,
+        "activeDocId": active_doc_id,
+    })
+}
+
+/// 文本比较的三个忽略选项（默认忽略行尾空白，与 qraft 一致）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompareOptions {
+    /// 忽略空白差异（每行行尾空白）。
+    pub ignore_whitespace: bool,
+    /// 忽略大小写差异。
+    pub ignore_case: bool,
+    /// 忽略换行符差异（CRLF/LF）。
+    pub ignore_eol: bool,
+}
+
+impl Default for CompareOptions {
+    fn default() -> Self {
+        Self {
+            ignore_whitespace: true,
+            ignore_case: false,
+            ignore_eol: false,
+        }
+    }
+}
+
+/// 规整比较选项：缺字段或类型错误逐项回退默认。
+#[must_use]
+pub fn normalize_compare_options(raw: Option<&Value>) -> CompareOptions {
+    let defaults = CompareOptions::default();
+    let Some(root) = raw.and_then(Value::as_object) else {
+        return defaults;
+    };
+    CompareOptions {
+        ignore_whitespace: root
+            .get("ignoreWhitespace")
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults.ignore_whitespace),
+        ignore_case: root
+            .get("ignoreCase")
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults.ignore_case),
+        ignore_eol: root
+            .get("ignoreEol")
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults.ignore_eol),
+    }
+}
+
+/// 序列化比较选项。
+#[must_use]
+pub fn compare_options_value(options: CompareOptions) -> Value {
+    json!({
+        "ignoreWhitespace": options.ignore_whitespace,
+        "ignoreCase": options.ignore_case,
+        "ignoreEol": options.ignore_eol,
+    })
+}
+
+/// 解析 `sidebar.collapsed` 组折叠状态（只保留固定长度的布尔值）。
+#[must_use]
+pub fn normalize_collapsed(raw: Option<&Value>, count: usize) -> Vec<bool> {
+    let mut collapsed = vec![false; count];
+    if let Some(items) = raw.and_then(Value::as_array) {
+        for (slot, value) in collapsed.iter_mut().zip(items) {
+            *slot = value.as_bool().unwrap_or(false);
+        }
+    }
+    collapsed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_docs_roundtrip_including_indent_override() {
+        let mut doc = JsonDoc {
+            id: "a".into(),
+            title: "json-1".into(),
+            auto_title: Some("json-1".into()),
+            pinned: true,
+            content: "{\"hello\":\"world\"}".into(),
+            indent_override: Some(IndentChoice {
+                size: 4,
+                use_tabs: false,
+            }),
+        };
+        doc.update_content("first line");
+        assert_eq!(doc.title, "first line");
+        assert_eq!(doc.auto_title.as_deref(), Some("json-1"));
+        doc.rename("Renamed");
+        doc.update_content("second line");
+        assert_eq!(doc.title, "Renamed");
+        assert!(doc.auto_title.is_none());
+
+        let value = json_docs_value(std::slice::from_ref(&doc), Some("a"));
+        let (docs, active) = normalize_json_docs(Some(&value));
+        assert_eq!(docs, vec![doc]);
+        assert_eq!(active.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn json_docs_drop_invalid_items_and_active_id() {
+        let raw = json!({
+            "docs": [
+                {"id": "ok", "title": "json-1", "content": 5},
+                {"id": "no-title"},
+                "not-an-object",
+                {"id": "b", "title": "B", "pinned": "yes", "indentOverride": {"useTabs": false, "size": 99}}
+            ],
+            "activeDocId": "missing"
+        });
+        let (docs, active) = normalize_json_docs(Some(&raw));
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs[0].content, "");
+        assert!(!docs[1].pinned);
+        assert!(docs[1].indent_override.is_none());
+        assert!(active.is_none());
+    }
+
+    #[test]
+    fn compare_docs_roundtrip_and_swap() {
+        let mut doc = CompareDoc {
+            id: "c1".into(),
+            title: "compare-1".into(),
+            auto_title: Some("compare-1".into()),
+            pinned: false,
+            original: "old".into(),
+            modified: "new".into(),
+            original_file_name: Some("a.txt".into()),
+            modified_file_name: Some("b.txt".into()),
+        };
+        doc.swap();
+        assert_eq!(doc.original, "new");
+        assert_eq!(doc.original_file_name.as_deref(), Some("b.txt"));
+        doc.set_side_file(true, "content", Some("source.rs"));
+        assert_eq!(doc.title, "source.rs");
+        assert_eq!(doc.original_file_name.as_deref(), Some("source.rs"));
+        let value = compare_docs_value(std::slice::from_ref(&doc), Some("c1"));
+        let (docs, active) = normalize_compare_docs(Some(&value));
+        assert_eq!(docs, vec![doc]);
+        assert_eq!(active.as_deref(), Some("c1"));
+    }
+
+    #[test]
+    fn compare_options_defaults_ignore_whitespace() {
+        let options = normalize_compare_options(None);
+        assert!(options.ignore_whitespace);
+        assert!(!options.ignore_case);
+        assert!(!options.ignore_eol);
+        let custom = normalize_compare_options(Some(&json!({
+            "ignoreWhitespace": false,
+            "ignoreCase": "nope"
+        })));
+        assert!(!custom.ignore_whitespace);
+        assert!(!custom.ignore_case);
+    }
+
+    #[test]
+    fn auto_number_uses_max_existing() {
+        assert_eq!(
+            next_auto_number("json-", ["json-1", "json-10", "other"]),
+            11
+        );
+        assert_eq!(next_auto_number("json-", std::iter::empty()), 1);
+    }
+
+    #[test]
+    fn collapsed_groups_normalize_length() {
+        assert_eq!(
+            normalize_collapsed(Some(&json!([true, "x", true])), 2),
+            vec![true, false]
+        );
+        assert_eq!(normalize_collapsed(None, 3), vec![false; 3]);
+    }
+}

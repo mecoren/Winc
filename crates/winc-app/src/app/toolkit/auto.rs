@@ -1,0 +1,55 @@
+//! 工具箱的定时任务：输入变化后的 400ms 自动执行（与 qraft 一致），以及偏好的
+//! 防抖写回。由事件循环的 `App::tick` 统一驱动，返回下一次需要唤醒的时刻。
+
+use super::*;
+
+impl App {
+    /// 驱动工具箱定时任务 `now`：检测输入文档修订号、到点自动格式化、到点写回偏好。
+    /// 返回下一次需要唤醒的时刻；没有待办时返回 `None`。
+    pub(crate) fn toolkit_tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut wake: Option<Instant> = None;
+        if self.tools_enabled() && self.toolkit.active == Some(ToolId::JsonFormatter) {
+            let revision = self
+                .toolkit
+                .json
+                .input
+                .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+                .map(|doc| doc.revision);
+            if let Some(revision) = revision
+                && self.toolkit.json_seen_revision != Some(revision)
+            {
+                self.toolkit.json_seen_revision = Some(revision);
+                self.toolkit.json_auto_due = Some(now + json_docs::AUTO_FORMAT_DELAY);
+                super::prefs::schedule_save(self);
+            }
+            if let Some(due) = self.toolkit.json_auto_due {
+                if now >= due {
+                    self.toolkit.json_auto_due = None;
+                    self.toolkit_format(false);
+                } else {
+                    wake = Some(wake.map_or(due, |current| current.min(due)));
+                }
+            }
+        }
+        if let Some(due) = self.toolkit.prefs_due {
+            if now >= due {
+                super::prefs::save_prefs(self);
+            } else {
+                wake = Some(wake.map_or(due, |current| current.min(due)));
+            }
+        }
+        wake
+    }
+
+    /// 立即写回尚未保存的工具偏好（退出前调用）。
+    pub(crate) fn toolkit_flush_prefs(&mut self) {
+        if self.toolkit.prefs_path.is_some() {
+            super::prefs::save_prefs(self);
+        }
+    }
+
+    /// 从 `tool_prefs.json` 还原工具偏好；路径未设置或文件不存在时保持默认。
+    pub(crate) fn toolkit_load_prefs(&mut self) {
+        super::prefs::load_prefs(self);
+    }
+}

@@ -87,6 +87,10 @@ tools-compare-export-patch = Export Patch
 tools-compare-similarity = Similar { $percent }%
 tools-compare-stats = +{ $added } −{ $removed } ={ $unchanged }
 tools-favorites = Favorites
+tools-json-tab-rename = Rename
+tools-json-tab-pin = Pin
+tools-json-tab-unpin = Unpin
+tools-json-tab-close = Close
 tools-favorite = Favorite
 tools-unfavorite = Unfavorite
 tools-move-up = Move Up

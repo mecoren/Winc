@@ -260,19 +260,17 @@ fn json_formatter_is_a_separate_tool_tab() {
     assert_eq!(app.toolkit_page(), Some(ToolId::JsonFormatter));
     assert!(app.hits.tabs.is_empty(), "工具页不显示编辑器的文件标签");
 
-    // JSON 有自己的工具标签栏与关闭按钮，缩进选项在工具标签栏右侧。
-    assert!(
-        app.hits
-            .toolkit
-            .iter()
-            .any(|(_, hit)| *hit == ToolkitHit::ToolTab(ToolId::JsonFormatter))
-    );
-    assert!(
-        app.hits
-            .toolkit
-            .iter()
-            .any(|(_, hit)| *hit == ToolkitHit::CloseTab)
-    );
+    // JSON 顶部是文档 Tab 栏：文档标签、关闭按钮、新建按钮，缩进选项在右侧。
+    for hit in [
+        ToolkitHit::JsonDocTab(0),
+        ToolkitHit::JsonDocClose(0),
+        ToolkitHit::JsonDocNew,
+    ] {
+        assert!(
+            app.hits.toolkit.iter().any(|(_, h)| *h == hit),
+            "JSON 文档 Tab 栏应有 {hit:?}"
+        );
+    }
     assert!(
         app.hits
             .toolkit
@@ -303,6 +301,208 @@ fn json_formatter_is_a_separate_tool_tab() {
         app.layout.editor.y >= app.layout.top_bar.bottom() + TOOL_HEADER_H - 0.01,
         "编辑区让出头部"
     );
+}
+
+#[test]
+fn json_document_tabs_create_switch_pin_close_and_history() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    let input = app.toolkit.json.input.expect("应有输入文档");
+    let output = app.toolkit.json.output.expect("应有输出文档");
+    assert_eq!(app.toolkit.json_docs.len(), 1);
+    assert_eq!(app.toolkit.json_docs[0].title, "json-1");
+
+    // 第一个文档输入并格式化：自动标题按首行派生。
+    app.run(winc_editor::Command::Insert("{\"b\":2}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs[0].content, "{\"b\":2}");
+    assert_eq!(app.toolkit.json_docs[0].title, "{\"b\":2}");
+
+    // 「+」新建第二个空白文档并激活，原文档内容保留。
+    press(&mut app, ToolkitHit::JsonDocNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs.len(), 2);
+    assert_eq!(app.toolkit.json_docs[1].title, "json-2");
+    assert_eq!(
+        app.toolkit.json_active.as_deref(),
+        Some(app.toolkit.json_docs[1].id.as_str())
+    );
+    assert_eq!(text(&app, input), "");
+    assert_eq!(text(&app, output), "");
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs[1].content, "{\"a\":1}");
+
+    // 切回第一个文档：载入其内容并清空输出，400ms 后自动重新格式化。
+    press(&mut app, ToolkitHit::JsonDocTab(0));
+    paint(&mut app);
+    assert_eq!(text(&app, input), "{\"b\":2}");
+    assert_eq!(text(&app, output), "");
+    let now = Instant::now();
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "{\n  \"b\": 2\n}");
+
+    // 固定第二个文档后排到 Tab 栏最前，但仍可精确切回各自文档。
+    let second_tab = at(&app, ToolkitHit::JsonDocTab(1));
+    right_click(&mut app, second_tab);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::JsonTabMenuPin(1)));
+    assert!(has_hit(&app, ToolkitHit::JsonTabMenuRename(1)));
+    assert!(has_hit(&app, ToolkitHit::JsonTabMenuClose(1)));
+    press(&mut app, ToolkitHit::JsonTabMenuPin(1));
+    paint(&mut app);
+    assert_eq!(app.json_sorted_doc_indices(), vec![1, 0]);
+    assert!(app.toolkit.json_docs[1].pinned);
+    let pinned_x = at(&app, ToolkitHit::JsonDocTab(1)).0;
+    let other_x = at(&app, ToolkitHit::JsonDocTab(0)).0;
+    assert!(pinned_x < other_x, "固定文档应排在前面");
+
+    // 右键重命名：Tab 内联输入框提交后清除自动标题。
+    let first_tab = at(&app, ToolkitHit::JsonDocTab(0));
+    right_click(&mut app, first_tab);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::JsonTabMenuRename(0));
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::ToolkitTabRename);
+    if let Some((_, field)) = app.toolkit.json_tab_rename.as_mut() {
+        field.set_text("Custom");
+    }
+    app.json_finish_rename(true);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs[0].title, "Custom");
+    assert!(app.toolkit.json_docs[0].auto_title.is_none());
+
+    // 关闭当前（第一个）文档：非空内容快照进历史，激活态跳到相邻文档。
+    press(&mut app, ToolkitHit::JsonDocClose(0));
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs.len(), 1);
+    assert!(
+        app.toolkit
+            .json_history
+            .iter()
+            .any(|entry| entry.content == "{\"b\":2}")
+    );
+    assert_eq!(
+        app.toolkit.json_active.as_deref(),
+        Some(app.toolkit.json_docs[0].id.as_str())
+    );
+    assert_eq!(text(&app, input), "{\"a\":1}");
+
+    // 关闭最后一个文档：清空输入输出并保留工具页等待新建。
+    press(&mut app, ToolkitHit::JsonDocClose(0));
+    paint(&mut app);
+    assert!(app.toolkit.json_docs.is_empty());
+    assert!(app.toolkit.json_active.is_none());
+    assert_eq!(text(&app, input), "");
+    assert_eq!(text(&app, output), "");
+    press(&mut app, ToolkitHit::JsonDocNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.json_docs.len(), 1);
+    assert_eq!(app.toolkit_page(), Some(ToolId::JsonFormatter));
+}
+
+#[test]
+fn json_auto_formats_after_400ms_debounce() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    let output = app.toolkit.json.output.expect("应有输出文档");
+    let now = Instant::now();
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "", "输入变化后不立即输出");
+    app.toolkit_tick(now);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "", "防抖窗口内不格式化");
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
+    assert_eq!(app.toolkit.json_docs[0].title, "{\"a\":1}");
+
+    // 修复写回输入后立即格式化，不再被自动任务重复触发。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"a\":1,}".into()));
+    paint(&mut app);
+    pick_more(&mut app, ToolkitHit::Repair);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "{\n  \"a\": 1\n}");
+    assert!(
+        app.toolkit
+            .message
+            .as_ref()
+            .is_some_and(|m| m.text.contains("已修复"))
+    );
+}
+
+#[test]
+fn json_document_tabs_and_history_persist_to_prefs_file() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("tool_prefs.json");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(path.clone());
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"one\":1}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::JsonDocNew);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("{\"two\":2}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("{\"two\":2}".into()));
+    paint(&mut app);
+    // 缩进改为 4 空格：写入当前文档覆盖并立即重新格式化。
+    press(
+        &mut app,
+        ToolkitHit::Indent(winc_toolkit::json::Indent::Four),
+    );
+    paint(&mut app);
+    assert_eq!(
+        text(&app, app.toolkit.json.output.expect("输出")),
+        "{\n    \"two\": 2\n}"
+    );
+    app.toolkit_flush_prefs();
+    assert!(path.is_file(), "偏好文件应已写出");
+
+    // 新会话从文件还原：文档、激活文档、历史、缩进都在。
+    let mut restored = toolkit_app();
+    restored.toolkit.prefs_path = Some(path.clone());
+    restored.toolkit_load_prefs();
+    assert_eq!(restored.toolkit.json_docs.len(), 2);
+    assert_eq!(restored.toolkit.json_docs[0].content, "{\"one\":1}");
+    assert_eq!(restored.toolkit.json_docs[1].content, "{\"two\":2}");
+    assert_eq!(
+        restored.toolkit.json_docs[1]
+            .indent_override
+            .map(|indent| indent.size),
+        Some(4)
+    );
+    assert!(!restored.toolkit.json_history.is_empty());
+    assert_eq!(
+        restored.toolkit.json_active.as_deref(),
+        app.toolkit.json_active.as_deref()
+    );
+    assert_eq!(restored.toolkit.indent, winc_toolkit::json::Indent::Four);
+
+    // 打开 JSON 工具恢复激活文档内容，并在防抖后按文档覆盖缩进自动格式化。
+    open_tool(&mut restored, ToolId::JsonFormatter);
+    let output = restored.toolkit.json.output.expect("输出");
+    restored.toolkit_tick(Instant::now() + Duration::from_millis(450));
+    paint(&mut restored);
+    assert_eq!(text(&restored, output), "{\n    \"two\": 2\n}");
 }
 
 #[test]
@@ -389,8 +589,8 @@ fn closing_tool_page_returns_to_editor_and_restores_text() {
         !app.hits
             .toolkit
             .iter()
-            .any(|(_, hit)| matches!(hit, ToolkitHit::ToolTab(_))),
-        "Base64 不需要工具标签"
+            .any(|(_, hit)| matches!(hit, ToolkitHit::JsonDocTab(_))),
+        "Base64 没有 JSON 文档 Tab"
     );
     let input = app.toolkit.base64.input.expect("应有输入文档");
     app.run(winc_editor::Command::Insert("saved text".into()));
@@ -415,10 +615,10 @@ fn closing_tool_page_returns_to_editor_and_restores_text() {
     let input = app.toolkit.base64.input.expect("应重新创建输入文档");
     assert_eq!(text(&app, input), "saved text");
 
-    // 点击任务标签的关闭按钮回到编辑器，原文件标签仍在。
+    // 点击侧栏「文本编辑器」回到编辑器，原文件标签仍在。
     press(&mut app, ToolkitHit::Tool(ToolId::JsonFormatter));
     paint(&mut app);
-    press(&mut app, ToolkitHit::CloseTab);
+    press(&mut app, ToolkitHit::Editor);
     paint(&mut app);
     assert_eq!(app.toolkit_page(), None);
     assert_eq!(app.editor.active().map(|d| d.id), Some(note));
@@ -604,8 +804,8 @@ fn text_compare_is_a_standalone_page_and_opens_diff() {
         !app.hits
             .toolkit
             .iter()
-            .any(|(_, hit)| matches!(hit, ToolkitHit::ToolTab(_))),
-        "文本比较没有工具标签"
+            .any(|(_, hit)| matches!(hit, ToolkitHit::JsonDocTab(_))),
+        "文本比较没有 JSON 文档 Tab"
     );
     let left = app.toolkit.compare.input.expect("应有文本 A");
     let right = app.toolkit.compare.output.expect("应有文本 B");

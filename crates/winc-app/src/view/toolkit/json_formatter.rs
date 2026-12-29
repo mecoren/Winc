@@ -6,13 +6,18 @@ use winc_toolkit::json_repair::JsonErrorKind;
 use winc_toolkit::json_tree::{self, InferredKind, TreeKind, TreeRow};
 use winc_toolkit::{ToolId, json};
 
-use super::sidebar::tool_label;
 use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::{JsonView, SendTarget, TOOL_HEADER_H, ToolkitHit};
-use crate::view::workspace::top_bar::{TAB_TAIL, draw_tab_close, draw_tab_fill, tab_close};
+use crate::view::workspace::top_bar::{draw_tab_close, draw_tab_fill, tab_close};
 
-/// 绘制工具页顶部的工具标签栏（只放带标签的工具，目前是 JSON 格式化器）与缩进选项。
+/// JSON 文档 Tab 的最大宽度（逻辑像素）。
+const DOC_TAB_MAX_W: f32 = 208.0;
+/// Tab 栏「+」新建按钮的宽度（逻辑像素）。
+const DOC_ADD_W: f32 = 28.0;
+
+/// 绘制 JSON 格式化器顶部的文档 Tab 栏与缩进选项：每个文档一个可切换 Tab（固定文档排在前面），
+/// 右侧是「+」新建按钮与缩进选择；没有文档时只显示「+」。
 pub(super) fn draw_tool_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let l = app.layout;
     let right = toolbar_right(app);
@@ -22,82 +27,172 @@ pub(super) fn draw_tool_tabs(app: &mut App, frame: &mut Frame<'_>) {
         (right - l.top_bar.x).max(0.0),
         l.top_bar.h,
     );
-    let p = &*app.palette;
-    let mut x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
+    let indent = app.json_resolved_indent();
+    let options = [
+        (
+            t!("tools-indent-two"),
+            indent == json::Indent::Two,
+            ToolkitHit::Indent(json::Indent::Two),
+        ),
+        (
+            t!("tools-indent-four"),
+            indent == json::Indent::Four,
+            ToolkitHit::Indent(json::Indent::Four),
+        ),
+        (
+            t!("tools-indent-eight"),
+            indent == json::Indent::Eight,
+            ToolkitHit::Indent(json::Indent::Eight),
+        ),
+        (
+            t!("tools-indent-tab"),
+            indent == json::Indent::Tab,
+            ToolkitHit::Indent(json::Indent::Tab),
+        ),
+    ];
+    let label = t!("tools-indent");
+    let label_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+    let (_, segment_w) = segment_metrics(app, frame, &options);
+    let indent_w = label_w + 8.0 + segment_w;
+    let left = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
+    let show_indent = right - 8.0 - indent_w - DOC_ADD_W - 8.0 >= left + DOC_ADD_W;
+    let plus = Rect::new(
+        if show_indent {
+            right - 8.0 - indent_w - 8.0 - DOC_ADD_W
+        } else {
+            right - 8.0 - DOC_ADD_W
+        },
+        l.top_bar.y,
+        DOC_ADD_W,
+        l.top_bar.h,
+    );
+    let tabs_clip = Rect::new(
+        left,
+        l.top_bar.y,
+        (plus.x - 4.0 - left).max(0.0),
+        l.top_bar.h,
+    );
+    let active_index = app.json_active_index();
+    let tabs: Vec<(usize, String, bool)> = app
+        .json_sorted_doc_indices()
+        .into_iter()
+        .filter_map(|index| {
+            app.toolkit
+                .json_docs
+                .get(index)
+                .map(|doc| (index, doc.title.clone(), doc.pinned))
+        })
+        .collect();
     let y = l.top_bar.y + (l.top_bar.h - TAB_HEIGHT) / 2.0;
-    for tool in ToolId::ALL.into_iter().filter(|&t| App::tool_has_tab(t)) {
-        let label = tool_label(tool);
-        let text_w = frame.measure(Font::ui(app.fonts.ui), label);
-        let width = (10.0 + 14.0 + 7.0 + text_w + TAB_TAIL).max(TAB_WIDTH_MIN);
+    let mut x = left;
+    for (index, title, pinned) in tabs {
+        let ui_font = Font::ui(app.fonts.ui);
+        let text_w = frame.measure(ui_font, &title).min(DOC_TAB_MAX_W - 80.0);
+        let width = (10.0 + 14.0 + 6.0 + text_w + 6.0 + 22.0).clamp(TAB_WIDTH_MIN, DOC_TAB_MAX_W);
+        if x >= tabs_clip.right() {
+            break;
+        }
         let tab = Rect::new(x, y, width, TAB_HEIGHT);
-        let active = app.toolkit.active == Some(tool);
-        let tab_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::ToolTab(tool));
+        let tab_clip = Rect::new(tab.x, tab.y, tab.w.min(tabs_clip.right() - tab.x), tab.h);
+        let active = active_index == Some(index);
+        let tab_hit = ToolkitHit::JsonDocTab(index);
+        let close_hit = ToolkitHit::JsonDocClose(index);
+        let tab_hovered = app.pointer.hover == Hover::Toolkit(tab_hit);
         let close = tab_close(tab);
-        let close_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::CloseTab);
-        draw_tab_fill(frame, p, tab, active, tab_hovered, clip);
+        let close_hovered = app.pointer.hover == Hover::Toolkit(close_hit);
+        let palette = std::sync::Arc::clone(&app.palette);
+        let p = &*palette;
+        draw_tab_fill(frame, p, tab, active, tab_hovered, tab_clip);
         let cy = center(tab).1;
-        icons::braces(frame, (tab.x + 10.0 + 7.0, cy), p.text, clip);
-        let text_x = tab.x + 10.0 + 14.0 + 7.0;
-        let row = Rect::new(text_x, tab.y, tab.w, tab.h);
-        ui_text(frame, app, text_x, row, label, p.text, clip);
-        draw_tab_close(frame, p, close, close_hovered, clip);
-        // 关闭按钮先登记，命中时优先于整个标签。
-        let close_hit = close.intersect(clip);
-        if close_hit.w > 0.0 && close_hit.h > 0.0 {
-            app.hits.toolkit.push((close_hit, ToolkitHit::CloseTab));
-        }
-        let tab_hit = Rect::new(tab.x, tab.y, (close.x - tab.x).max(0.0), tab.h).intersect(clip);
-        if tab_hit.w > 0.0 && tab_hit.h > 0.0 {
-            app.hits.toolkit.push((tab_hit, ToolkitHit::ToolTab(tool)));
-        }
-        x += width + TAB_GAP;
-    }
-
-    // JSON 缩进是工具页顶部的配置项，右对齐在标签后空出的区域里。
-    if app.toolkit_page() == Some(ToolId::JsonFormatter) {
-        let indent = app.toolkit.indent;
-        let options = [
-            (
-                t!("tools-indent-two"),
-                indent == json::Indent::Two,
-                ToolkitHit::Indent(json::Indent::Two),
-            ),
-            (
-                t!("tools-indent-four"),
-                indent == json::Indent::Four,
-                ToolkitHit::Indent(json::Indent::Four),
-            ),
-            (
-                t!("tools-indent-eight"),
-                indent == json::Indent::Eight,
-                ToolkitHit::Indent(json::Indent::Eight),
-            ),
-            (
-                t!("tools-indent-tab"),
-                indent == json::Indent::Tab,
-                ToolkitHit::Indent(json::Indent::Tab),
-            ),
-        ];
-        let label = t!("tools-indent");
-        let label_w = frame.measure(Font::ui(app.fonts.ui_small), label);
-        let (_, segment_w) = segment_metrics(app, frame, &options);
-        let group_w = label_w + 8.0 + segment_w;
-        let start = right - 8.0 - group_w;
-        if start >= x + 8.0 {
-            let row = Rect::new(start, l.top_bar.y, label_w, l.top_bar.h);
-            {
-                let p = &*app.palette;
-                ui_text_small(frame, app, start, row, label, p.text_muted, clip);
-            }
-            draw_segments_at(
-                app,
+        let icon_x = tab.x + 10.0 + 7.0;
+        if pinned {
+            icons::pin(frame, (icon_x, cy), p.accent, tab_clip);
+        } else {
+            icons::braces(
                 frame,
-                start + label_w + 8.0,
-                l.top_bar.y + (l.top_bar.h - SEGMENT_H) / 2.0,
-                &options,
-                clip,
+                (icon_x, cy),
+                if active { p.text } else { p.text_muted },
+                tab_clip,
             );
         }
+        let text_x = tab.x + 10.0 + 14.0 + 6.0;
+        let room = (close.x - text_x - 4.0).max(0.0);
+        let renaming = app
+            .toolkit
+            .json_tab_rename
+            .as_ref()
+            .is_some_and(|(rename_index, _)| *rename_index == index);
+        if renaming {
+            if let Some((_, mut field)) = app.toolkit.json_tab_rename.take() {
+                let area = Rect::new(text_x, tab.y, room, tab.h);
+                let caret = draw_bar_field(app, frame, area, &mut field, "", true);
+                app.toolkit.json_tab_rename = Some((index, field));
+                if let Some(caret) = caret {
+                    app.ime.cursor = Some(caret);
+                }
+            }
+        } else {
+            let text = ellipsize(frame, &title, app.fonts.ui, room);
+            let color = if active || tab_hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            ui_text(
+                frame,
+                app,
+                text_x,
+                Rect::new(text_x, tab.y, width, tab.h),
+                &text,
+                color,
+                tab_clip,
+            );
+        }
+        draw_tab_close(frame, p, close, close_hovered, tab_clip);
+        // 关闭按钮先登记，命中时优先于整个标签。
+        let close_rect = close.intersect(tab_clip);
+        if close_rect.w > 0.0 && close_rect.h > 0.0 {
+            app.hits.toolkit.push((close_rect, close_hit));
+        }
+        let tab_rect =
+            Rect::new(tab.x, tab.y, (close.x - tab.x).max(0.0), tab.h).intersect(tab_clip);
+        if tab_rect.w > 0.0 && tab_rect.h > 0.0 {
+            app.hits.toolkit.push((tab_rect, tab_hit));
+        }
+        x += width + 2.0;
+    }
+    // 固定的「+」新建按钮在 Tab 区之外，Tab 溢出时仍可见。
+    let plus_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::JsonDocNew);
+    {
+        let p = &*app.palette;
+        if plus_hovered {
+            frame.rect_clipped(plus, RADIUS_ROW, p.hover, clip);
+        }
+        icons::plus(
+            frame,
+            center(plus),
+            6.5,
+            if plus_hovered { p.text } else { p.text_muted },
+            clip,
+        );
+    }
+    app.hits.toolkit.push((plus, ToolkitHit::JsonDocNew));
+
+    if show_indent {
+        let start = right - 8.0 - indent_w;
+        let row = Rect::new(start, l.top_bar.y, label_w, l.top_bar.h);
+        {
+            let p = &*app.palette;
+            ui_text_small(frame, app, start, row, label, p.text_muted, clip);
+        }
+        draw_segments_at(
+            app,
+            frame,
+            start + label_w + 8.0,
+            l.top_bar.y + (l.top_bar.h - SEGMENT_H) / 2.0,
+            &options,
+            clip,
+        );
     }
 }
 

@@ -13,6 +13,7 @@ pub mod json_ops;
 pub mod json_query;
 pub mod json_repair;
 pub mod json_tree;
+pub mod prefs;
 
 /// 工具的标识，与 qraft 的 toolId 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

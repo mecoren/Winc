@@ -1,0 +1,147 @@
+//! 工具箱偏好的读取与写回：用户状态目录下的 `tool_prefs.json`。
+//!
+//! 文件格式与 qraft Tauri 壳的 `tool_prefs.*` 槽位一一对应：JSON 文档、历史、
+//! 缩进，文本比较的文档与选项，以及侧栏分类折叠状态。写入采用原子替换，读不
+//! 出来或格式损坏时回退默认，不阻塞启动。
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use super::*;
+use winc_toolkit::json_ops::IndentChoice;
+
+/// 偏好写回的防抖窗口（毫秒），与自动格式的 400ms 错开。
+const PREFS_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// 把界面缩进档位转为持久化用的 `IndentChoice`。
+pub(super) fn indent_to_choice(indent: json::Indent) -> IndentChoice {
+    match indent {
+        json::Indent::Two => IndentChoice {
+            size: 2,
+            use_tabs: false,
+        },
+        json::Indent::Four => IndentChoice {
+            size: 4,
+            use_tabs: false,
+        },
+        json::Indent::Eight => IndentChoice {
+            size: 8,
+            use_tabs: false,
+        },
+        json::Indent::Tab => IndentChoice {
+            size: 2,
+            use_tabs: true,
+        },
+    }
+}
+
+/// 从持久化的 `IndentChoice` 还原界面缩进档位；非法档位回退 2 空格。
+pub(super) fn indent_from_choice(choice: IndentChoice) -> json::Indent {
+    if choice.use_tabs {
+        json::Indent::Tab
+    } else {
+        match choice.size {
+            4 => json::Indent::Four,
+            8 => json::Indent::Eight,
+            _ => json::Indent::Two,
+        }
+    }
+}
+
+/// 安排一次偏好写回（500ms 后由 `toolkit_tick` 落盘，合并连续修改）。
+pub(super) fn schedule_save(app: &mut App) {
+    app.toolkit.prefs_due = Some(Instant::now() + PREFS_SAVE_DELAY);
+}
+
+/// 从 `tool_prefs.json` 还原工具箱状态；文件不存在或损坏时保持默认。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：工具偏好文件位于用户状态目录"
+)]
+pub(crate) fn load_prefs(app: &mut App) {
+    let Some(path) = app.toolkit.prefs_path.clone() else {
+        return;
+    };
+    let Some(text) = read_file(&path) else {
+        return;
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let Some(root) = root.as_object() else {
+        return;
+    };
+    let (docs, active) =
+        winc_toolkit::prefs::normalize_json_docs(root.get("json_formatter_docs_v1"));
+    app.toolkit.json_docs = docs;
+    app.toolkit.json_active = active;
+    app.toolkit.json_history =
+        winc_toolkit::json_ops::normalize_history(root.get("json_formatter_history_v1"));
+    let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
+    app.toolkit.indent = indent_from_choice(choice);
+    let collapsed = winc_toolkit::prefs::normalize_collapsed(
+        root.get("sidebar_collapsed_v1"),
+        TOOL_GROUP_COUNT,
+    );
+    for (slot, value) in app.toolkit.collapsed.iter_mut().zip(collapsed) {
+        *slot = value;
+    }
+}
+
+/// 把当前工具箱状态写回 `tool_prefs.json`；没有路径时只保留在内存中。
+pub(crate) fn save_prefs(app: &mut App) {
+    app.toolkit.prefs_due = None;
+    let Some(path) = app.toolkit.prefs_path.clone() else {
+        return;
+    };
+    if app.toolkit.json_active.is_some() && app.toolkit.json.input.is_some() {
+        app.json_sync_active_content();
+    }
+    let mut root = read_root(&path);
+    root.insert(
+        "json_formatter_docs_v1".into(),
+        winc_toolkit::prefs::json_docs_value(
+            &app.toolkit.json_docs,
+            app.toolkit.json_active.as_deref(),
+        ),
+    );
+    root.insert(
+        "json_formatter_history_v1".into(),
+        winc_toolkit::prefs::json_history_value(&app.toolkit.json_history),
+    );
+    let choice = indent_to_choice(app.toolkit.indent);
+    root.insert(
+        "json_formatter".into(),
+        json!({ "values": { "indent": choice } }),
+    );
+    root.insert("sidebar_collapsed_v1".into(), json!(app.toolkit.collapsed));
+    let Ok(text) = serde_json::to_string_pretty(&Value::Object(root)) else {
+        return;
+    };
+    let _ = winc_config::files::write_private(&path, text);
+}
+
+/// 读取偏好文件文本；不存在、为空或读取失败时返回 `None`。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：工具偏好文件位于用户状态目录"
+)]
+fn read_file(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// 读入现有偏好对象以保留本模块暂不管理的键；读不到或损坏时返回空对象。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：工具偏好文件位于用户状态目录"
+)]
+fn read_root(path: &Path) -> Map<String, Value> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .unwrap_or_default()
+}

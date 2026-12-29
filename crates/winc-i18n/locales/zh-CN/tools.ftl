@@ -87,6 +87,10 @@ tools-compare-export-patch = 导出补丁
 tools-compare-similarity = 相似 { $percent }%
 tools-compare-stats = +{ $added } −{ $removed } ={ $unchanged }
 tools-favorites = 收藏
+tools-json-tab-rename = 重命名
+tools-json-tab-pin = 固定
+tools-json-tab-unpin = 取消固定
+tools-json-tab-close = 关闭
 tools-favorite = 收藏
 tools-unfavorite = 取消收藏
 tools-move-up = 上移

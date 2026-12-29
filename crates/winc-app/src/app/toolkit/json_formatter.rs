@@ -6,6 +6,8 @@ impl App {
     /// 格式化 JSON：先做智能解析（JSON / JSON5 / YAML / TOML / XML / Properties / URL 参数），
     /// 再按当前缩进输出；`compact` 为真时压缩为单行。结果写入输出文档，并记录统计或错误位置。
     pub(super) fn toolkit_format(&mut self, compact: bool) {
+        self.json_sync_active_content();
+        self.json_mark_input_synced();
         let Some(text) = self.toolkit_docs_text(ToolId::JsonFormatter) else {
             self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             return;
@@ -24,7 +26,7 @@ impl App {
                 let rendered = if compact {
                     serde_json::to_string(&value)
                 } else {
-                    pretty_value(&value, self.toolkit.indent)
+                    pretty_value(&value, self.json_resolved_indent())
                 };
                 match rendered {
                     Ok(out) => {
@@ -122,6 +124,7 @@ impl App {
                 && let Some(input) = self.toolkit.json.input
             {
                 self.doc_replace(input, &result.text);
+                self.json_mark_input_synced();
             }
             let count: usize = result.actions.iter().map(|action| action.count).sum();
             // 先格式化（会清空提示），再把修复结果写到面板提示上。
@@ -207,10 +210,11 @@ impl App {
             });
             return;
         }
-        if let Ok(pretty) = pretty_value(&expanded, self.toolkit.indent)
+        if let Ok(pretty) = pretty_value(&expanded, self.json_resolved_indent())
             && let Some(input) = self.toolkit.json.input
         {
             self.doc_replace(input, &pretty);
+            self.json_mark_input_synced();
         }
         self.toolkit_format(false);
         self.toolkit.message = Some(ToolMessage {
@@ -244,7 +248,7 @@ impl App {
             }
         };
         let sorted = json_ops::sort_json_keys_by(&value, mode, descending);
-        if let Ok(pretty) = pretty_value(&sorted, self.toolkit.indent) {
+        if let Ok(pretty) = pretty_value(&sorted, self.json_resolved_indent()) {
             self.toolkit.json_report = JsonReport::default();
             self.toolkit.message = None;
             let language = self.editor.find_language("json");
@@ -286,10 +290,11 @@ impl App {
             });
             return;
         }
-        if let Ok(pretty) = pretty_value(&converted, self.toolkit.indent)
+        if let Ok(pretty) = pretty_value(&converted, self.json_resolved_indent())
             && let Some(input) = self.toolkit.json.input
         {
             self.doc_replace(input, &pretty);
+            self.json_mark_input_synced();
         }
         self.toolkit_format(false);
         self.toolkit.message = Some(ToolMessage {
@@ -701,7 +706,8 @@ impl App {
             SendTarget::JsonFormatter => {
                 self.toolkit_dismiss(None);
                 self.toolkit_open(ToolId::JsonFormatter);
-                self.toolkit_set_input(ToolId::JsonFormatter, &text);
+                self.json_ensure_docs();
+                self.json_set_active_content(&text);
                 self.toolkit_format(false);
             }
             SendTarget::Base64Codec => {

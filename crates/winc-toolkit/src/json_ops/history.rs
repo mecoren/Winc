@@ -195,7 +195,8 @@ pub fn relative_time_label(saved_at_ms: i64, now_ms: i64) -> String {
 // ============================================================
 
 /// 缩进选择：空格数 + 是否使用 Tab（与 Tauri `JsonIndent` 同形）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IndentChoice {
     /// 每层缩进的空格数。
     pub size: u32,

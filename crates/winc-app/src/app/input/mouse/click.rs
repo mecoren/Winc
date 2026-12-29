@@ -666,6 +666,7 @@ impl App {
                     Some(Focus::TabRename) => Focus::TabRename,
                     Some(Focus::Toolkit) => Focus::Toolkit,
                     Some(Focus::ToolkitSearch) => Focus::ToolkitSearch,
+                    Some(Focus::ToolkitTabRename) => Focus::ToolkitTabRename,
                     _ => Focus::Prompt,
                 };
                 self.set_focus(focus);

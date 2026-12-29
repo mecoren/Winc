@@ -21,7 +21,7 @@ use compare::{draw_compare_header, draw_compare_toolbar};
 use json_formatter::{
     draw_json_header, draw_json_query, draw_json_tree, draw_send_menu, draw_tool_tabs,
 };
-use json_menu::{draw_json_history, draw_json_menu};
+use json_menu::{draw_json_history, draw_json_menu, draw_json_tab_menu};
 pub(in crate::view) use sidebar::draw_sidebar;
 
 /// 侧栏工具行的左右留白（逻辑像素）。
@@ -78,6 +78,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.toolkit_page() == Some(ToolId::JsonFormatter) && app.toolkit.json_history_open {
         draw_json_history(app, frame);
+    }
+    if app.toolkit_page() == Some(ToolId::JsonFormatter) && app.toolkit.json_tab_menu.is_some() {
+        draw_json_tab_menu(app, frame);
     }
     if app.toolkit.send_open {
         draw_send_menu(app, frame);

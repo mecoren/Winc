@@ -5,8 +5,11 @@
 //! 用户切回文件时，关闭工具文档并恢复编辑器视图；各工具的输入、输出文本保存在状态里，再次打开
 //! 时恢复。工具页的文本区仍是 Winc 的可编辑 / 只读文档，绘制与输入复用编辑器。
 
+mod auto;
 mod codec;
+mod json_docs;
 mod json_formatter;
+mod prefs;
 mod text_compare;
 use std::collections::HashSet;
 use std::path::Path;
@@ -100,10 +103,20 @@ pub(crate) enum ToolkitHit {
     Group(usize),
     /// 侧栏工具列表中的一项工具。
     Tool(ToolId),
-    /// 工具标签栏上的标签。
-    ToolTab(ToolId),
-    /// 工具标签上的关闭按钮：回到编辑器。
-    CloseTab,
+    /// JSON 文档 Tab：切换到对应下标（`json_docs` 下标）。
+    JsonDocTab(usize),
+    /// JSON 文档 Tab 的关闭按钮：关闭对应文档。
+    JsonDocClose(usize),
+    /// JSON 文档 Tab 栏的「+」：新建空白文档。
+    JsonDocNew,
+    /// JSON 文档 Tab 右键菜单：重命名。
+    JsonTabMenuRename(usize),
+    /// JSON 文档 Tab 右键菜单：固定或取消固定。
+    JsonTabMenuPin(usize),
+    /// JSON 文档 Tab 右键菜单：关闭。
+    JsonTabMenuClose(usize),
+    /// JSON 文档 Tab 右键菜单：点击菜单外关闭（`action` 为选择项时为 `None`）。
+    JsonTabMenuDismiss,
     /// JSON 的缩进方式。
     Indent(json::Indent),
     /// JSON：格式化输入。
@@ -280,11 +293,40 @@ pub(crate) struct ToolkitContextMenu {
     pub y: f32,
 }
 
+/// JSON 文档 Tab 的右键菜单。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct JsonTabMenu {
+    /// 菜单作用的文档下标。
+    pub index: usize,
+    /// 菜单左上角位置（逻辑像素）。
+    pub x: f32,
+    /// 菜单左上角位置（逻辑像素）。
+    pub y: f32,
+}
+
 /// 工具箱的状态。
 #[derive(Debug, Default)]
 pub(crate) struct ToolkitState {
     /// 当前显示的工具页；回到编辑器时为 `None`。
     pub active: Option<ToolId>,
+    /// JSON 多文档工作区的文档，按创建顺序排列。
+    pub json_docs: Vec<winc_toolkit::prefs::JsonDoc>,
+    /// 当前激活的 JSON 文档标识。
+    pub json_active: Option<String>,
+    /// JSON 文档 Tab 的右键菜单。
+    pub json_tab_menu: Option<JsonTabMenu>,
+    /// 正在重命名的 JSON 文档 Tab（下标与输入框）。
+    pub json_tab_rename: Option<(usize, TextField)>,
+    /// 新 JSON 文档标识的递增序号。
+    pub json_doc_seq: u64,
+    /// JSON 输入变化后等待自动格式化的时刻（400ms 防抖）。
+    pub json_auto_due: Option<Instant>,
+    /// 最近一次已同步的 JSON 输入文档修订号，用于检测用户编辑。
+    pub json_seen_revision: Option<u64>,
+    /// 工具偏好文件路径（`tool_prefs.json`）；`None` 时不写盘（测试）。
+    pub prefs_path: Option<std::path::PathBuf>,
+    /// 偏好写回的到期时刻（500ms 防抖）。
+    pub prefs_due: Option<Instant>,
     /// 侧栏各分类是否已折叠。
     pub collapsed: [bool; TOOL_GROUP_COUNT],
     /// 侧栏右键菜单。
@@ -466,8 +508,20 @@ impl App {
         self.toolkit_open(tool);
     }
 
-    /// 在侧栏工具箱上右键：工具行弹出菜单，其他位置关闭菜单；返回是否已被工具箱处理。
+    /// 在侧栏工具箱或 JSON 文档 Tab 上右键：弹出自定义菜单，其他位置关闭菜单；
+    /// 返回是否已被工具箱处理。
     pub(crate) fn toolkit_context_click(&mut self, x: f32, y: f32) -> bool {
+        if self.toolkit_page() == Some(ToolId::JsonFormatter)
+            && let Some(ToolkitHit::JsonDocTab(index)) = winc_layout::hit(&self.hits.toolkit, x, y)
+        {
+            self.toolkit.menu = None;
+            self.toolkit.json_tab_menu = Some(JsonTabMenu { index, x, y });
+            self.request_redraw();
+            return true;
+        }
+        if self.toolkit.json_tab_menu.take().is_some() {
+            self.request_redraw();
+        }
         if self.tools_enabled()
             && self.panels.sidebar.visible
             && self.panels.sidebar.view == winc_layout::SidebarView::Tools
@@ -526,11 +580,6 @@ impl App {
         }
         let keep = active_id.filter(|&id| docs.input != Some(id) && docs.output != Some(id));
         self.toolkit_dismiss(keep);
-    }
-
-    /// 返回工具在工具页中是否带标签（只有 JSON 格式化器有独立工具标签）。
-    pub(crate) fn tool_has_tab(tool: ToolId) -> bool {
-        matches!(tool, ToolId::JsonFormatter)
     }
 
     /// 处理开发者工具箱 `JSONPath` 输入框中的按键：回车执行查询，Esc 回到编辑区，其余交给输入框。
@@ -695,6 +744,23 @@ impl App {
         {
             self.toolkit.json_history_open = false;
         }
+        if self.toolkit.json_tab_menu.is_some()
+            && !matches!(
+                hit,
+                ToolkitHit::JsonTabMenuRename(_)
+                    | ToolkitHit::JsonTabMenuPin(_)
+                    | ToolkitHit::JsonTabMenuClose(_)
+                    | ToolkitHit::JsonTabMenuDismiss
+            )
+        {
+            self.toolkit.json_tab_menu = None;
+        }
+        if self.toolkit.json_tab_rename.is_some()
+            && !matches!(hit, ToolkitHit::JsonTabMenuRename(_))
+            && self.focus == Focus::ToolkitTabRename
+        {
+            self.json_finish_rename(true);
+        }
         if self.toolkit.send_open && !matches!(hit, ToolkitHit::SendMenu | ToolkitHit::SendPick(_))
         {
             self.toolkit.send_open = false;
@@ -732,19 +798,28 @@ impl App {
                 if let Some(collapsed) = self.toolkit.collapsed.get_mut(index) {
                     *collapsed = !*collapsed;
                 }
+                prefs::schedule_save(self);
             }
             ToolkitHit::Tool(tool) => self.toolkit_open(tool),
-            ToolkitHit::ToolTab(tool) => {
-                if self.toolkit.active != Some(tool) {
-                    self.toolkit_open(tool);
-                }
+            ToolkitHit::JsonDocTab(index) => self.json_switch_doc(index),
+            ToolkitHit::JsonDocClose(index) => self.json_close_doc(index),
+            ToolkitHit::JsonDocNew => self.json_new_doc(""),
+            ToolkitHit::JsonTabMenuRename(index) => {
+                self.toolkit.json_tab_menu = None;
+                self.json_start_rename(index);
             }
-            ToolkitHit::CloseTab => {
-                self.toolkit_dismiss(None);
-                self.set_focus(Focus::Editor);
-                self.relayout();
+            ToolkitHit::JsonTabMenuPin(index) => {
+                self.toolkit.json_tab_menu = None;
+                self.json_toggle_pin_doc(index);
             }
-            ToolkitHit::Indent(indent) => self.toolkit.indent = indent,
+            ToolkitHit::JsonTabMenuClose(index) => {
+                self.toolkit.json_tab_menu = None;
+                self.json_close_doc(index);
+            }
+            ToolkitHit::JsonTabMenuDismiss => {
+                self.toolkit.json_tab_menu = None;
+            }
+            ToolkitHit::Indent(indent) => self.json_set_indent(indent),
             ToolkitHit::Format => self.toolkit_format(false),
             ToolkitHit::Repair => self.toolkit_repair(),
             ToolkitHit::Minify => self.toolkit_format(true),
@@ -770,17 +845,20 @@ impl App {
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history.retain(|entry| entry.pinned);
+                prefs::schedule_save(self);
             }
             ToolkitHit::HistoryRestore(index) => self.toolkit_history_restore(index),
             ToolkitHit::HistoryPin(index) => {
                 if let Some(entry) = self.toolkit.json_history.get_mut(index) {
                     entry.pinned = !entry.pinned;
                 }
+                prefs::schedule_save(self);
             }
             ToolkitHit::HistoryDelete(index) => {
                 if index < self.toolkit.json_history.len() {
                     self.toolkit.json_history.remove(index);
                 }
+                prefs::schedule_save(self);
             }
             ToolkitHit::Clear => self.toolkit_clear(),
             ToolkitHit::OpenFile => self.toolkit_pick_json_file(),
@@ -918,6 +996,17 @@ impl App {
         self.toolkit.compare_open_side = None;
         match tool {
             ToolId::JsonFormatter => {
+                self.json_ensure_docs();
+                let content = self
+                    .json_active_doc()
+                    .map(|doc| doc.content.clone())
+                    .unwrap_or_default();
+                let docs = self.docs(ToolId::JsonFormatter);
+                *self.docs_mut(ToolId::JsonFormatter) = ToolDocs {
+                    saved_input: content.clone(),
+                    saved_output: String::new(),
+                    ..docs
+                };
                 let language = self.editor.find_language("json");
                 self.toolkit_open_pair(
                     tool,
@@ -925,6 +1014,11 @@ impl App {
                     t!("tools-json-output-title"),
                     language,
                 );
+                self.json_mark_input_synced();
+                if !content.trim().is_empty() {
+                    self.toolkit.json_auto_due =
+                        Some(Instant::now() + json_docs::AUTO_FORMAT_DELAY);
+                }
             }
             ToolId::Base64Codec => {
                 self.toolkit_open_pair(
@@ -1020,12 +1114,19 @@ impl App {
         let Some(tool) = self.toolkit.active.take() else {
             return;
         };
+        if tool == ToolId::JsonFormatter && self.json_active_index().is_some() {
+            self.json_sync_active_content();
+        }
         self.toolkit_save_text(tool);
         let docs = self.docs(tool);
         for id in [docs.input, docs.output].into_iter().flatten() {
             if self.editor.index_of(id).is_some() {
                 self.editor.close_everywhere(id);
             }
+        }
+        if tool == ToolId::JsonFormatter {
+            self.json_mark_input_synced();
+            prefs::save_prefs(self);
         }
         let docs_mut = self.docs_mut(tool);
         docs_mut.input = None;
@@ -1052,6 +1153,9 @@ impl App {
         let docs = self.docs(tool);
         let saved_input = docs.input.and_then(|id| self.doc_text(id));
         let saved_output = docs.output.and_then(|id| self.doc_text(id));
+        if tool == ToolId::JsonFormatter {
+            self.json_sync_active_content();
+        }
         let docs_mut = self.docs_mut(tool);
         if let Some(text) = saved_input {
             docs_mut.saved_input = text;
@@ -1095,6 +1199,7 @@ impl App {
                 Ok(text) => {
                     if let Some(input) = self.toolkit.json.input {
                         self.doc_replace(input, &text);
+                        self.json_mark_input_synced();
                     }
                     self.toolkit.message = None;
                     self.toolkit_format(false);
@@ -1198,7 +1303,9 @@ impl App {
         let now = now_millis();
         self.toolkit.json_history_next = self.toolkit.json_history_next.wrapping_add(1);
         let id = format!("{now}-{}", self.toolkit.json_history_next);
-        let _ = json_ops::record_history(&mut self.toolkit.json_history, content, now, id);
+        if json_ops::record_history(&mut self.toolkit.json_history, content, now, id) {
+            prefs::schedule_save(self);
+        }
     }
 
     /// 把当前输入保存为一条历史记录。
@@ -1210,13 +1317,20 @@ impl App {
         }
     }
 
-    /// 恢复一条历史到输入文档并格式化。
+    /// 恢复一条历史：当前文档为空（或没有文档）时填入当前文档，否则新建 Tab 承载，
+    /// 避免覆盖未保存内容；随后立即格式化并关闭历史面板。
     fn toolkit_history_restore(&mut self, index: usize) {
         let Some(entry) = self.toolkit.json_history.get(index).cloned() else {
             return;
         };
-        if let Some(input) = self.toolkit.json.input {
-            self.doc_replace(input, &entry.content);
+        self.json_ensure_docs();
+        let current_empty = self
+            .json_active_doc()
+            .is_none_or(|doc| doc.content.trim().is_empty());
+        if current_empty {
+            self.json_set_active_content(&entry.content);
+        } else {
+            self.json_new_doc(&entry.content);
         }
         self.toolkit.json_history_open = false;
         self.toolkit_format(false);
@@ -1226,6 +1340,12 @@ impl App {
     pub(super) fn toolkit_clear(&mut self) {
         if let Some(input) = self.toolkit.json.input {
             self.doc_replace(input, "");
+            self.json_mark_input_synced();
+        }
+        if let Some(index) = self.json_active_index() {
+            self.toolkit.json_docs[index].update_content("");
+            self.toolkit.json_docs[index].content.clear();
+            prefs::schedule_save(self);
         }
         self.toolkit.json_report = JsonReport::default();
         self.toolkit.message = None;

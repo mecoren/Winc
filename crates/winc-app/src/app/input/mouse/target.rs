@@ -709,7 +709,7 @@ impl App {
             || self.name_input_rect().is_some_and(|r| r.contains(x, y))
             || matches!(
                 self.field_at(x, y),
-                Some(Focus::Toolkit | Focus::ToolkitSearch)
+                Some(Focus::Toolkit | Focus::ToolkitSearch | Focus::ToolkitTabRename)
             )
         {
             return Target::Prompt;

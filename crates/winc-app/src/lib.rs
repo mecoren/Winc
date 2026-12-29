@@ -484,6 +484,12 @@ pub fn run() {
         app.start_merges(&args.merges);
     } else {
         app.store.state_path = state_path;
+        app.toolkit.prefs_path = app
+            .store
+            .state_path
+            .as_deref()
+            .map(|path| path.with_file_name("tool_prefs.json"));
+        app.toolkit_load_prefs();
         app.backup.root = backup_root;
         app.adopt_restored(restored);
         app.wait_for_pages(opened.page_files.into_iter().map(|id| (id, None)));

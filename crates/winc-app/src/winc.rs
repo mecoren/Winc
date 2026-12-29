@@ -1354,6 +1354,11 @@ impl Winc {
         app.editor.diff_collapse = app.config.diff_collapse_unchanged != Some(false);
         app.editor.diff_indent_heuristic = app.config.diff_indent_heuristic != Some(false);
         app.apply_preview_state();
+        app.toolkit.prefs_path = template
+            .state_path
+            .as_deref()
+            .map(|path| path.with_file_name("tool_prefs.json"));
+        app.toolkit_load_prefs();
         app.store.state_path = template.state_path;
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;

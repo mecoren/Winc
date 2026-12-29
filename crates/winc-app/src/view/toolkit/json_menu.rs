@@ -303,6 +303,78 @@ pub(super) fn draw_json_menu(app: &mut App, frame: &mut Frame<'_>) {
         .push((l.window, ToolkitHit::MenuDismiss));
 }
 
+/// 绘制 JSON 文档 Tab 的右键菜单：重命名 / 固定（或取消固定）/ 关闭。
+pub(super) fn draw_json_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(menu) = app.toolkit.json_tab_menu else {
+        return;
+    };
+    let Some(pinned) = app.toolkit.json_docs.get(menu.index).map(|doc| doc.pinned) else {
+        return;
+    };
+    let items = [
+        (
+            t!("tools-json-tab-rename").to_owned(),
+            ToolkitHit::JsonTabMenuRename(menu.index),
+        ),
+        (
+            if pinned {
+                t!("tools-json-tab-unpin").to_owned()
+            } else {
+                t!("tools-json-tab-pin").to_owned()
+            },
+            ToolkitHit::JsonTabMenuPin(menu.index),
+        ),
+        (
+            t!("tools-json-tab-close").to_owned(),
+            ToolkitHit::JsonTabMenuClose(menu.index),
+        ),
+    ];
+    let item_h = 28.0;
+    let pad = 4.0;
+    let separator = 9.0;
+    let widest = items
+        .iter()
+        .map(|(label, _)| frame.measure(Font::ui(app.fonts.ui_small), label))
+        .fold(0.0_f32, f32::max);
+    let width = (widest + 28.0).max(148.0);
+    let height = item_h * items.len() as f32 + pad * 2.0 + separator;
+    let l = &app.layout;
+    let x = menu.x.min(l.window.right() - width).max(0.0);
+    let y = menu.y.min(l.window.bottom() - height).max(0.0);
+    let rect = Rect::new(x, y, width, height);
+    let clip = l.window;
+    let p = &*app.palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, clip);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, clip);
+    let mut row_y = rect.y + pad;
+    for (index, (label, hit)) in items.iter().enumerate() {
+        if index == 2 {
+            frame.rect(
+                Rect::new(rect.x + 8.0, row_y + separator / 2.0, rect.w - 16.0, 1.0),
+                p.border,
+            );
+            row_y += separator;
+        }
+        let row = Rect::new(rect.x + 3.0, row_y, rect.w - 6.0, item_h);
+        row_y += item_h;
+        let hovered = app.pointer.hover == Hover::Toolkit(*hit);
+        if hovered {
+            frame.rect_clipped(row, RADIUS_ROW - 2.0, p.hover, clip);
+        }
+        let color = if hovered { p.text } else { p.text_muted };
+        let row_clip = Rect::new(row.x, row.y, row.w, row.h);
+        ui_text_small(frame, app, row.x + 9.0, row_clip, label, color, clip);
+        let hit_rect = row.intersect(clip);
+        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+            app.hits.toolkit_overlay.push((hit_rect, *hit));
+        }
+    }
+    app.hits
+        .toolkit_overlay
+        .push((l.window, ToolkitHit::JsonTabMenuDismiss));
+}
+
 /// 绘制 JSON 历史面板：标题、保存当前、清空与条目列表。
 pub(super) fn draw_json_history(app: &mut App, frame: &mut Frame<'_>) {
     let l = &app.layout;
