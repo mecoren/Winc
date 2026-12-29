@@ -83,6 +83,8 @@ impl App {
                 self.set_focus(Focus::Search);
             }
         }
+        // 用户切到文件或关闭了工具文档时退出工具页，恢复编辑器视图。
+        self.toolkit_sync();
         let Some(renderer) = &self.frame.renderer else {
             return;
         };
@@ -111,6 +113,20 @@ impl App {
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;
+
+        // 工具页在顶栏区域绘制标签栏或配置面板，并在其下留出输入、输出两栏的头部；
+        // 窗格的编辑区随之下移。
+        let shift = self.toolkit_editor_shift();
+        if shift > 0.0 {
+            let l = &mut self.layout;
+            for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
+                rect.y += shift;
+                rect.h = (rect.h - shift).max(0.0);
+            }
+            if l.search.h > 0.0 {
+                l.search.y += shift;
+            }
+        }
 
         self.place_git_and_plugin_panels();
         self.place_terminal();
@@ -148,7 +164,8 @@ impl App {
         self.place_outline();
         self.place_open_editors();
         self.place_tree_filter();
-        // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域。
+        // 搜索和插件页面有自己的内容，不能命中工作区文件树原来的区域；工具箱侧栏使用同一块区域
+        // 但由自己的命中记录处理。
         if matches!(
             self.panels.sidebar.view,
             SidebarView::Search | SidebarView::Plugin(_)

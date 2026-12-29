@@ -98,6 +98,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
             SidebarView::Commit => icons::git(frame, center(rect), scale, color, clip),
+            SidebarView::Tools => icons::wrench(frame, center(rect), color, clip),
             SidebarView::Plugin(id) => {
                 app.draw_plugin_view_icon(frame, id, center(rect), color, clip)
             }

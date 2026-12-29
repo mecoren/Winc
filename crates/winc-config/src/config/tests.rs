@@ -838,3 +838,15 @@ fn code_actions_on_save_resolve_and_round_trip() {
     assert!(reparsed_problems.is_empty(), "{reparsed_problems:?}");
     assert_eq!(reparsed.code_actions_on_save, user.code_actions_on_save);
 }
+
+/// `tools.enabled` 开关：读入、写回，值类型不符时报告问题并保持未设置。
+#[test]
+fn tools_enabled_reads_and_writes_back() {
+    let (config, problems) = Config::parse(r#"{"tools":{"enabled":true}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.tools_enabled, Some(true));
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+    let (config, problems) = Config::parse(r#"{"tools":{"enabled":"yes"}}"#);
+    assert_eq!(config.tools_enabled, None);
+    assert!(!problems.is_empty());
+}

@@ -31,6 +31,7 @@ mod snapshot;
 mod status;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
+pub(crate) mod toolkit;
 pub(crate) mod vim;
 pub(crate) mod workspace;
 
@@ -1049,6 +1050,8 @@ pub struct App {
     pub key_path: status::breadcrumb::KeyPath,
     /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
     pub(crate) panels: workspace::Panels,
+    /// 开发者工具箱：选中的工具、参数与文档。
+    pub(crate) toolkit: toolkit::ToolkitState,
     /// 滚动的状态：滚轮与触控板的输入、平滑滚动的过渡、惯性滚动和滚动条的显示。
     pub(crate) scroll: scroll::ScrollState,
 

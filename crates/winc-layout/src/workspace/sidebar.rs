@@ -154,6 +154,8 @@ pub enum SidebarView {
     Commit,
     /// 插件的侧栏页面，值为窗口内登记页面时分配的序号，不随插件的增减改变。
     Plugin(u32),
+    /// 开发者工具箱：文本编辑器入口与按分类分组的工具。
+    Tools,
 }
 
 impl SidebarView {
@@ -168,6 +170,7 @@ impl SidebarView {
             SidebarView::Commit => {
                 with_key(t!("workspace-sidebar-commit"), Some(Action::ShowCommit))
             }
+            SidebarView::Tools => t!("tools-title").to_owned(),
         }
     }
 }

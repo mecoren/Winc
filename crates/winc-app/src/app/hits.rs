@@ -269,6 +269,8 @@ pub struct Hits {
     pub(crate) http_runs: Vec<(Rect, usize)>,
     /// 编辑区中插件标注的行尾文字和行号栏图标的位置，只含有提示或可以点击的。
     pub(crate) plugin_notes: Vec<(Rect, crate::app::plugins::code::NoteKey)>,
+    /// 工具箱图标列与面板上的可点击位置，绘制时记录。
+    pub(crate) toolkit: Vec<(Rect, crate::app::toolkit::ToolkitHit)>,
 }
 
 impl Hits {
@@ -373,6 +375,7 @@ impl Hits {
             tab_switch,
             http_runs,
             plugin_notes,
+            toolkit,
         } = self;
         lsp_diagnostics.clear();
         inlays.clear();
@@ -463,5 +466,6 @@ impl Hits {
         tab_switch.clear();
         http_runs.clear();
         plugin_notes.clear();
+        toolkit.clear();
     }
 }

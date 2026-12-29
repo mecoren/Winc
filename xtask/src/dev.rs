@@ -46,6 +46,7 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-search",
             "winc-syntax",
             "winc-theme",
+            "winc-toolkit",
             "winc-typeset",
             "winc-version",
             "winc-vim",
@@ -67,6 +68,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "winc-watch",
         ],
     ),
+    // `winc-toolkit` 复用 `winc-editor` 的流式 JSON 格式化器。
+    ("winc-toolkit", &["winc-editor"]),
     ("winc-lsp", &["winc-watch"]),
     // `winc-typeset` 用 `winc-core` 判断哪些文字需要整形，与编辑区相同。
     (

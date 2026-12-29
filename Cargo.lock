@@ -3357,6 +3357,7 @@ dependencies = [
  "winc-search",
  "winc-syntax",
  "winc-theme",
+ "winc-toolkit",
  "winc-typeset",
  "winc-version",
  "winc-vim",
@@ -3561,6 +3562,13 @@ dependencies = [
  "winc-core",
  "winc-i18n",
  "winc-syntax",
+]
+
+[[package]]
+name = "winc-toolkit"
+version = "0.0.0"
+dependencies = [
+ "winc-editor",
 ]
 
 [[package]]

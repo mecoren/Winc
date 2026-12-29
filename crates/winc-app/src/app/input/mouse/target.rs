@@ -378,6 +378,7 @@ impl App {
             Target::Combined(target) => Hover::Combined(target),
             Target::Log(target) => Hover::Log(target),
             Target::Start(action) => Hover::Start(action),
+            Target::Toolkit(hit) => Hover::Toolkit(hit),
             Target::Sticky(row) => Hover::Sticky(row.depth),
             Target::Folded(line) => Hover::Folded(line),
             Target::HttpRun(line) => Hover::HttpRun(line),
@@ -536,6 +537,10 @@ impl App {
         let under_panel = self.git.panel.full && self.in_git_panel(x, y);
         // 选区工具、改动卡片和冲突标记行上的按钮还画在快速打开面板和查找对话框下面。
         let covered = || under_panel || self.on_floating_panel(x, y);
+        // 工具箱图标列与面板上的按钮。
+        if let Some(hit) = hit(&self.hits.toolkit, x, y) {
+            return Target::Toolkit(hit);
+        }
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
@@ -1214,6 +1219,8 @@ pub(super) enum Target {
     Diff(crate::app::DiffTarget),
     Log(crate::app::git::log::LogTarget),
     Start(crate::app::StartAction),
+    /// 工具箱图标列或面板上的按钮。
+    Toolkit(crate::app::toolkit::ToolkitHit),
     Sticky(crate::app::editor::sticky::StickyRow),
     /// 折叠处，参数为行号（从 0 起）。
     Folded(usize),

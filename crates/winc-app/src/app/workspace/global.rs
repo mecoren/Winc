@@ -497,6 +497,16 @@ impl App {
         self.request_redraw();
     }
 
+    /// 把侧栏切换到工具箱视图（文本编辑器入口与按分类分组的工具）。
+    pub(in crate::app) fn show_tools(&mut self) {
+        self.set_sidebar_view(SidebarView::Tools);
+        if !self.panels.sidebar.visible {
+            self.set_sidebar(true);
+        }
+        self.set_focus(Focus::Editor);
+        self.request_redraw();
+    }
+
     /// 把侧栏切换到文件树，并把焦点交给文件树。
     pub(in crate::app) fn show_files(&mut self) {
         self.set_sidebar_view(SidebarView::Files);

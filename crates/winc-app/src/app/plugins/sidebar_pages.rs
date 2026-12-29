@@ -59,6 +59,7 @@ impl App {
     /// 内置视图数量只取决于仓库状态。
     pub(in crate::app) fn sidebar_view_count(&self) -> usize {
         winc_layout::BASE_VIEWS.len()
+            + usize::from(self.tools_enabled())
             + usize::from(self.git.root.is_some())
             + self.contributed_views().len()
     }
@@ -69,6 +70,7 @@ impl App {
         let views = winc_layout::BASE_VIEWS
             .into_iter()
             .map(|v| (v, 1.0))
+            .chain(self.tools_enabled().then_some((SidebarView::Tools, 1.0)))
             .chain(
                 (self.git.root.is_some() || commit > 0.0).then_some((SidebarView::Commit, commit)),
             )

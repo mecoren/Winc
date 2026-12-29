@@ -1,0 +1,15 @@
+[package]
+name = "winc-toolkit"
+description = "开发者工具箱的纯逻辑部分：工具标识、JSON 格式化与 Base64 编解码。不依赖界面。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+winc-editor.workspace = true
+
+[lints]
+workspace = true

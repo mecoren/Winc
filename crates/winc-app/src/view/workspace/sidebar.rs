@@ -52,6 +52,11 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         app.hits.plugin_sidebar.clear();
     }
 
+    if app.panels.sidebar.view == SidebarView::Tools {
+        crate::view::toolkit::draw_sidebar(app, frame);
+        return;
+    }
+
     if app.panels.sidebar.view == SidebarView::Search {
         let bar = ContextBar::new(app, frame);
         app.hits.project_right = bar.tools_start(app.layout.sidebar_header, 0.0);

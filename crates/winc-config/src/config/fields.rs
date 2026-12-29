@@ -165,6 +165,7 @@ pub(super) static SECTIONS: &[(&str, &[Field])] = &[
     ("files", FILES),
     ("lsp", LSP),
     ("debug", DEBUG),
+    ("tools", TOOLS),
     ("plugins", super::plugins::PLUGINS),
 ];
 
@@ -695,6 +696,9 @@ const GIT_IGNORED_REPOSITORIES: Field = Field {
             .then(|| string_array_json(&config.git_ignored_repositories))
     },
 };
+
+/// `tools` 一节：开发者工具箱模块。
+const TOOLS: &[Field] = &[bool_field!("enabled", tools_enabled)];
 
 /// `git` 一节。
 const GIT: &[Field] = &[

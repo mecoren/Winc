@@ -626,6 +626,84 @@ pub fn compare(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Re
     draw(frame, Icon::Compare, center, 12.0, STROKE, color, clip);
 }
 
+/// 绘制工具箱图标（扳手），约 13×13。
+pub fn wrench(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Wrench, center, 13.0, STROKE, color, clip);
+}
+
+/// 绘制 JSON 图标（花括号），约 11×12。
+pub fn braces(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Braces, center, 12.0, STROKE, color, clip);
+}
+
+/// 绘制 Base64 图标（二进制文件），约 12×12。
+pub fn binary(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::FileBinary, center, 12.0, STROKE, color, clip);
+}
+
+/// 绘制「压缩」图标（四角向内的箭头），约 12×12；与全屏用的 [`shrink`] 同形，尺寸按工具栏图标。
+pub fn minify(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Shrink, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「转义」图标（引号），约 11×12。
+pub fn quote(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Quote, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「去除转义」图标（橡皮擦），约 12×12。
+pub fn eraser(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Eraser, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「展开嵌套」图标（上下两个箭头），约 12×12。
+pub fn unfold(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(
+        frame,
+        Icon::ChevronUpDown,
+        center,
+        12.5,
+        STROKE,
+        color,
+        clip,
+    );
+}
+
+/// 绘制「排序」图标，约 12×12。
+pub fn sort(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Sort, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「转换为」图标（带代码的文件），约 12×12。
+pub fn file_code(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::FileCode, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「时间戳」图标（时钟），约 12×12。
+pub fn clock(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Clock, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「发送到」图标，约 12×12。
+pub fn send(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Send, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「文本视图」图标（带文字行的文件），约 12×12。
+pub fn file_text(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::FileText, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「树形视图」图标，约 12×12。
+pub fn list_tree(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::ListTree, center, 12.5, STROKE, color, clip);
+}
+
+/// 绘制「JSONPath 视图」图标（方括号），约 11×12。
+pub fn brackets(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    draw(frame, Icon::Brackets, center, 12.5, STROKE, color, clip);
+}
+
 /// 绘制「交换两方」图标，约 12×12：方向相反的两个横箭头。
 pub fn swap(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     draw(

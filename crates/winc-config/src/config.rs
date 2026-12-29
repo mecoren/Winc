@@ -626,6 +626,8 @@ pub struct Config {
     pub lsp_enabled: Option<bool>,
     /// 是否启用插件模块，默认为否。
     pub plugins_enabled: Option<bool>,
+    /// 是否启用开发者工具箱模块，默认为否。
+    pub tools_enabled: Option<bool>,
     /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
     /// 终端模块。
     pub debug_enabled: Option<bool>,

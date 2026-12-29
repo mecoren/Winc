@@ -77,6 +77,7 @@ impl App {
                 | Target::Start(_)
                 | Target::HttpRun(_)
                 | Target::Status(_)
+                | Target::Toolkit(_)
         ) {
             None
         } else {
@@ -901,6 +902,7 @@ impl App {
                 self.open_recent_in_new_window(i);
             }
             Target::Start(action) => self.run_start_action(action),
+            Target::Toolkit(hit) => self.toolkit_click(hit),
             Target::Sticky(row) => self.click_sticky(row, x),
             Target::Folded(line) => self.click_folded(line),
             Target::HttpRun(line) => {

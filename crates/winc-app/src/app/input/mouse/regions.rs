@@ -548,6 +548,7 @@ impl App {
                 SidebarView::Files => self.show_files(),
                 SidebarView::Search => self.show_global_search(false, None),
                 SidebarView::Commit => self.show_commit(),
+                SidebarView::Tools => self.show_tools(),
                 SidebarView::Plugin(id) => self.show_plugin_view(id),
             }
 

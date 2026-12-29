@@ -47,7 +47,13 @@ impl App {
         let fonts = ViewFonts::of(&config);
         let metrics = crate::app::lifecycle::TextMetrics::of(&font_system, &fonts, 1.0);
         editor.set_advance(metrics.advance);
-        let panel_visible = editor.workspace.is_some();
+        // 工具箱启用时侧栏默认打开并显示工具列表；列表第一项是文本编辑器，默认停留在编辑器视图。
+        let panel_visible = editor.workspace.is_some() || config.tools_enabled == Some(true);
+        let sidebar_view = if config.tools_enabled == Some(true) {
+            SidebarView::Tools
+        } else {
+            SidebarView::Files
+        };
         // 主题以配置为准；配置中没有时参考环境变量 `WINC_THEME`（见 `forced_theme`）。
         let theme_choice = config.theme.unwrap_or(ThemeChoice::Auto);
         let dark = forced_theme(&theme_choice) != Some(Theme::Light);
@@ -168,6 +174,7 @@ impl App {
                 tree: Default::default(),
                 sidebar: workspace::Sidebar {
                     visible: panel_visible,
+                    view: sidebar_view,
                     ..Default::default()
                 },
                 file_hover: None,
@@ -226,6 +233,7 @@ impl App {
             },
             word_highlights: Vec::new(),
             search_dialog: Default::default(),
+            toolkit: crate::app::toolkit::ToolkitState::default(),
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
                 project_watch: None,

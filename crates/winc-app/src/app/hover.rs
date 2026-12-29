@@ -174,6 +174,8 @@ pub enum Hover {
     Blame(usize),
     /// 行尾当前行追溯标注，参数为行序号（从 0 起）。
     InlineBlame(usize),
+    /// 工具箱图标列或面板上的可点击目标。
+    Toolkit(toolkit::ToolkitHit),
 }
 
 impl Hover {

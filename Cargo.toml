@@ -30,6 +30,7 @@ winc-layout = { path = "crates/winc-layout" }
 winc-theme = { path = "crates/winc-theme" }
 winc-typeset = { path = "crates/winc-typeset" }
 winc-vim = { path = "crates/winc-vim" }
+winc-toolkit = { path = "crates/winc-toolkit" }
 winc-watch = { path = "crates/winc-watch" }
 
 # CPUI 的渲染层：文字整形、字形光栅化和 CPU 合成。

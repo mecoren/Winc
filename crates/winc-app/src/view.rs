@@ -49,6 +49,7 @@ mod shaped;
 mod status;
 mod suggest;
 mod terminal;
+mod toolkit;
 mod tooltip;
 mod workspace;
 
@@ -103,7 +104,12 @@ fn draw_editor(app: &mut App, frame: &mut Frame<'_>) {
 fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     let partial = app.frame.incremental.partial;
     if !partial || frame.damaged(app.layout.top_bar) {
-        draw_top_bar(app, frame);
+        // 工具页使用独立的工具标签栏或整页布局，不显示编辑器的文件标签栏。
+        if app.toolkit_page().is_some() {
+            clear_tab_bar(app);
+        } else {
+            draw_top_bar(app, frame);
+        }
     }
     if front && !partial {
         app.sync_merge_panes();
@@ -122,11 +128,27 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
 /// 绘制窗格之间的分隔线；悬停或拖动时加深。
 fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     let p = &*app.palette;
+    // 工具页的分隔线从输入、输出头部行开始，不穿过工具标签栏或配置面板。
+    let top = app.toolkit_split_top();
     for divider in &app.panes.dividers {
         let active = app.active_pane_divider() == Some(divider.index);
         let color = if active { p.accent } else { p.border };
-        frame.rect(divider.line, color);
+        let mut line = divider.line;
+        if let Some(top) = top
+            && line.y < top
+        {
+            line.h = (line.bottom() - top).max(0.0);
+            line.y = top;
+        }
+        frame.rect(line, color);
     }
+}
+
+/// 清空当前窗格的标签栏状态与命中：工具页不显示文件标签栏。
+fn clear_tab_bar(app: &mut App) {
+    let tabs = &mut app.tabs;
+    (tabs.nav, tabs.view, tabs.new_tab, tabs.list) = (None, Rect::default(), Rect::default(), None);
+    app.hits.tabs.clear();
 }
 
 /// 拖动标签时标出松开后放进的窗格或拆出的那一半，底色同拖入文件的放置目标；拖到另一个窗格的
@@ -272,6 +294,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
+    if !partial {
+        toolkit::draw_page_chrome(app, frame);
+    }
     if !partial || frame.damaged(layout.plugin_panel) {
         plugin_page::draw_plugin_panel(app, frame);
     }
@@ -279,6 +304,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
         app.finish_page_frame();
     }
     draw_pane_dividers(app, frame);
+    if !partial {
+        toolkit::draw_page_overlay(app, frame);
+    }
     // 窗格增减后，变化之前的画面在新布局上淡出。
     app.draw_pane_motion(frame);
     draw_tab_drop(app, frame);
