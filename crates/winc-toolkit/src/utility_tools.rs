@@ -19,6 +19,59 @@ pub fn qrcode_svg(input: &str) -> Result<String, String> {
         .build())
 }
 
+/// 把文本编码为 PNG 二维码（`size` 最小边长，默认 1024）。
+///
+/// # Errors
+///
+/// 文本过长、尺寸非法或 PNG 编码失败时返回错误。
+pub fn qrcode_png(input: &str, size: u32) -> Result<Vec<u8>, String> {
+    if input.is_empty() {
+        return Err("input is empty".into());
+    }
+    let size = if size == 0 {
+        1024
+    } else {
+        size.clamp(64, 4096)
+    };
+    let code = qrcode::QrCode::new(input.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
+    let image = code
+        .render::<image::Luma<u8>>()
+        .min_dimensions(size, size)
+        .quiet_zone(true)
+        .build();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageLuma8(image)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|e| format!("png encode: {e}"))?;
+    Ok(bytes.into_inner())
+}
+
+/// 从图片文件扫描并解码二维码内容（支持多码换行返回）。
+///
+/// # Errors
+///
+/// 图片读取失败或未发现二维码时返回错误。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：图片路径来自本机文件对话框/拖放"
+)]
+pub fn qrcode_scan(path: &str) -> Result<String, String> {
+    let image = image::open(path.trim()).map_err(|e| format!("open image: {e}"))?;
+    let luma = image.to_luma8();
+    let mut prepared = rqrr::PreparedImage::prepare(luma);
+    let grids = prepared.detect_grids();
+    let mut texts = Vec::new();
+    for grid in grids {
+        if let Ok((_meta, content)) = grid.decode() {
+            texts.push(content);
+        }
+    }
+    if texts.is_empty() {
+        return Err("no QR code found in image".into());
+    }
+    Ok(texts.join("\n"))
+}
+
 fn parse_field(field: &str, min: u32, max: u32) -> Result<Vec<u32>, String> {
     let mut values = Vec::new();
     for part in field.split(',') {
@@ -390,5 +443,20 @@ mod tests {
         assert!(local.contains("Timezone: local"));
         assert!(cron_schedule("bad", 1, "UTC").is_err());
         assert!(cron_schedule("0 0 * * *", 1, "No/Such").is_err());
+    }
+
+    #[test]
+    fn qrcode_png_roundtrips_through_scan() {
+        let png = qrcode_png("hello qr", 256).expect("png");
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let dir = std::env::temp_dir().join(format!("winc-qr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("qr.png");
+        std::fs::write(&path, &png).expect("write");
+        let text = qrcode_scan(path.to_str().expect("path")).expect("scan");
+        assert_eq!(text, "hello qr");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(qrcode_png("", 0).is_err());
     }
 }

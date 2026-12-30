@@ -20,8 +20,10 @@ hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
 pem = "3"
 pbkdf2 = "0.12"
+pkcs8 = { version = "0.10", features = ["std"] }
 pulldown-cmark = { workspace = true, features = ["html"] }
-qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg", "image"] }
+rqrr = "0.7"
 x509-parser = "0.16"
 jmespath = "0.5"
 jsonpath-rust = "1.0"

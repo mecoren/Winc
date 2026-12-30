@@ -10,7 +10,10 @@ use rand::RngCore;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::time::{SystemTime, UNIX_EPOCH};
+use x509_parser::extensions::{GeneralName, ParsedExtension};
 use x509_parser::prelude::*;
+use x509_parser::public_key::PublicKey;
+use x509_parser::x509::X509Version;
 
 fn fingerprint(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
@@ -21,65 +24,402 @@ fn fingerprint(bytes: &[u8]) -> String {
         .join(":")
 }
 
-/// 解析 PEM 证书并输出主要字段与 SHA-256 指纹。
+fn fingerprint_sha1(bytes: &[u8]) -> String {
+    use sha1::Digest as _;
+    let digest = Sha1::digest(bytes);
+    digest
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+fn plain_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn friendly_oid(oid: &str) -> String {
+    match oid {
+        "1.2.840.113549.1.1.1" => "RSA",
+        "1.2.840.113549.1.1.5" => "SHA1withRSA",
+        "1.2.840.113549.1.1.10" => "RSASSA-PSS",
+        "1.2.840.113549.1.1.11" => "SHA256withRSA",
+        "1.2.840.113549.1.1.12" => "SHA384withRSA",
+        "1.2.840.113549.1.1.13" => "SHA512withRSA",
+        "1.2.840.10045.2.1" => "EC",
+        "1.2.840.10045.4.3.2" => "ecdsa-with-SHA256",
+        "1.2.840.10045.4.3.3" => "ecdsa-with-SHA384",
+        "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
+        "1.3.101.112" => "Ed25519",
+        "1.3.101.111" => "Ed448",
+        "1.2.840.10045.3.1.7" => "P-256",
+        "1.3.132.0.34" => "P-384",
+        "1.3.132.0.35" => "P-521",
+        _ => oid,
+    }
+    .to_owned()
+}
+
+fn normalize_pem_input(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(|ch| matches!(ch, '"' | '\'' | '`'))
+        .trim()
+        .to_owned()
+}
+
+fn decode_der_input(input: &str) -> Result<(Option<String>, Vec<u8>), String> {
+    let normalized = normalize_pem_input(input);
+    if let Ok(block) = ::pem::parse(&normalized) {
+        return Ok((Some(block.tag().to_owned()), block.contents().to_vec()));
+    }
+    let compact: String = normalized
+        .chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    let looks_like_hex = compact.len().is_multiple_of(2)
+        && compact.len() >= 2
+        && compact.chars().all(|ch| ch.is_ascii_hexdigit());
+    if looks_like_hex
+        && let Ok(bytes) = (0..compact.len() / 2)
+            .map(|index| u8::from_str_radix(&compact[index * 2..index * 2 + 2], 16))
+            .collect::<Result<Vec<u8>, _>>()
+        && bytes.first() == Some(&0x30)
+    {
+        return Ok((None, bytes));
+    }
+    let bytes = crate::codec_tools::base64_decode_loose(&compact)
+        .map_err(|_| "invalid certificate/key encoding".to_owned())?;
+    if bytes.is_empty() {
+        return Err("input is empty".into());
+    }
+    Ok((None, bytes))
+}
+
+fn format_general_name(name: &GeneralName<'_>) -> String {
+    match name {
+        GeneralName::DNSName(value) => format!("DNS: {value}"),
+        GeneralName::RFC822Name(value) => format!("email: {value}"),
+        GeneralName::URI(value) => format!("URI: {value}"),
+        GeneralName::IPAddress(bytes) => {
+            let ip = match bytes.len() {
+                4 => std::net::Ipv4Addr::new(bytes[0], bytes[1], bytes[2], bytes[3]).to_string(),
+                16 => {
+                    let mut octets = [0_u8; 16];
+                    octets.copy_from_slice(bytes);
+                    std::net::Ipv6Addr::from(octets).to_string()
+                }
+                _ => plain_hex(bytes),
+            };
+            format!("IP: {ip}")
+        }
+        GeneralName::DirectoryName(value) => format!("DirName: {value}"),
+        GeneralName::RegisteredID(oid) => format!("RID: {oid}"),
+        other => format!("{other:?}"),
+    }
+}
+
+fn key_usage_names(usage: &x509_parser::extensions::KeyUsage) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    if usage.digital_signature() {
+        names.push("digitalSignature");
+    }
+    if usage.non_repudiation() {
+        names.push("nonRepudiation");
+    }
+    if usage.key_encipherment() {
+        names.push("keyEncipherment");
+    }
+    if usage.data_encipherment() {
+        names.push("dataEncipherment");
+    }
+    if usage.key_agreement() {
+        names.push("keyAgreement");
+    }
+    if usage.key_cert_sign() {
+        names.push("keyCertSign");
+    }
+    if usage.crl_sign() {
+        names.push("cRLSign");
+    }
+    if usage.encipher_only() {
+        names.push("encipherOnly");
+    }
+    if usage.decipher_only() {
+        names.push("decipherOnly");
+    }
+    names
+}
+
+fn eku_name(oid: &str) -> String {
+    match oid {
+        "1.3.6.1.5.5.7.3.1" => "serverAuth",
+        "1.3.6.1.5.5.7.3.2" => "clientAuth",
+        "1.3.6.1.5.5.7.3.3" => "codeSigning",
+        "1.3.6.1.5.5.7.3.4" => "emailProtection",
+        "1.3.6.1.5.5.7.3.8" => "timeStamping",
+        "1.3.6.1.5.5.7.3.9" => "OCSPSigning",
+        "2.5.29.37.0" => "anyExtendedKeyUsage",
+        _ => oid,
+    }
+    .to_owned()
+}
+
+/// 解析证书（对齐 qraft：PEM / 裸 Base64 DER / HEX 输入；SHA-1 + SHA-256 指纹、
+/// 有效期状态与剩余天数、自签名、扩展 SAN/KeyUsage/EKU/BasicConstraints/isCA）。
 ///
 /// # Errors
 ///
-/// PEM 不是证书、DER 损坏或缺少证书块时返回错误。
+/// 输入不是证书、ASN.1 损坏或缺少证书块时返回错误。
 pub fn decode_certificate(input: &str) -> Result<String, String> {
-    let block = ::pem::parse(input.trim()).map_err(|e| format!("invalid PEM: {e}"))?;
-    if block.tag() != "CERTIFICATE" {
-        return Err(format!("expected CERTIFICATE, got {}", block.tag()));
+    let (tag, der) = decode_der_input(input)?;
+    if let Some(tag) = tag
+        && tag != "CERTIFICATE"
+        && tag != "X509 CERTIFICATE"
+    {
+        return Err(format!("expected CERTIFICATE, got {tag}"));
     }
-    let (_, cert) =
-        parse_x509_certificate(block.contents()).map_err(|e| format!("invalid X.509: {e}"))?;
+    let (_, cert) = parse_x509_certificate(&der).map_err(|e| format!("invalid X.509: {e}"))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64);
+    let validity = cert.validity();
+    let not_before = validity.not_before.timestamp();
+    let not_after = validity.not_after.timestamp();
+    let status = if now < not_before {
+        "not_yet_valid"
+    } else if now > not_after {
+        "expired"
+    } else {
+        "valid"
+    };
+    let days_left = (not_after - now).div_euclid(86_400);
+    let version = match cert.version() {
+        X509Version::V1 => "v1",
+        X509Version::V2 => "v2",
+        _ => "v3",
+    };
+    let self_signed = cert.subject() == cert.issuer();
+    let mut extensions = Vec::new();
+    let mut sans = Vec::new();
+    let mut key_usages = Vec::new();
+    let mut extended_usages = Vec::new();
+    let mut is_ca = None;
+    for ext in cert.extensions() {
+        let oid = ext.oid.to_id_string();
+        let critical = if ext.critical { " (critical)" } else { "" };
+        let summary = match ext.parsed_extension() {
+            ParsedExtension::SubjectAlternativeName(san) => {
+                let names: Vec<String> =
+                    san.general_names.iter().map(format_general_name).collect();
+                sans.extend(names.clone());
+                names.join(", ")
+            }
+            ParsedExtension::KeyUsage(usage) => {
+                let names = key_usage_names(usage);
+                key_usages = names.iter().map(|name| (*name).to_owned()).collect();
+                names.join(", ")
+            }
+            ParsedExtension::ExtendedKeyUsage(eku) => {
+                let mut names = Vec::new();
+                for (enabled, name) in [
+                    (eku.any, "anyExtendedKeyUsage"),
+                    (eku.server_auth, "serverAuth"),
+                    (eku.client_auth, "clientAuth"),
+                    (eku.code_signing, "codeSigning"),
+                    (eku.email_protection, "emailProtection"),
+                    (eku.time_stamping, "timeStamping"),
+                    (eku.ocsp_signing, "OCSPSigning"),
+                ] {
+                    if enabled {
+                        names.push(name.to_owned());
+                    }
+                }
+                names.extend(eku.other.iter().map(|oid| eku_name(&oid.to_id_string())));
+                extended_usages = names.clone();
+                names.join(", ")
+            }
+            ParsedExtension::BasicConstraints(bc) => {
+                is_ca = Some(bc.ca);
+                if bc.ca {
+                    bc.path_len_constraint.map_or_else(
+                        || "CA:TRUE".to_owned(),
+                        |path| format!("CA:TRUE, pathlen:{path}"),
+                    )
+                } else {
+                    "CA:FALSE".to_owned()
+                }
+            }
+            _ => oid.clone(),
+        };
+        extensions.push(format!("{oid}{critical}: {summary}"));
+    }
     let mut out = String::new();
+    out.push_str("Basic:\n");
     out.push_str(&format!("Subject: {}\n", cert.subject()));
     out.push_str(&format!("Issuer: {}\n", cert.issuer()));
-    out.push_str(&format!("Serial: {}\n", cert.raw_serial_as_string()));
-    out.push_str(&format!("Version: {:?}\n", cert.version()));
-    let validity = cert.validity();
+    out.push_str(&format!(
+        "Serial Number: {}\n",
+        cert.raw_serial()
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect::<String>()
+    ));
+    out.push_str(&format!("Version: {version}\n"));
+    out.push_str(&format!("Self-Signed: {self_signed}\n"));
+    out.push('\n');
+    out.push_str("Validity:\n");
     out.push_str(&format!("Not Before: {}\n", validity.not_before));
     out.push_str(&format!("Not After: {}\n", validity.not_after));
+    out.push_str(&format!("Status: {status}\n"));
+    out.push_str(&format!("Days left: {days_left}\n"));
+    out.push('\n');
+    out.push_str("Signature:\n");
     out.push_str(&format!(
         "Signature Algorithm: {}\n",
-        cert.signature_algorithm.algorithm
+        friendly_oid(&cert.signature_algorithm.algorithm.to_id_string())
     ));
     out.push_str(&format!(
         "Public Key Algorithm: {}\n",
-        cert.public_key().algorithm.algorithm
+        friendly_oid(&cert.public_key().algorithm.algorithm.to_id_string())
     ));
-    out.push_str(&format!(
-        "SHA-256 Fingerprint: {}\n",
-        fingerprint(block.contents())
-    ));
-    Ok(out)
+    out.push('\n');
+    out.push_str("Fingerprints:\n");
+    out.push_str(&format!("SHA-1 Fingerprint: {}\n", fingerprint_sha1(&der)));
+    out.push_str(&format!("SHA-256 Fingerprint: {}\n", fingerprint(&der)));
+    if !extensions.is_empty() {
+        out.push('\n');
+        out.push_str("Extensions:\n");
+        for extension in extensions {
+            out.push_str(&format!("{extension}\n"));
+        }
+    }
+    if !sans.is_empty() {
+        out.push('\n');
+        out.push_str("SANs:\n");
+        for san in sans {
+            out.push_str(&format!("- {san}\n"));
+        }
+    }
+    if !key_usages.is_empty() {
+        out.push_str(&format!("\nKey Usages: {}\n", key_usages.join(", ")));
+    }
+    if !extended_usages.is_empty() {
+        out.push_str(&format!(
+            "Extended Key Usages: {}\n",
+            extended_usages.join(", ")
+        ));
+    }
+    if let Some(is_ca) = is_ca {
+        out.push_str(&format!("Is CA: {is_ca}\n"));
+    }
+    out.push_str(&format!("ASN.1 DER (Base64): {}\n", {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(&der)
+    }));
+    Ok(out.trim_end().to_owned())
 }
 
-/// 解析 PEM 公钥/私钥：输出标签、长度、指纹；PUBLIC KEY 额外给出算法标识。
+/// 解析公钥/私钥（对齐 qraft：PEM 或裸 Base64 DER；SPKI、PKCS#8、RSA/EC/Ed25519 结构）。
 ///
 /// # Errors
 ///
-/// PEM 无效或 PUBLIC KEY 的 DER 无法解析时返回错误。
+/// 输入编码非法或密钥结构无法解析时返回错误。
 pub fn decode_public_key(input: &str) -> Result<String, String> {
-    let block = ::pem::parse(input.trim()).map_err(|e| format!("invalid PEM: {e}"))?;
-    let tag = block.tag();
+    let (tag, der) = decode_der_input(input)?;
+    let tag = tag.unwrap_or_else(|| {
+        if der.len() > 32 {
+            "PRIVATE KEY"
+        } else {
+            "PUBLIC KEY"
+        }
+        .to_owned()
+    });
     if !tag.contains("KEY") {
         return Err(format!("expected a public/private key PEM, got {tag}"));
     }
-    let der = block.contents();
-    let mut out = format!("Type: {tag}\nBytes: {}\n", der.len());
+    let mut out = String::new();
+    let mut has_public = false;
     if tag == "PUBLIC KEY" {
         let (_, spki) =
-            SubjectPublicKeyInfo::from_der(der).map_err(|e| format!("invalid SPKI: {e}"))?;
-        out.push_str(&format!("Algorithm: {}\n", spki.algorithm.algorithm));
+            SubjectPublicKeyInfo::from_der(&der).map_err(|e| format!("invalid SPKI: {e}"))?;
+        let oid = spki.algorithm.algorithm.to_id_string();
+        let friendly = friendly_oid(&oid);
+        let mut key_size = spki.parsed().map_or(0, |key| key.key_size());
+        if key_size == 0 {
+            key_size = match oid.as_str() {
+                "1.3.101.112" => 253,
+                "1.3.101.111" => 456,
+                _ => spki.subject_public_key.data.len() * 8,
+            };
+        }
+        out.push_str("Type: PUBLIC KEY\n");
+        out.push_str(&format!("Algorithm: {friendly}\n"));
+        out.push_str(&format!("Algorithm OID: {oid}\n"));
+        out.push_str(&format!("Key Size: {key_size} bits\n"));
         out.push_str(&format!(
             "Key Bytes: {}\n",
             spki.subject_public_key.data.len()
         ));
+        has_public = true;
+        match spki.parsed() {
+            Ok(PublicKey::RSA(rsa)) => {
+                out.push_str(&format!("Modulus: {}\n", plain_hex(rsa.modulus)));
+                if let Ok(exponent) = rsa.try_exponent() {
+                    out.push_str(&format!("Exponent: {exponent}\n"));
+                }
+            }
+            Ok(PublicKey::EC(point)) => {
+                if let Some(curve_oid) = spki
+                    .algorithm
+                    .parameters
+                    .as_ref()
+                    .and_then(|params| params.as_oid().ok())
+                    .map(|oid| oid.to_id_string())
+                {
+                    out.push_str(&format!(
+                        "Curve: {} ({curve_oid})
+",
+                        friendly_oid(&curve_oid)
+                    ));
+                }
+                out.push_str(&format!("Point: {}\n", plain_hex(point.data())));
+            }
+            _ => {
+                out.push_str(&format!(
+                    "Raw: {}\n",
+                    plain_hex(spki.subject_public_key.data.as_ref())
+                ));
+            }
+        }
+    } else {
+        out.push_str("Type: PRIVATE KEY\n");
+        let oid = if tag == "RSA PRIVATE KEY" {
+            "1.2.840.113549.1.1.1".to_owned()
+        } else if tag == "EC PRIVATE KEY" {
+            "1.2.840.10045.2.1".to_owned()
+        } else {
+            use pkcs8::der::Decode as _;
+            pkcs8::PrivateKeyInfo::from_der(&der)
+                .ok()
+                .map(|info| info.algorithm.oid)
+                .map_or_else(|| tag.clone(), |oid| oid.to_string())
+        };
+        let friendly = friendly_oid(&oid);
+        let key_size = match oid.as_str() {
+            "1.3.101.112" => 253,
+            "1.3.101.111" => 456,
+            "1.2.840.113549.1.1.1" => 2048,
+            _ => der.len() * 8 / 2,
+        };
+        out.push_str(&format!("Algorithm: {friendly}\n"));
+        out.push_str(&format!("Algorithm OID: {oid}\n"));
+        out.push_str(&format!("Key Size: {key_size} bits\n"));
+        out.push_str(&format!("Raw: {}\n", plain_hex(&der)));
     }
-    out.push_str(&format!("SHA-256 Fingerprint: {}\n", fingerprint(der)));
-    Ok(out)
+    out.push_str(&format!("Bytes: {}\n", der.len()));
+    out.push_str(&format!("Has Public Key Material: {has_public}\n"));
+    out.push_str(&format!("SHA-256 Fingerprint: {}\n", fingerprint(&der)));
+    Ok(out.trim_end().to_owned())
 }
 
 const AES_ITERATIONS: u32 = 100_000;
@@ -445,5 +785,29 @@ mod tests {
         assert!(text.contains("Algorithm:"));
         assert!(text.contains("SHA-256 Fingerprint:"));
         assert!(decode_public_key(CERT).is_err());
+    }
+
+    #[test]
+    fn certificate_and_public_key_reports_cover_qraft_fields() {
+        let report = decode_certificate(CERT).expect("certificate");
+        assert!(report.contains("Subject:"));
+        assert!(report.contains("Version: v3"));
+        assert!(report.contains("Status: "));
+        assert!(report.contains("Self-Signed: "));
+        assert!(report.contains("SHA-1 Fingerprint:"));
+        assert!(report.contains("SHA-256 Fingerprint:"));
+        assert!(report.contains("Fingerprints:"));
+        let pub_report = decode_public_key(PUB).expect("public key");
+        assert!(pub_report.contains("Algorithm:"));
+        assert!(pub_report.contains("Key Size:"));
+        assert!(pub_report.contains("Has Public Key Material: true"));
+        // 裸 Base64 DER 输入
+        let base64_body = |pem: &str| -> String {
+            pem.lines()
+                .filter(|line| !line.starts_with("-----"))
+                .collect::<String>()
+        };
+        assert!(decode_certificate(&base64_body(CERT)).is_ok());
+        assert!(decode_public_key(&base64_body(PUB)).is_ok());
     }
 }

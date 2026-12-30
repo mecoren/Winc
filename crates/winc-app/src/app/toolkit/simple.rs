@@ -122,6 +122,8 @@ pub(crate) fn auto_run(tool_id: &str) -> bool {
         "gzip_codec"
             | "html_codec"
             | "jwt_parser"
+            | "certificate_decoder"
+            | "public_key_decoder"
             | "basic_auth_generator"
             | "hmac_generator"
             | "sql_formatter"
@@ -301,7 +303,12 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
         },
         "qrcode_tool" => SimpleExtras {
             toggles: &[],
-            pick: None,
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+                auto_run: true,
+            }),
             save: Some("qrcode.svg"),
         },
         "markdown_editor" => SimpleExtras {
@@ -437,7 +444,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "json_csv_converter" => Some(&JSON_CSV),
         "json_array_table" => Some(&JSON_TABLE),
         "duplicate_detector" => Some(&DUPLICATE),
-        "qrcode_tool" => Some(&PLAIN),
+        "qrcode_tool" => Some(&QRCODE),
         "cron_parser" => Some(&CRON),
         "folder_analyzer" => Some(&PATH),
         "image_metadata" => Some(&PATH),
@@ -1820,6 +1827,29 @@ const COLOR: SimpleSpec = SimpleSpec {
     fields: &[],
 };
 
+const QRCODE: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "生成",
+                en: "Generate",
+            },
+            Localized {
+                zh: "扫描",
+                en: "Scan",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "二维码图片路径",
+            en: "QR image path",
+        },
+        default: "",
+    }],
+};
+
 const IPV4_SUBNET: SimpleSpec = SimpleSpec {
     options: &[],
     fields: &[SimpleField {
@@ -2231,7 +2261,13 @@ pub(crate) fn run(
                 ))
             }
         }
-        "qrcode_tool" => winc_toolkit::utility_tools::qrcode_svg(input),
+        "qrcode_tool" => {
+            if choices[0] == 1 {
+                winc_toolkit::utility_tools::qrcode_scan(&fields[0])
+            } else {
+                winc_toolkit::utility_tools::qrcode_svg(input)
+            }
+        }
         "cron_parser" => {
             let raw = input.trim();
             let expression = if raw.is_empty() { "0 0 * * *" } else { raw };

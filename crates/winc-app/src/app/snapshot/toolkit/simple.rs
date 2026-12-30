@@ -600,3 +600,19 @@ fn aligned_formatter_converter_and_text_options() {
     assert!(cron.contains("Next:"));
     assert!(cron.contains("Previous:"));
 }
+
+#[test]
+fn qrcode_tool_scans_image_through_pick() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("qr.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("scan me", 256).expect("png");
+    std::fs::write(&path, png).expect("write png");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.toolkit_file_opened(&path);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "scan me");
+}
