@@ -201,6 +201,53 @@ Warnings: {}",
     Ok(out)
 }
 
+/// 将动画 GIF 重新采样为 GIF（读取首轮帧，按宽度等比缩放；视频容器需先转为 GIF）。
+///
+/// # Errors
+///
+/// 文件无法读取、不是 GIF 或编码失败时返回错误。
+pub fn video_to_gif(path: &str, width: Option<u32>) -> Result<String, String> {
+    use image::AnimationDecoder;
+    use image::codecs::gif::{GifDecoder, GifEncoder};
+    let source = Path::new(path.trim());
+    let file = std::fs::File::open(source).map_err(|e| format!("open: {e}"))?;
+    let decoder = GifDecoder::new(std::io::BufReader::new(file)).map_err(|_| {
+        "unsupported video container; only animated GIF is supported locally".to_owned()
+    })?;
+    let frames = decoder
+        .into_frames()
+        .collect_frames()
+        .map_err(|e| format!("decode: {e}"))?;
+    if frames.is_empty() {
+        return Err("no frames".into());
+    }
+    let dest = output_for(source, "-output", "gif");
+    let out = std::fs::File::create(&dest).map_err(|e| format!("create: {e}"))?;
+    let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(out), 10);
+    let mut count = 0_usize;
+    for frame in frames {
+        let (num, den) = frame.delay().numer_denom_ms();
+        let mut image = image::DynamicImage::ImageRgba8(frame.into_buffer());
+        if let Some(width) = width.filter(|width| *width > 0) {
+            let height = (u64::from(image.height()) * u64::from(width)
+                / u64::from(image.width().max(1)))
+            .max(1) as u32;
+            image = image.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
+        }
+        let rgba = image.to_rgba8();
+        let delay = image::Delay::from_numer_denom_ms(num.max(10), den.max(1));
+        encoder
+            .encode_frame(image::Frame::from_parts(rgba, 0, 0, delay))
+            .map_err(|e| format!("encode: {e}"))?;
+        count += 1;
+    }
+    Ok(format!(
+        "Saved: {}
+Frames: {count}",
+        dest.display()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +279,32 @@ mod tests {
         let invalid = xml_xsd_validate("<qty>0</qty>", schema).expect("invalid");
         assert!(invalid.contains("is invalid"));
         assert!(xml_xsd_validate("<qty>", schema).is_err());
+    }
+
+    #[test]
+    fn video_to_gif_reencodes_animated_gif() {
+        use image::codecs::gif::GifEncoder;
+        let dir = std::env::temp_dir().join(format!("winc-gif-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("in.gif");
+        let mut encoder = GifEncoder::new(std::io::BufWriter::new(
+            std::fs::File::create(&source).expect("create"),
+        ));
+        encoder
+            .set_repeat(image::codecs::gif::Repeat::Infinite)
+            .expect("repeat");
+        for color in [[255_u8, 0, 0, 255], [0, 255, 0, 255]] {
+            let image = image::RgbaImage::from_pixel(4, 2, image::Rgba(color));
+            let frame =
+                image::Frame::from_parts(image, 0, 0, image::Delay::from_numer_denom_ms(100, 1));
+            encoder.encode_frame(frame).expect("frame");
+        }
+        drop(encoder);
+        let report = video_to_gif(source.to_str().expect("path"), Some(2)).expect("convert");
+        assert!(report.contains("Frames: 2"));
+        assert!(report.contains("-output.gif"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

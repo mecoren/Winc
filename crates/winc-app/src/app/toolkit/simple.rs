@@ -99,6 +99,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "pdf_editor" => Some(&PATH),
         "office_editor" => Some(&PATH),
         "xml_xsd_tester" => Some(&XSD),
+        "video_to_gif" => Some(&VIDEO),
         _ => None,
     }
 }
@@ -106,6 +107,26 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
 const PLAIN: SimpleSpec = SimpleSpec {
     options: &[],
     fields: &[],
+};
+
+const VIDEO: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "GIF 路径",
+                en: "GIF path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "输出宽度",
+                en: "Output width",
+            },
+            default: "",
+        },
+    ],
 };
 
 const XSD: SimpleSpec = SimpleSpec {
@@ -832,6 +853,10 @@ pub(crate) fn run(
         }
         "pdf_editor" => pdf_view(&fields[0]),
         "office_editor" => office_view(&fields[0]),
+        "video_to_gif" => {
+            let width = fields[1].trim().parse::<u32>().ok();
+            winc_toolkit::extra_tools::video_to_gif(&fields[0], width)
+        }
         "xml_xsd_tester" => {
             #[allow(
                 clippy::disallowed_methods,
