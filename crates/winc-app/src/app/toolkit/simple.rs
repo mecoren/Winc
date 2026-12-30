@@ -89,6 +89,8 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "duplicate_detector" => Some(&DUPLICATE),
         "qrcode_tool" => Some(&PLAIN),
         "cron_parser" => Some(&PLAIN),
+        "folder_analyzer" => Some(&PATH),
+        "image_metadata" => Some(&PATH),
         _ => None,
     }
 }
@@ -96,6 +98,17 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
 const PLAIN: SimpleSpec = SimpleSpec {
     options: &[],
     fields: &[],
+};
+
+const PATH: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "文件或文件夹路径",
+            en: "File or folder path",
+        },
+        default: "",
+    }],
 };
 
 const GZIP: SimpleSpec = SimpleSpec {
@@ -715,6 +728,8 @@ pub(crate) fn run(
         )),
         "qrcode_tool" => winc_toolkit::utility_tools::qrcode_svg(input),
         "cron_parser" => winc_toolkit::utility_tools::cron_next(input, 5),
+        "folder_analyzer" => winc_toolkit::file_tools::folder_analyze(&fields[0]),
+        "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {

@@ -9,6 +9,7 @@ pub mod codec_tools;
 pub mod compare;
 pub mod converter_tools;
 pub mod crypto_tools;
+pub mod file_tools;
 pub mod formatter_tools;
 pub mod fuzzy;
 pub mod generator_tools;
