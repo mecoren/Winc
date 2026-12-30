@@ -179,6 +179,12 @@ pub(crate) enum ToolkitHit {
     SimpleOption(usize, usize),
     /// 通用工具页的单行文本选项。
     SimpleField(usize),
+    /// 通用工具页的开关选项。
+    SimpleToggle(usize),
+    /// 通用工具页：选择输入文件 / 文件夹。
+    SimplePick,
+    /// 通用工具页：导出输出文件。
+    SimpleSave,
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -630,7 +636,14 @@ impl App {
             }
             ToolId::TextCompare => Some(l.top_bar.bottom()),
             ToolId::Base64Codec => Some(l.top_bar.y + BASE64_CONFIG_H),
-            ToolId::Generic(_) => Some(l.top_bar.bottom() + TOOL_HEADER_H),
+            ToolId::Generic(id) => {
+                let config = simple::config_h(id);
+                if config > 0.0 {
+                    Some(l.top_bar.y + config)
+                } else {
+                    Some(l.top_bar.bottom() + TOOL_HEADER_H)
+                }
+            }
         }
     }
 
@@ -656,7 +669,14 @@ impl App {
             Some(ToolId::Base64Codec) => {
                 (BASE64_CONFIG_H + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
             }
-            Some(ToolId::Generic(_)) => TOOL_HEADER_H,
+            Some(ToolId::Generic(id)) => {
+                let config = simple::config_h(id);
+                if config > 0.0 {
+                    (config + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
+                } else {
+                    TOOL_HEADER_H
+                }
+            }
         }
     }
 
@@ -980,8 +1000,11 @@ impl App {
             }
             ToolkitHit::JsonClipboardFill => self.json_clipboard_accept(),
             ToolkitHit::JsonClipboardDismiss => self.json_clipboard_dismiss(),
-            ToolkitHit::SimpleOption(option, value) => self.simple_pick(option, value),
+            ToolkitHit::SimpleOption(option, value) => self.simple_choose_option(option, value),
             ToolkitHit::SimpleField(index) => self.set_focus(Focus::ToolkitOption(index)),
+            ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
+            ToolkitHit::SimplePick => self.simple_pick_file(),
+            ToolkitHit::SimpleSave => self.simple_save_file(),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);

@@ -260,3 +260,42 @@ fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
     assert!(out.contains("+ c"));
     assert!(out.contains("= b"));
 }
+
+#[test]
+fn generic_tool_config_panel_pick_and_save() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    std::fs::write(dir.path().join("a.txt"), "hello world\nsecond line\n").expect("写文件");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "folder_analyzer");
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimplePick),
+        "文件夹分析器应显示选择文件夹按钮"
+    );
+    app.toolkit_file_opened(dir.path());
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit.simple.fields[0].text(),
+        dir.path().to_string_lossy(),
+        "选中的路径应写入字段"
+    );
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Files:"));
+
+    let save = dir.path().join("analysis.txt");
+    app.toolkit_file_saved(&save);
+    assert!(
+        std::fs::read_to_string(&save)
+            .expect("读取保存文件")
+            .contains("Files:")
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleSave),
+        "二维码工具应显示保存结果按钮"
+    );
+}

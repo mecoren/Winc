@@ -211,3 +211,7 @@ tools-json-tree-inferred-date = 日期
 tools-json-clipboard-fill = 检测到剪贴板中的 JSON，是否填入当前文档？
 tools-json-clipboard-fill-ok = 填入
 tools-json-clipboard-dismiss = 忽略剪贴板建议
+
+tools-save-result = 保存结果
+tools-pick-file = 选择文件
+tools-pick-folder = 选择文件夹

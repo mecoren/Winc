@@ -21,10 +21,199 @@ pub(crate) struct SimpleField {
 
 /// 一个通用工具的配置。
 pub(crate) struct SimpleSpec {
-    /// 顶部最多两个分段选择选项。
+    /// 顶部的分段选择选项。
     pub options: &'static [SimpleOption],
-    /// 顶部最多两个单行文本输入。
+    /// 顶部的单行文本输入。
     pub fields: &'static [SimpleField],
+}
+
+/// 一个开关选项。
+pub(crate) struct SimpleToggle {
+    /// 开关文字。
+    pub label: Localized,
+    /// 默认是否开启。
+    pub default: bool,
+}
+
+/// 一个原生文件选择按钮的配置。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SimplePick {
+    /// 是否选择文件夹（否则选择文件）。
+    pub folder: bool,
+    /// 选中路径写入的字段下标。
+    pub field: usize,
+    /// 允许的扩展名；空时不筛选。
+    pub extensions: &'static [&'static str],
+    /// 选中后是否立即执行。
+    pub auto_run: bool,
+}
+
+/// 通用工具页的附加配置：开关、文件选择与导出。
+#[derive(Clone, Copy)]
+pub(crate) struct SimpleExtras {
+    /// 顶部的开关选项。
+    pub toggles: &'static [SimpleToggle],
+    /// 原生文件 / 文件夹选择按钮。
+    pub pick: Option<SimplePick>,
+    /// 输出结果的默认保存文件名；为 `None` 时不显示导出按钮。
+    pub save: Option<&'static str>,
+}
+
+/// 空的附加配置。
+const NO_EXTRAS: SimpleExtras = SimpleExtras {
+    toggles: &[],
+    pick: None,
+    save: None,
+};
+
+/// 通用工具配置面板的一行高度（逻辑像素）。
+pub(crate) const SIMPLE_ROW_H: f32 = 30.0;
+/// 通用工具配置面板的上下留白（逻辑像素）。
+pub(crate) const SIMPLE_PAD_Y: f32 = 8.0;
+
+/// 返回工具配置面板的行数（分段选项 / 开关 / 选择按钮一行，单行输入一行）。
+pub(crate) fn config_rows(tool_id: &str) -> usize {
+    let Some(spec) = spec(tool_id) else {
+        return 0;
+    };
+    let extras = extras(tool_id);
+    let first = !spec.options.is_empty() || !extras.toggles.is_empty() || extras.pick.is_some();
+    let second = !spec.fields.is_empty();
+    usize::from(first) + usize::from(second)
+}
+
+/// 返回工具配置面板的高度（逻辑像素）；没有配置控件时为 `0`。
+pub(crate) fn config_h(tool_id: &str) -> f32 {
+    let rows = config_rows(tool_id);
+    if rows == 0 {
+        0.0
+    } else {
+        rows as f32 * SIMPLE_ROW_H + SIMPLE_PAD_Y * 2.0
+    }
+}
+
+/// 返回工具的附加配置；没有时返回空配置。
+pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
+    match tool_id {
+        "folder_analyzer" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: true,
+                field: 0,
+                extensions: &[],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "image_metadata" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["png", "jpg", "jpeg", "gif", "bmp", "webp"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "image_converter" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "png_compressor" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["png"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "color_blindness_simulator" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "pdf_editor" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["pdf"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "office_editor" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &[
+                    "docx", "docm", "dotx", "xlsx", "xlsm", "pptx", "pptm", "doc", "xls", "ppt",
+                ],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "video_to_gif" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["mp4", "webm", "mov", "mkv", "avi", "gif"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "xml_xsd_tester" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &["xsd"],
+                auto_run: true,
+            }),
+            save: None,
+        },
+        "qrcode_tool" => SimpleExtras {
+            toggles: &[],
+            pick: None,
+            save: Some("qrcode.svg"),
+        },
+        "markdown_editor" => SimpleExtras {
+            toggles: &[],
+            pick: None,
+            save: Some("output.html"),
+        },
+        "xml_formatter" => SimpleExtras {
+            toggles: &[],
+            pick: None,
+            save: Some("output.xml"),
+        },
+        "yaml_formatter" => SimpleExtras {
+            toggles: &[],
+            pick: None,
+            save: Some("output.yaml"),
+        },
+        "toml_formatter" => SimpleExtras {
+            toggles: &[],
+            pick: None,
+            save: Some("output.toml"),
+        },
+        _ => NO_EXTRAS,
+    }
 }
 
 /// 通用工具页的当前状态。
@@ -32,25 +221,31 @@ pub(crate) struct SimpleSpec {
 pub(crate) struct SimpleToolState {
     /// 当前显示的工具标识。
     pub tool: Option<&'static str>,
-    /// 两个分段选项的选中下标。
-    pub choices: [usize; 2],
-    /// 两个单行文本输入。
-    pub fields: [TextField; 2],
+    /// 分段选项的选中下标。
+    pub choices: [usize; 4],
+    /// 单行文本输入。
+    pub fields: [TextField; 4],
+    /// 开关状态。
+    pub toggles: [bool; 4],
 }
 
 impl SimpleToolState {
     /// 重置指定工具的选项为默认值。
     fn reset(&mut self, tool: &'static str) {
         self.tool = Some(tool);
-        self.choices = [0, 0];
-        self.fields = [TextField::default(), TextField::default()];
+        self.choices = [0; 4];
+        self.fields = std::array::from_fn(|_| TextField::default());
+        self.toggles = [false; 4];
         if let Some(spec) = spec(tool) {
-            for (index, option) in spec.options.iter().take(2).enumerate() {
+            for (index, option) in spec.options.iter().take(4).enumerate() {
                 self.choices[index] = option.default;
             }
-            for (index, field) in spec.fields.iter().take(2).enumerate() {
+            for (index, field) in spec.fields.iter().take(4).enumerate() {
                 self.fields[index].set_text(field.default);
             }
+        }
+        for (index, toggle) in extras(tool).toggles.iter().take(4).enumerate() {
+            self.toggles[index] = toggle.default;
         }
     }
 }
@@ -768,9 +963,11 @@ const COLOR_BLIND: SimpleSpec = SimpleSpec {
 pub(crate) fn run(
     tool_id: &str,
     input: &str,
-    choices: &[usize; 2],
-    fields: &[String; 2],
+    choices: &[usize; 4],
+    fields: &[String; 4],
+    toggles: &[bool; 4],
 ) -> Result<String, String> {
+    let _ = toggles;
     match tool_id {
         "gzip_codec" => match choices[0] {
             0 => winc_toolkit::codec_tools::gzip_encode_text(input),
@@ -953,11 +1150,10 @@ impl App {
         };
         let started = Instant::now();
         let choices = self.toolkit.simple.choices;
-        let fields = [
-            self.toolkit.simple.fields[0].text().to_owned(),
-            self.toolkit.simple.fields[1].text().to_owned(),
-        ];
-        match run(id, &input, &choices, &fields) {
+        let fields =
+            std::array::from_fn(|index| self.toolkit.simple.fields[index].text().to_owned());
+        let toggles = self.toolkit.simple.toggles;
+        match run(id, &input, &choices, &fields, &toggles) {
             Ok(output) => {
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
@@ -984,9 +1180,49 @@ impl App {
     }
 
     /// 选择通用工具的分段选项。
-    pub(super) fn simple_pick(&mut self, option: usize, value: usize) {
-        if option < 2 {
+    pub(super) fn simple_choose_option(&mut self, option: usize, value: usize) {
+        if option < 4 {
             self.toolkit.simple.choices[option] = value;
         }
+    }
+
+    /// 切换通用工具的开关。
+    pub(super) fn simple_toggle(&mut self, index: usize) {
+        if index < 4 {
+            self.toolkit.simple.toggles[index] = !self.toolkit.simple.toggles[index];
+        }
+    }
+
+    /// 弹出原生文件 / 文件夹对话框，把选中的路径写入配置字段。
+    pub(super) fn simple_pick_file(&mut self) {
+        let Some(ToolId::Generic(id)) = self.toolkit.active else {
+            return;
+        };
+        let Some(pick) = extras(id).pick else {
+            return;
+        };
+        if pick.folder {
+            self.pick(crate::app::Pick::ToolkitOpenFolder);
+        } else {
+            let extensions: Vec<String> = pick
+                .extensions
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect();
+            self.pick(crate::app::Pick::ToolkitOpen {
+                extensions: extensions.into_boxed_slice(),
+            });
+        }
+    }
+
+    /// 弹出另存为对话框，导出通用工具当前输出文档的文本。
+    pub(super) fn simple_save_file(&mut self) {
+        let Some(ToolId::Generic(id)) = self.toolkit.active else {
+            return;
+        };
+        let Some(name) = extras(id).save else {
+            return;
+        };
+        self.pick(crate::app::Pick::ToolkitSave { name: name.into() });
     }
 }

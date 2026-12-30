@@ -93,6 +93,8 @@ pub enum Pick {
         /// 允许的扩展名列表；空时不筛选。
         extensions: Box<[String]>,
     },
+    /// 开发者工具箱选择文件夹（文件夹分析器）。
+    ToolkitOpenFolder,
     /// 开发者工具箱选择二进制解码结果的保存位置。
     ToolkitSave {
         /// 默认文件名。
@@ -132,6 +134,7 @@ impl Pick {
             | Pick::WorktreeFolder
             | Pick::AddFolder
             | Pick::Download(_)
+            | Pick::ToolkitOpenFolder
             | Pick::PluginInputFolder { .. } => PickMode::OpenFolder,
             Pick::SaveAs(_)
             | Pick::SaveProject
@@ -178,6 +181,7 @@ impl Pick {
             Pick::PluginInputFolder { .. } => t!("settings-plugin-input-choose-folder"),
             Pick::PluginInputSaveFile { .. } => t!("settings-plugin-input-save-file"),
             Pick::ToolkitOpen { .. } => t!("cmd-open-file"),
+            Pick::ToolkitOpenFolder => t!("cmd-open-folder"),
             Pick::ToolkitSave { .. } => t!("cmd-save-as"),
         }
     }
@@ -253,6 +257,7 @@ impl App {
             Pick::PluginInputSaveFile { dir, name, .. } => (name.to_string(), dir.clone()),
             Pick::ToolkitSave { name } => (name.to_string(), None),
             Pick::ToolkitOpen { .. }
+            | Pick::ToolkitOpenFolder
             | Pick::Open
             | Pick::OpenFolder
             | Pick::WslFolder(_)
@@ -481,6 +486,7 @@ impl App {
             | Pick::PluginInputFolder { .. }
             | Pick::PluginInputSaveFile { .. }
             | Pick::ToolkitOpen { .. }
+            | Pick::ToolkitOpenFolder
             | Pick::ToolkitSave { .. } => None,
         };
 
@@ -519,7 +525,7 @@ impl App {
                 PickField::Input(index) => self.plugin_input_picked(index, path),
                 PickField::Setting(setting) => self.plugin_setting_picked(*setting, path),
             },
-            Pick::ToolkitOpen { .. } => self.toolkit_file_opened(&path),
+            Pick::ToolkitOpen { .. } | Pick::ToolkitOpenFolder => self.toolkit_file_opened(&path),
             Pick::ToolkitSave { .. } => self.toolkit_file_saved(&path),
             Pick::SaveAs(id) => {
                 if self.editable_page(id) {

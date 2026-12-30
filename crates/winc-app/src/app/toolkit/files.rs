@@ -47,16 +47,47 @@ impl App {
                     self.request_redraw();
                 }
             },
+            Some(ToolId::Generic(id)) => {
+                let Some(pick) = super::simple::extras(id).pick else {
+                    return;
+                };
+                let value = path.to_string_lossy();
+                self.toolkit.simple.fields[pick.field].set_text(&value);
+                self.toolkit.message = None;
+                if pick.auto_run {
+                    self.simple_run();
+                }
+                self.request_redraw();
+            }
             _ => {}
         }
     }
 
-    /// 另存为完成：把补丁或 Base64 解码得到的二进制数据写入文件。
+    /// 另存为完成：把补丁、Base64 二进制或通用工具输出写入文件。
     #[allow(
         clippy::disallowed_methods,
         reason = "只访问本机：工具箱的保存路径来自本机文件对话框"
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
+        if let Some(ToolId::Generic(_)) = self.toolkit.active {
+            let Some(text) = self.toolkit.generic.output.and_then(|id| self.doc_text(id)) else {
+                return;
+            };
+            match winc_config::files::write_private(path, text) {
+                Ok(()) => {
+                    let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                    self.flash(text.clone());
+                    self.toolkit.message = Some(ToolMessage { text, error: false });
+                }
+                Err(error) => {
+                    let prefix = t!("tools-base64-save-failed");
+                    self.flash(format!("{prefix}{error}"));
+                    self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                }
+            }
+            self.request_redraw();
+            return;
+        }
         if self.toolkit.active == Some(ToolId::TextCompare)
             && let Some(patch) = self.toolkit.compare_patch.take()
         {

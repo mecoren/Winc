@@ -260,6 +260,34 @@ impl App {
             }
             return true;
         }
+        if let Some(ToolId::Generic(id)) = self.toolkit_page() {
+            let extras = super::simple::extras(id);
+            if extras.pick.is_none()
+                || self.layout.editor.w <= 0.0
+                || !self.layout.editor.contains(x, y)
+            {
+                return false;
+            }
+            // XML / XSD 测试器：拖入 XML 读入输入文档，拖入 XSD 走路径字段。
+            if id == "xml_xsd_tester"
+                && path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+            {
+                if let Ok(text) = read_toolkit_text(path) {
+                    if let Some(input) = self.toolkit.generic.input {
+                        self.doc_replace(input, &text);
+                    }
+                    self.simple_run();
+                    self.request_redraw();
+                    return true;
+                }
+                return false;
+            }
+            self.toolkit_file_opened(path);
+            return true;
+        }
         if self.toolkit_page() != Some(ToolId::Base64Codec) || !self.base64_is_file_encode() {
             return false;
         }

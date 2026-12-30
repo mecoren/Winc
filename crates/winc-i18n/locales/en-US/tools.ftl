@@ -211,3 +211,7 @@ tools-json-tree-inferred-date = Date
 tools-json-clipboard-fill = JSON detected in the clipboard. Fill the current document?
 tools-json-clipboard-fill-ok = Fill
 tools-json-clipboard-dismiss = Ignore clipboard suggestion
+
+tools-save-result = Save Result
+tools-pick-file = Choose File
+tools-pick-folder = Choose Folder

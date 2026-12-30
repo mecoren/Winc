@@ -1,15 +1,28 @@
-//! 通用纯文本工具页：输入/输出标题、分段选项与执行/复制动作。
+//! 通用纯文本工具页：配置面板（分段 / 开关 / 输入 / 文件选择）与输入/输出头部。
 
 use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::TOOL_HEADER_H;
-use crate::app::toolkit::simple::spec;
+use crate::app::toolkit::simple::{SIMPLE_PAD_Y, SIMPLE_ROW_H, config_h, extras, spec};
 use winc_i18n::Locale;
+use winc_theme::RADIUS_ROW;
 
-/// 绘制通用工具页的头部行。
+/// 绘制通用工具页的配置面板与头部行。
 pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
-    let l = &app.layout;
-    let strip = Rect::new(l.top_bar.x, l.top_bar.bottom(), l.top_bar.w, TOOL_HEADER_H);
+    let l = app.layout;
+    let tool = app.toolkit_page().map_or("", ToolId::id);
+    let config = config_h(tool);
+    let strip = if config > 0.0 {
+        draw_simple_config(app, frame, tool, config);
+        Rect::new(
+            l.top_bar.x,
+            l.top_bar.y + config,
+            l.top_bar.w,
+            TOOL_HEADER_H,
+        )
+    } else {
+        Rect::new(l.top_bar.x, l.top_bar.bottom(), l.top_bar.w, TOOL_HEADER_H)
+    };
     draw_chrome_strip(app, frame, strip);
     let mid = pane_mid(app);
     let left = Rect::new(strip.x, strip.y, (mid - strip.x).max(0.0), strip.h);
@@ -17,12 +30,46 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     draw_header_title(app, frame, left, t!("tools-input"));
     draw_header_title(app, frame, right, t!("tools-output"));
 
-    let tool = app.toolkit_page().map_or("", ToolId::id);
-    if let Some(spec) = spec(tool) {
-        let english = winc_i18n::locale() == Locale::EnUs;
-        let mut x = left.x + 58.0;
-        let y = left.y + (left.h - 1.0 - SEGMENT_H) / 2.0;
-        for (option_index, option) in spec.options.iter().take(2).enumerate() {
+    let mut actions = vec![
+        HeaderAction::new(t!("tools-execute"), icons::sparkle, Some(ToolkitHit::Run)),
+        HeaderAction::new(t!("tools-copy-text"), icons::copy, Some(ToolkitHit::Copy)),
+    ];
+    if extras(tool).save.is_some() {
+        actions.push(HeaderAction::new(
+            t!("tools-save-result"),
+            icons::download,
+            Some(ToolkitHit::SimpleSave),
+        ));
+    }
+    draw_header_actions_right(app, frame, right, &actions);
+}
+
+/// 绘制通用工具的配置面板。
+fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: f32) {
+    let l = app.layout;
+    let area = Rect::new(l.top_bar.x, l.top_bar.y, l.top_bar.w, height);
+    {
+        let p = &*app.palette;
+        frame.rect(area, p.editor_bg);
+        frame.rect(
+            Rect::new(area.x, area.bottom() - 1.0, area.w, 1.0),
+            p.border,
+        );
+    }
+    let label_x = (l.top_bar.x + 20.0).max(l.sidebar_button.right() + 10.0);
+    let max_x = (area.right() - 12.0).max(label_x);
+    let english = winc_i18n::locale() == Locale::EnUs;
+    let mut y = area.y + SIMPLE_PAD_Y;
+
+    let Some(spec) = spec(tool) else {
+        return;
+    };
+    let extras = extras(tool);
+
+    // 第一行：分段选项、开关与文件选择按钮。
+    if !spec.options.is_empty() || !extras.toggles.is_empty() || extras.pick.is_some() {
+        let mut x = label_x;
+        for (option_index, option) in spec.options.iter().enumerate() {
             let selected = app.toolkit.simple.choices[option_index];
             let labels: Vec<(&str, bool, ToolkitHit)> = option
                 .labels
@@ -36,19 +83,63 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
                     )
                 })
                 .collect();
-            let width = draw_segments_at(app, frame, x, y, &labels, left);
-            x += width + 10.0;
-            if x >= left.right() - 20.0 {
+            let (_, width) = segment_metrics(app, frame, &labels);
+            if x + width > max_x {
                 break;
+            }
+            let used = draw_segments_at(
+                app,
+                frame,
+                x,
+                y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
+                &labels,
+                area,
+            );
+            x += used + 12.0;
+        }
+        for (index, toggle) in extras.toggles.iter().enumerate() {
+            let label = toggle.label.text(english);
+            let width =
+                frame.measure(Font::ui(app.fonts.ui_small), label) + 8.0 + SETTINGS_SWITCH_W;
+            if x + width > max_x {
+                break;
+            }
+            let used = draw_switch_option(
+                app,
+                frame,
+                (x, y + (SIMPLE_ROW_H - 26.0) / 2.0),
+                label,
+                app.toolkit.simple.toggles[index],
+                ToolkitHit::SimpleToggle(index),
+                area,
+            );
+            x += used + 12.0;
+        }
+        if let Some(pick) = extras.pick {
+            let label = if pick.folder {
+                t!("tools-pick-folder")
+            } else {
+                t!("tools-pick-file")
+            };
+            let button_w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).max(72.0);
+            if x + button_w <= max_x {
+                let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, button_w, SEGMENT_H);
+                draw_simple_button(app, frame, rect, label, ToolkitHit::SimplePick, area);
             }
         }
-        for (index, field_spec) in spec.fields.iter().take(2).enumerate() {
-            let available = (left.right() - 12.0 - x).max(0.0);
-            if available < 60.0 {
+        y += SIMPLE_ROW_H;
+    }
+
+    // 第二行：单行文本输入。
+    if !spec.fields.is_empty() {
+        let mut x = label_x;
+        for (index, field_spec) in spec.fields.iter().enumerate() {
+            let available = (max_x - x).max(0.0);
+            if available < 80.0 {
                 break;
             }
-            let width = 140.0_f32.min(available);
-            let rect = Rect::new(x, y, width, SEGMENT_H);
+            let width = 220.0_f32.min(available);
+            let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, width, SEGMENT_H);
             let focused = app.focus == Focus::ToolkitOption(index);
             let mut field = std::mem::take(&mut app.toolkit.simple.fields[index]);
             let caret = draw_bar_field(
@@ -66,13 +157,45 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
             app.hits
                 .toolkit
                 .push((rect, ToolkitHit::SimpleField(index)));
-            x += width + 8.0;
+            x += width + 10.0;
         }
     }
+    let _ = y;
+}
 
-    let actions = [
-        HeaderAction::new(t!("tools-execute"), icons::sparkle, Some(ToolkitHit::Run)),
-        HeaderAction::new(t!("tools-copy-text"), icons::copy, Some(ToolkitHit::Copy)),
-    ];
-    draw_header_actions_right(app, frame, right, &actions);
+/// 绘制配置面板中的一个小按钮。
+fn draw_simple_button(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    hit: ToolkitHit,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    let hovered = app.pointer.hover == Hover::Toolkit(hit);
+    frame.rect_clipped(
+        rect,
+        RADIUS_ROW,
+        if hovered { p.hover } else { p.sidebar_bg },
+        clip,
+    );
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(
+        &border,
+        1.0,
+        if hovered { p.accent } else { p.border },
+        clip,
+    );
+    let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+    ui_text_small(
+        frame,
+        app,
+        rect.x + (rect.w - text_w) / 2.0,
+        rect,
+        label,
+        if hovered { p.text } else { p.text_muted },
+        clip,
+    );
+    app.hits.toolkit.push((rect, hit));
 }
