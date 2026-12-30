@@ -819,7 +819,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["duplicate", "dedupe", "去重", "重复行", "unique", "重复"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "folder_analyzer",
@@ -953,7 +953,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["subnet", "cidr", "netmask", "子网掩码", "广播地址"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "json_csv_converter",
@@ -970,7 +970,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["json", "csv", "tsv", "表格", "转换"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "ip_parser",
@@ -1002,7 +1002,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "timestamp_converter",
@@ -1061,7 +1061,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["json", "array", "table", "csv", "tsv", "表格"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "color_converter",
@@ -1078,7 +1078,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["color", "hex", "rgb", "hsl", "颜色"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
 ];
 
@@ -1214,8 +1214,14 @@ mod tests {
                 "otp_generator",
                 "aes_crypto",
                 "text_compare",
+                "duplicate_detector",
+                "ipv4_subnet_calculator",
+                "json_csv_converter",
+                "ip_parser",
                 "timestamp_converter",
-                "number_base_converter"
+                "number_base_converter",
+                "json_array_table",
+                "color_converter"
             ]
         );
         for category in Category::ALL {
@@ -1223,9 +1229,9 @@ mod tests {
                 Category::Tester => 1,
                 Category::Encoder => 8,
                 Category::Formatter => 5,
-                Category::Text => 2,
+                Category::Text => 3,
                 Category::Generator => 8,
-                Category::Converter => 2,
+                Category::Converter => 7,
                 _ => 0,
             };
             let count = implemented_in(category).count();

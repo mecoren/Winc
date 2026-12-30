@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod clipboard_detect;
 pub mod codec_tools;
 pub mod compare;
+pub mod converter_tools;
 pub mod crypto_tools;
 pub mod formatter_tools;
 pub mod fuzzy;

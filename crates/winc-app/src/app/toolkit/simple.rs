@@ -81,6 +81,12 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "nanoid_generator" => Some(&NANOID),
         "number_base_converter" => Some(&NUMBER_BASE),
         "timestamp_converter" => Some(&TIMESTAMP),
+        "color_converter" => Some(&PLAIN),
+        "ip_parser" => Some(&PLAIN),
+        "ipv4_subnet_calculator" => Some(&PLAIN),
+        "json_csv_converter" => Some(&JSON_CSV),
+        "json_array_table" => Some(&PLAIN),
+        "duplicate_detector" => Some(&DUPLICATE),
         _ => None,
     }
 }
@@ -598,6 +604,40 @@ const TIMESTAMP: SimpleSpec = SimpleSpec {
     fields: &[],
 };
 
+const JSON_CSV: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "JSON→CSV",
+                en: "JSON → CSV",
+            },
+            Localized {
+                zh: "CSV→JSON",
+                en: "CSV → JSON",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const DUPLICATE: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "检测重复",
+                en: "Find duplicates",
+            },
+            Localized {
+                zh: "去重",
+                en: "Deduplicate",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
 /// 执行通用工具；错误信息直接作为界面提示返回。
 pub(crate) fn run(
     tool_id: &str,
@@ -662,6 +702,15 @@ pub(crate) fn run(
         "timestamp_converter" => {
             winc_toolkit::generator_tools::timestamp_convert(input, choices[0] == 0)
         }
+        "color_converter" => winc_toolkit::converter_tools::color_convert(input),
+        "ip_parser" => winc_toolkit::converter_tools::ip_parse(input),
+        "ipv4_subnet_calculator" => winc_toolkit::converter_tools::ipv4_subnet(input),
+        "json_csv_converter" => winc_toolkit::converter_tools::json_csv(input, choices[0] == 0),
+        "json_array_table" => winc_toolkit::converter_tools::json_array_table(input),
+        "duplicate_detector" => Ok(winc_toolkit::converter_tools::duplicate_lines(
+            input,
+            choices[0] == 1,
+        )),
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {
