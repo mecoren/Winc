@@ -1277,11 +1277,11 @@ impl State {
 
 /// 返回状态文件的路径；无法确定用户目录时返回 `None`。
 ///
-/// 各平台按自己的约定：
+/// 各平台按自己的约定，目录名中的 `<标识>` 见 [`crate::files::app_identifier`]：
 ///
-/// - macOS：`~/Library/Application Support/winc/state.json`
-/// - Linux：`$XDG_STATE_HOME/winc/state.json`，未设置时为 `~/.local/state/winc/state.json`
-/// - Windows：`%LOCALAPPDATA%\winc\state.json`（不随账户漫游：内容都是本机路径）
+/// - macOS：`~/Library/Application Support/<标识>/state.json`
+/// - Linux：`$XDG_STATE_HOME/<标识>/state.json`，未设置时为 `~/.local/state/<标识>/state.json`
+/// - Windows：`%LOCALAPPDATA%\<标识>\state.json`（不随账户漫游：内容都是本机路径）
 ///
 /// 便携版放在便携数据目录中（见 [`crate::files::portable_dir`]）。
 pub fn state_path() -> Option<PathBuf> {
@@ -1301,6 +1301,7 @@ pub fn telemetry_path(state: &Path) -> Option<PathBuf> {
 
 /// 返回用户目录中存放状态文件的目录，不考虑便携版；无法确定用户目录时返回 `None`。
 pub(crate) fn user_state_dir() -> Option<PathBuf> {
+    let id = crate::files::app_identifier();
     let home = || std::env::var_os("HOME").map(PathBuf::from);
 
     if cfg!(target_os = "macos") {
@@ -1309,11 +1310,11 @@ pub(crate) fn user_state_dir() -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .or_else(home)
-            .map(|dir| dir.join("winc"))
+            .map(|dir| dir.join(&id))
     } else {
         crate::files::xdg_dir("XDG_STATE_HOME")
             .or_else(|| home().map(|home| home.join(".local").join("state")))
-            .map(|dir| dir.join("winc"))
+            .map(|dir| dir.join(&id))
     }
 }
 

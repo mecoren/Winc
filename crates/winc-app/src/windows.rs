@@ -61,12 +61,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW,
 };
 
-/// 本应用在 Windows 任务栏与快捷方式中使用的显式应用用户模型标识（AppUserModelID）。
-///
-/// 显式声明后，无论从 Scoop 联接目录（`current\winc.exe`）、版本目录、文件关联还是右键菜单启动，
-/// 任务栏都会把运行中的窗口归并到同一个固定图标下，而不会按进程路径拆出第二个图标。
-pub const APP_USER_MODEL_ID: &str = "DEEIX.Winc";
-
 /// 返回目录 `dir` 的散列（64 位 FNV-1a），不区分大小写：Windows 上路径不区分大小写。
 ///
 /// 用于便携版的命名管道名与 `AppUserModelID`，同一目录在各次运行中得到相同的值。
@@ -79,18 +73,18 @@ pub(crate) fn path_tag(dir: &Path) -> u64 {
 
 /// 返回当前进程应使用的显式 `AppUserModelID`。
 ///
-/// 安装版固定为 [`APP_USER_MODEL_ID`]；便携版按规范化后的便携数据目录派生
-/// （`DEEIX.Winc.Portable.<hash>`），使不同目录中的便携副本在任务栏各自独立分组，同时在
-/// Scoop 联接目录升级后仍保持不变。
+/// 默认取应用标识 `cn.wait.winc`（开发/测试可用 `WINC_APP_IDENTIFIER` 覆盖），设置后无论从
+/// Scoop 联接目录（`current\winc.exe`）、版本目录、文件关联还是右键菜单启动，任务栏都会把
+/// 运行中的窗口归并到同一个固定图标下，而不会按进程路径拆出第二个图标。便携版再按规范化后的
+/// 便携数据目录派生（`<标识>.Portable.<hash>`），使不同目录中的便携副本在任务栏各自独立分组，
+/// 同时在 Scoop 联接目录升级后仍保持不变。
 pub fn app_user_model_id() -> Cow<'static, str> {
+    let id = winc_config::files::app_identifier();
     let Some(dir) = winc_config::files::portable_dir() else {
-        return Cow::Borrowed(APP_USER_MODEL_ID);
+        return Cow::Owned(id);
     };
     let dir = winc_config::files::canonicalize(&dir).unwrap_or(dir);
-    Cow::Owned(format!(
-        "{APP_USER_MODEL_ID}.Portable.{:016x}",
-        path_tag(&dir)
-    ))
+    Cow::Owned(format!("{id}.Portable.{:016x}", path_tag(&dir)))
 }
 
 /// 为当前进程设置显式 `AppUserModelID`，必须在创建任何窗口之前调用。

@@ -11,6 +11,30 @@ pub use winc_backend::local::{create_temporary, replace_file, sync_dir, sync_fil
 /// 便携数据目录的名称，位于 `winc.exe` 所在的目录中（见 [`portable_dir`]）。
 const PORTABLE_DIR: &str = "data";
 
+/// 发行版的应用标识，用作配置、状态、缓存目录的末级目录名，以及单实例通道和
+/// Windows `AppUserModelID` 的前缀。
+pub const DEFAULT_APP_IDENTIFIER: &str = "cn.wait.winc";
+
+/// 覆盖应用标识的环境变量名。开发/测试时设为 `cn.wait.winc.dev`、`cn.wait.winc.test`
+/// 等，与安装版的数据目录和单实例通道隔离。
+pub const APP_IDENTIFIER_ENV: &str = "WINC_APP_IDENTIFIER";
+
+/// 返回当前进程使用的应用标识：优先环境变量 [`APP_IDENTIFIER_ENV`]，未设置或无效时为
+/// [`DEFAULT_APP_IDENTIFIER`]。
+///
+/// 空白、含路径分隔符或为 `.`/`..` 的值视为无效，避免数据目录被指到预期之外的位置。
+pub fn app_identifier() -> String {
+    let raw = std::env::var(APP_IDENTIFIER_ENV).ok();
+    resolve_identifier(raw.as_deref()).to_owned()
+}
+
+/// [`app_identifier`] 的纯函数部分：`raw` 为 `None` 或无效时回退默认标识。
+fn resolve_identifier(raw: Option<&str>) -> &str {
+    raw.map(str::trim)
+        .filter(|id| !id.is_empty() && *id != "." && *id != ".." && !id.contains(['/', '\\', '\0']))
+        .unwrap_or(DEFAULT_APP_IDENTIFIER)
+}
+
 /// 返回便携版的数据目录：Windows 上 `winc.exe` 所在的目录中有 `data` 目录时为该目录，否则为
 /// `None`。结果在首次调用时确定。
 ///
@@ -73,29 +97,30 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
 
 /// 返回存放可以随时删除的缓存的目录；无法确定用户目录时返回 `None`。目录不一定已经存在。
 ///
-/// 各平台按自己的约定：
+/// 各平台按自己的约定，目录名中的 `<标识>` 见 [`app_identifier`]：
 ///
-/// - macOS：`~/Library/Caches/winc`
-/// - Linux：`$XDG_CACHE_HOME/winc`，未设置时为 `~/.cache/winc`
-/// - Windows：`%LOCALAPPDATA%\winc\cache`（不随账户漫游）
+/// - macOS：`~/Library/Caches/<标识>`
+/// - Linux：`$XDG_CACHE_HOME/<标识>`，未设置时为 `~/.cache/<标识>`
+/// - Windows：`%LOCALAPPDATA%\<标识>\cache`（不随账户漫游）
 ///
 /// 便携版放在便携数据目录的 `cache` 中（见 [`portable_dir`]）。
 pub fn cache_dir() -> Option<PathBuf> {
     if let Some(dir) = portable_dir() {
         return Some(dir.join("cache"));
     }
+    let id = app_identifier();
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        home().map(|home| home.join("Library").join("Caches").join("winc"))
+        home().map(|home| home.join("Library").join("Caches").join(&id))
     } else if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .or_else(home)
-            .map(|dir| dir.join("winc").join("cache"))
+            .map(|dir| dir.join(&id).join("cache"))
     } else {
         xdg_dir("XDG_CACHE_HOME")
             .or_else(|| home().map(|home| home.join(".cache")))
-            .map(|dir| dir.join("winc"))
+            .map(|dir| dir.join(&id))
     }
 }
 
@@ -109,23 +134,20 @@ pub(crate) fn xdg_dir(var: &str) -> Option<PathBuf> {
 
 /// 返回用户目录中 winc 的配置目录，不考虑便携版；无法确定用户目录时返回 `None`。
 pub(crate) fn user_config_dir() -> Option<PathBuf> {
+    let id = app_identifier();
     let home = || std::env::var_os("HOME").map(PathBuf::from);
 
     if cfg!(target_os = "macos") {
-        home().map(|home| {
-            home.join("Library")
-                .join("Application Support")
-                .join("winc")
-        })
+        home().map(|home| home.join("Library").join("Application Support").join(&id))
     } else if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .or_else(home)
-            .map(|dir| dir.join("winc"))
+            .map(|dir| dir.join(&id))
     } else {
         xdg_dir("XDG_CONFIG_HOME")
             .or_else(|| home().map(|home| home.join(".config")))
-            .map(|dir| dir.join("winc"))
+            .map(|dir| dir.join(&id))
     }
 }
 

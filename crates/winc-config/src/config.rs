@@ -1433,9 +1433,11 @@ impl Config {
 
 /// 返回用户级配置文件的路径；无法确定用户目录时返回 `None`。
 ///
-/// - macOS：`~/Library/Application Support/winc/config.json`
-/// - Linux：`$XDG_CONFIG_HOME/winc/config.json`，未设置时为 `~/.config/winc/config.json`
-/// - Windows：`%APPDATA%\winc\config.json`，未设置时使用 `HOME` 环境变量指向的目录；便携版放在
+/// 目录名中的 `<标识>` 见 [`crate::files::app_identifier`]：
+///
+/// - macOS：`~/Library/Application Support/<标识>/config.json`
+/// - Linux：`$XDG_CONFIG_HOME/<标识>/config.json`，未设置时为 `~/.config/<标识>/config.json`
+/// - Windows：`%APPDATA%\<标识>\config.json`，未设置时使用 `HOME` 环境变量指向的目录；便携版放在
 ///   便携数据目录中（见 [`crate::files::portable_dir`]）
 ///
 /// 不读取系统级配置（如 `/etc/winc/config.json`）：只支持用户级配置。

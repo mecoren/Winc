@@ -159,9 +159,10 @@ pub(crate) fn own_address() -> Option<&'static Path> {
     OWN.get().map(PathBuf::as_path)
 }
 
-/// 返回当前用户私有目录中名为 `winc-{name}.{extension}` 的文件路径。
+/// 返回当前用户私有目录中名为 `{标识}-{name}.{extension}` 的文件路径。
 ///
-/// 套接字（`extension` 为 `sock`）的路径长度超出系统的限制时返回 `None`。
+/// `{标识}` 见 [`winc_config::files::app_identifier`]；测试使用 `winc-test`，避免影响
+/// 本机正在运行的 winc。套接字（`extension` 为 `sock`）的路径长度超出系统的限制时返回 `None`。
 pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
     // 限制取下限：macOS 的套接字路径最多 104 字节（含结尾的 NUL），Linux 为 108 字节，
     // 这里按 104 字节减去结尾 NUL 占用的 1 字节，路径本身不得超过 103 字节。
@@ -181,8 +182,13 @@ pub(crate) fn private_file(name: &str, extension: &str) -> Option<PathBuf> {
         create_private_dir(&dir);
         Some(dir)
     })?;
-    // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台。
-    let prefix = if cfg!(test) { "winc-test" } else { "winc" };
+    // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台；
+    // 开发/生产按应用标识区分，不互抢对方的单实例通道。
+    let prefix = if cfg!(test) {
+        "winc-test".to_owned()
+    } else {
+        winc_config::files::app_identifier()
+    };
     let path = dir.join(format!("{prefix}-{name}.{extension}"));
     // 只有套接字的路径受这个限制；锁文件等其他文件不受限，Windows 上的数据目录常常更长。
     let fits = extension != "sock" || path.as_os_str().len() <= LIMIT;
@@ -781,10 +787,10 @@ mod imp {
     }
 }
 
-/// 返回整个应用的命名管道名，格式为 `\\.\pipe\winc-<用户名>-app`。
+/// 返回整个应用的命名管道名，格式为 `\\.\pipe\{标识}-<用户名>-app`。
 ///
-/// 便携版的管道名中另有便携数据目录的散列（见 [`path_tag`]）：便携版与安装版、不同位置的便携版
-/// 各自是独立的应用，不互相转交目标。
+/// `{标识}` 见 [`winc_config::files::app_identifier`]。便携版的管道名中另有便携数据目录的
+/// 散列（见 [`path_tag`]）：便携版与安装版、不同位置的便携版各自是独立的应用，不互相转交目标。
 #[cfg(windows)]
 pub fn app_pipe_name() -> PathBuf {
     pipe_name("app")
@@ -794,8 +800,13 @@ pub fn app_pipe_name() -> PathBuf {
 #[cfg(windows)]
 fn pipe_name(role: &str) -> PathBuf {
     let user = std::env::var("USERNAME").unwrap_or_default();
-    // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台。
-    let prefix = if cfg!(test) { "winc-test" } else { "winc" };
+    // 测试使用另一套名字，避免把目标交给本机正在运行的 winc 并使其切换到前台；
+    // 开发/生产按应用标识区分，不互抢对方的命名管道。
+    let prefix = if cfg!(test) {
+        "winc-test".to_owned()
+    } else {
+        winc_config::files::app_identifier()
+    };
     let tag = (winc_config::files::portable_dir())
         .map(|dir| format!("-{:016x}", crate::windows::path_tag(&dir)))
         .unwrap_or_default();

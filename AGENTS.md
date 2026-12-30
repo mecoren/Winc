@@ -70,6 +70,12 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
   - 各 workflow 的仓库门禁 `github.repository == 'DEEIX-AI/Winc'`。
   - 向 `DEEIX-AI/Winc.si` 发送的 dispatch（`sync-site.yml`、`release.yml`、`release-finalize.yml`、`release-arch-repo.yml`）。
   - `release` / `nightly` environment、审批与签名密钥（含必需的 `WINC_UPDATE_PRIVATE_KEY`）。
-  - `release/common/config.mjs` 的更新频道地址、遥测地址与 `com.deeix.winc` 标识；Windows MSI 的 `UpgradeCode`；`crates/winc-app` 中指向 `winc.si` 的更新日志与下载地址。
+  - `release/common/config.mjs` 的更新频道地址、遥测地址（标识已改为 `cn.wait.winc`）；Windows MSI 的 `UpgradeCode`；`crates/winc-app` 中指向 `winc.si` 的更新日志与下载地址。
   - `release-tag.yml`（`main` 推送触发）与 `nightly.yml`（从 `dev` 打 nightly tag）：放开仓库门禁前必须先禁用或改到 `wait`。
 - 许可证：本项目为 GPL-3.0-or-later，分发修改后的二进制时必须同时提供对应源码，并保留 `LICENSE` 与 `NOTICE`。
+
+## 6. 开发/测试环境与数据隔离
+
+- 应用标识默认 `cn.wait.winc`（与 qraft 的 `cn.wait.qraft` 同用 `cn.wait` 前缀）。配置、状态、缓存目录的末级目录名（Windows：`%APPDATA%\cn.wait.winc`、`%LOCALAPPDATA%\cn.wait.winc`、`%LOCALAPPDATA%\cn.wait.winc\cache`；macOS：`~/Library/Application Support/cn.wait.winc`、`~/Library/Caches/cn.wait.winc`；Linux：`$XDG_CONFIG_HOME/cn.wait.winc`、`$XDG_STATE_HOME/cn.wait.winc`、`$XDG_CACHE_HOME/cn.wait.winc`），以及单实例锁/套接字/命名管道和 Windows `AppUserModelID` 都跟随它。便携版（`winc.exe` 旁的 `data/`）使用自身目录，不受标识影响。
+- 环境变量 `WINC_APP_IDENTIFIER` 覆盖应用标识：开发启动设 `cn.wait.winc.dev`，测试/性能设 `cn.wait.winc.test` / `cn.wait.winc.perf`。默认开发与自动化验证使用隔离标识，避免读写生产目录；未设置时使用生产标识。需要验证 release 构建或安装版时可以直接启动，不禁止启动生产版本。
+- 测试/性能脚本清理数据时只删除明确的隔离目录（如 `cn.wait.winc.test`、`cn.wait.winc.perf`、`%TEMP%` 下专用目录），严禁删除生产路径（`%APPDATA%\cn.wait.winc`、`%LOCALAPPDATA%\cn.wait.winc` 等）或使用 `cn.wait.winc*` 通配符；删除前必须断言目标路径匹配预期的隔离前缀，断言不通过立即中止。

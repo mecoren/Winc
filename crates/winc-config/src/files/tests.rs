@@ -131,3 +131,20 @@ fn the_first_portable_run_imports_existing_files_once() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 应用标识的环境变量覆盖可以带首尾空白，但空值、路径分隔符和 `.`/`..` 一律回退默认标识。
+#[test]
+fn identifier_falls_back_when_override_is_invalid() {
+    assert_eq!(resolve_identifier(None), DEFAULT_APP_IDENTIFIER);
+    for invalid in ["", "   ", ".", "..", "a/b", r"a\b", "a\0b"] {
+        assert_eq!(
+            resolve_identifier(Some(invalid)),
+            DEFAULT_APP_IDENTIFIER,
+            "{invalid:?}"
+        );
+    }
+    assert_eq!(
+        resolve_identifier(Some(" cn.wait.winc.dev ")),
+        "cn.wait.winc.dev"
+    );
+}

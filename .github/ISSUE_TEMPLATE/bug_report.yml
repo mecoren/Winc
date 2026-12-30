@@ -110,9 +110,9 @@ body:
       label: Screenshots or logs
       description: >-
         Optional. Drag and drop files here. Remove private data. After a crash, please attach
-        crash.log from ~/Library/Application Support/winc on macOS, %LOCALAPPDATA%\winc on Windows
-        (the data folder beside winc.exe for the portable ZIP), or ~/.local/state/winc on Linux
-        ($XDG_STATE_HOME/winc when that variable is set).
+        crash.log from ~/Library/Application Support/cn.wait.winc on macOS, %LOCALAPPDATA%\cn.wait.winc on Windows
+        (the data folder beside winc.exe for the portable ZIP), or ~/.local/state/cn.wait.winc on Linux
+        ($XDG_STATE_HOME/cn.wait.winc when that variable is set).
     validations:
       required: false
   - type: checkboxes

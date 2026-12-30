@@ -45,7 +45,7 @@ function releaseConfig({ version, thumbprint, key, telemetryEndpoint }) {
     throw new Error(`invalid WINC_TELEMETRY_ENDPOINT: ${endpoint}`);
   }
   return {
-    version, channel: channelOf(version), productName: "winc", identifier: "com.deeix.winc",
+    version, channel: channelOf(version), productName: "winc", identifier: "cn.wait.winc",
     msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
     updateChannels: `${channelOf(version)}=${channelBase(version)}`, updatePublicKey: publicKey(key),
     telemetryEndpoint: endpoint,
