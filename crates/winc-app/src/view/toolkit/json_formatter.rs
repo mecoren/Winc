@@ -240,6 +240,8 @@ fn draw_json_banners(app: &mut App, frame: &mut Frame<'_>, y: f32, mid: f32) {
             app.palette.text_muted,
             ToolkitHit::RepairReportClose,
         );
+    } else if app.json_clipboard_candidate().is_some() {
+        draw_json_clipboard_banner(app, frame, left);
     }
     if !app.toolkit.json_precision.is_empty() {
         let count = app.toolkit.json_precision.len() as u64;
@@ -261,6 +263,63 @@ fn draw_json_banners(app: &mut App, frame: &mut Frame<'_>, y: f32, mid: f32) {
             ToolkitHit::PrecisionClose,
         );
     }
+}
+
+/// 绘制 JSON 剪贴板填充确认条：提示 + “填入”按钮 + 忽略按钮。
+fn draw_json_clipboard_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect) {
+    if rect.w <= 0.0 {
+        return;
+    }
+    let ok = t!("tools-json-clipboard-fill-ok");
+    let ok_w = frame.measure(Font::ui(app.fonts.ui_small), ok) + 16.0;
+    let close_w = 22.0;
+    let ok_rect = Rect::new(rect.right() - close_w - ok_w - 4.0, rect.y, ok_w, rect.h);
+    let close_rect = Rect::new(rect.right() - close_w, rect.y, close_w, rect.h);
+    let room = (ok_rect.x - 6.0 - (rect.x + 26.0)).max(0.0);
+    let text = ellipsize(
+        frame,
+        t!("tools-json-clipboard-fill"),
+        app.fonts.ui_small,
+        room,
+    );
+    let ok_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::JsonClipboardFill);
+    let close_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::JsonClipboardDismiss);
+    {
+        let p = &*app.palette;
+        frame.rect(rect, p.accent.alpha(0.06));
+        let cy = rect.y + rect.h / 2.0;
+        icons::copy(frame, (rect.x + 14.0, cy), p.accent, rect);
+        ui_text_small(frame, app, rect.x + 26.0, rect, &text, p.text_muted, rect);
+        if ok_hovered {
+            frame.rect_clipped(ok_rect, RADIUS_ROW, p.hover, rect);
+        }
+        let ok_text_w = frame.measure(Font::ui(app.fonts.ui_small), ok);
+        ui_text_small(
+            frame,
+            app,
+            ok_rect.x + (ok_rect.w - ok_text_w) / 2.0,
+            ok_rect,
+            ok,
+            p.accent,
+            rect,
+        );
+        if close_hovered {
+            frame.rect_clipped(close_rect.inset(2.0, 3.0), RADIUS_ROW, p.hover, rect);
+        }
+        icons::close(
+            frame,
+            center(close_rect),
+            5.5,
+            if close_hovered { p.text } else { p.text_muted },
+            rect,
+        );
+    }
+    app.hits
+        .toolkit
+        .push((ok_rect, ToolkitHit::JsonClipboardFill));
+    app.hits
+        .toolkit
+        .push((close_rect, ToolkitHit::JsonClipboardDismiss));
 }
 
 /// 绘制一条带图标与关闭按钮的报告条。

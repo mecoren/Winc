@@ -208,3 +208,6 @@ tools-json-tree-invalid = Output is not valid JSON
 tools-json-tree-inferred-url = URL
 tools-json-tree-inferred-color = Color
 tools-json-tree-inferred-date = Date
+tools-json-clipboard-fill = JSON detected in the clipboard. Fill the current document?
+tools-json-clipboard-fill-ok = Fill
+tools-json-clipboard-dismiss = Ignore clipboard suggestion

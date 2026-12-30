@@ -717,6 +717,7 @@ impl App {
             // 其他 winc 窗口可能修改了最近列表，重新读取后开始页和项目菜单显示最新内容。
             self.reload_state();
             self.refresh_plugin_secrets();
+            self.toolkit_check_clipboard();
         } else {
             self.cancel_chord();
             self.dismiss_command_popup();

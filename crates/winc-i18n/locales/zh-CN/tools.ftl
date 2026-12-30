@@ -208,3 +208,6 @@ tools-json-tree-invalid = 输出不是有效的 JSON
 tools-json-tree-inferred-url = URL
 tools-json-tree-inferred-color = 颜色
 tools-json-tree-inferred-date = 日期
+tools-json-clipboard-fill = 检测到剪贴板中的 JSON，是否填入当前文档？
+tools-json-clipboard-fill-ok = 填入
+tools-json-clipboard-dismiss = 忽略剪贴板建议

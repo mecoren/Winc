@@ -704,6 +704,7 @@ const TOOLS: &[Field] = &[
     bool_field!("enabled", tools_enabled),
     string_array_field!("favorites", tools_favorites),
     string_array_field!("recents", tools_recents),
+    bool_field!("smartDetection", tools_smart_detection),
 ];
 /// `git` 一节。
 const GIT: &[Field] = &[

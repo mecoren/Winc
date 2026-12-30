@@ -155,11 +155,7 @@ impl App {
                         binary.mime,
                         base64::format_bytes(binary.bytes.len()),
                     );
-                    self.toolkit.base64_image = binary
-                        .mime
-                        .starts_with("image/")
-                        .then(|| winc_preview::image::decode_bytes(&binary.bytes).ok())
-                        .flatten();
+                    self.toolkit.base64_image = base64_preview(&binary);
                     self.toolkit.binary = Some(binary);
                     self.toolkit_write_output(
                         ToolId::Base64Codec,
@@ -409,6 +405,24 @@ pub(crate) fn mime_ext(mime: &str) -> &'static str {
         "video/webm" => "webm",
         _ => "bin",
     }
+}
+
+/// 解码二进制结果的预览位图：图片直接解码，PDF 渲染第一页，其他类型退回文件卡片。
+fn base64_preview(binary: &base64::Binary) -> Option<winc_preview::image::Pixels> {
+    if binary.mime.starts_with("image/") {
+        return winc_preview::image::decode_bytes(&binary.bytes).ok();
+    }
+    if binary.mime != "application/pdf" {
+        return None;
+    }
+    let document = winc_preview::pdf::Document::from_bytes(&binary.bytes).ok()?;
+    let page = document.pages().first()?;
+    if page.width <= 0.0 || page.height <= 0.0 {
+        return None;
+    }
+    let width = 900_u32;
+    let height = ((f64::from(width) * page.height / page.width).round() as u32).clamp(1, 1600);
+    document.render(0, width, height).ok()
 }
 
 /// 把 Base64 错误换成界面文案。

@@ -634,6 +634,8 @@ pub struct Config {
     pub tools_favorites: Vec<String>,
     /// 开发者工具箱中最近使用的工具标识，最新的在前，最多保留 [`TOOLS_RECENTS_MAX`] 项。
     pub tools_recents: Vec<String>,
+    /// 是否启用工具箱的剪贴板智能检测；默认为否，与 qraft 一致。
+    pub tools_smart_detection: Option<bool>,
     /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
     /// 终端模块。
     pub debug_enabled: Option<bool>,

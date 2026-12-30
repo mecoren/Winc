@@ -7,6 +7,7 @@
 
 mod auto;
 mod catalog;
+mod clipboard;
 mod codec;
 mod compare_docs;
 mod files;
@@ -168,6 +169,10 @@ pub(crate) enum ToolkitHit {
     History,
     /// JSON：关闭历史面板。
     HistoryClose,
+    /// JSON：确认把检测到的剪贴板内容填入当前空文档。
+    JsonClipboardFill,
+    /// JSON：忽略当前剪贴板填充候选。
+    JsonClipboardDismiss,
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -518,6 +523,10 @@ pub(crate) struct ToolkitState {
     pub compare: ToolDocs,
     /// 统一执行历史，最新的在前。
     pub history: Vec<winc_toolkit::history::HistoryEntry>,
+    /// JSON 剪贴板填充候选：仅在智能检测开启且当前文档为空时保留。
+    pub json_clipboard_fill: Option<String>,
+    /// 本会话中已经忽略过的剪贴板内容。
+    pub json_clipboard_dismissed: HashSet<String>,
 }
 
 impl ToolkitState {
@@ -618,7 +627,8 @@ impl App {
     pub(crate) fn toolkit_banner_h(&self) -> f32 {
         if self.toolkit_page() == Some(ToolId::JsonFormatter)
             && (self.toolkit.json_repair_report.is_some()
-                || !self.toolkit.json_precision.is_empty())
+                || !self.toolkit.json_precision.is_empty()
+                || self.json_clipboard_candidate().is_some())
         {
             JSON_BANNER_H
         } else {
@@ -945,6 +955,8 @@ impl App {
                 self.toolkit.json_history_open = false;
                 self.toolkit.json_history_confirm = None;
             }
+            ToolkitHit::JsonClipboardFill => self.json_clipboard_accept(),
+            ToolkitHit::JsonClipboardDismiss => self.json_clipboard_dismiss(),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1208,6 +1220,7 @@ impl App {
             }
             ToolId::TextCompare => self.toolkit_open_compare(),
         }
+        self.toolkit_check_clipboard();
         self.set_focus(Focus::Editor);
         self.relayout();
     }
