@@ -61,6 +61,10 @@ impl ToolId {
 
     /// 按标识字符串查找工具；目录中已接入的工具返回其标识，未知或未接入时返回 `None`。
     pub fn from_id(id: &str) -> Option<ToolId> {
+        // 文本编辑器由侧栏固定的编辑器入口承载，不再生成通用工具页。
+        if id == "text_editor" {
+            return None;
+        }
         if let Some(tool) = ToolId::ALL.into_iter().find(|tool| tool.id() == id) {
             return Some(tool);
         }

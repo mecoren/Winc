@@ -155,6 +155,52 @@ pub fn color_blindness(path: &str, preset: usize) -> Result<String, String> {
     Ok(format!("Saved: {}\nPreset: {preset}", dest.display()))
 }
 
+/// 用 XSD 校验 XML，返回校验结果。
+///
+/// # Errors
+///
+/// XSD 无法编译、XML 解析失败或校验器出错时返回错误。
+pub fn xml_xsd_validate(xml: &str, schema: &str) -> Result<String, String> {
+    use xsd_schema::SchemaSetBuilder;
+    use xsd_schema::validation::{
+        CollectingValidationSink, SchemaValidator, SchemaValidity, ValidationFlags, drive_quick_xml,
+    };
+    let schema_set = SchemaSetBuilder::new()
+        .add_source(schema, "schema.xsd")
+        .map_err(|e| format!("schema source: {e}"))?
+        .compile()
+        .map_err(|e| format!("schema compile: {e}"))?
+        .into_schema_set();
+    let validator = SchemaValidator::new(&schema_set, ValidationFlags::default());
+    let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+    let mut runtime = validator.start_run(CollectingValidationSink {
+        errors: &mut errors,
+        warnings: &mut warnings,
+    });
+    let outcome = drive_quick_xml(xml.as_bytes(), &mut runtime, &schema_set)
+        .map_err(|e| format!("xml parse/validation: {e}"))?;
+    drop(runtime);
+    if outcome.root_validity == Some(SchemaValidity::Valid) && errors.is_empty() {
+        let mut out = String::from("XML is valid");
+        if !warnings.is_empty() {
+            out.push_str(&format!(
+                "
+Warnings: {}",
+                warnings.len()
+            ));
+        }
+        return Ok(out);
+    }
+    let mut out = format!("XML is invalid ({} error(s))", errors.len());
+    for error in errors.iter().take(20) {
+        out.push_str(&format!(
+            "
+- {error}"
+        ));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,6 +219,19 @@ mod tests {
         assert!(out.contains("- a"));
         assert!(out.contains("+ c"));
         assert!(out.contains("= b"));
+    }
+
+    #[test]
+    fn xml_xsd_validate_accepts_and_rejects_instances() {
+        let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="qty" type="xs:positiveInteger"/></xs:schema>"#;
+        assert!(
+            xml_xsd_validate("<qty>5</qty>", schema)
+                .expect("valid")
+                .contains("is valid")
+        );
+        let invalid = xml_xsd_validate("<qty>0</qty>", schema).expect("invalid");
+        assert!(invalid.contains("is invalid"));
+        assert!(xml_xsd_validate("<qty>", schema).is_err());
     }
 
     #[test]

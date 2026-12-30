@@ -98,6 +98,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "color_blindness_simulator" => Some(&COLOR_BLIND),
         "pdf_editor" => Some(&PATH),
         "office_editor" => Some(&PATH),
+        "xml_xsd_tester" => Some(&XSD),
         _ => None,
     }
 }
@@ -105,6 +106,17 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
 const PLAIN: SimpleSpec = SimpleSpec {
     options: &[],
     fields: &[],
+};
+
+const XSD: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "XSD 文件路径",
+            en: "XSD file path",
+        },
+        default: "",
+    }],
 };
 
 const PATH: SimpleSpec = SimpleSpec {
@@ -820,6 +832,15 @@ pub(crate) fn run(
         }
         "pdf_editor" => pdf_view(&fields[0]),
         "office_editor" => office_view(&fields[0]),
+        "xml_xsd_tester" => {
+            #[allow(
+                clippy::disallowed_methods,
+                reason = "只访问本机：XSD 来自用户输入的本机路径"
+            )]
+            let schema =
+                std::fs::read_to_string(fields[0].trim()).map_err(|e| format!("read XSD: {e}"))?;
+            winc_toolkit::extra_tools::xml_xsd_validate(input, &schema)
+        }
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {

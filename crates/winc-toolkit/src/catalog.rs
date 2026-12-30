@@ -317,7 +317,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["xml", "xsd", "schema", "校验"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "json_formatter",
@@ -866,7 +866,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: true,
         popout: Some((1100, 720)),
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "pdf_editor",
@@ -1198,6 +1198,7 @@ mod tests {
                 "jwt_parser",
                 "basic_auth_generator",
                 "regex_tester",
+                "xml_xsd_tester",
                 "json_formatter",
                 "json_minifier",
                 "sql_formatter",
@@ -1223,6 +1224,7 @@ mod tests {
                 "list_comparer",
                 "duplicate_detector",
                 "folder_analyzer",
+                "text_editor",
                 "pdf_editor",
                 "office_editor",
                 "cron_parser",
@@ -1238,11 +1240,11 @@ mod tests {
         for category in Category::ALL {
             let expected = match category {
                 Category::Encoder => 8,
-                Category::Tester => 1,
+                Category::Tester => 2,
                 Category::Formatter => 5,
                 Category::Generator => 9,
                 Category::Graphic => 4,
-                Category::Editor => 2,
+                Category::Editor => 3,
                 Category::Text => 6,
                 Category::Converter => 8,
             };
