@@ -522,7 +522,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["qr", "qrcode", "二维码", "svg"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "uuid_generator",
@@ -936,7 +936,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["cron", "schedule", "定时", "计划"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "ipv4_subnet_calculator",
@@ -1207,6 +1207,7 @@ mod tests {
                 "hash_calculator",
                 "lorem_ipsum",
                 "password_generator",
+                "qrcode_tool",
                 "uuid_generator",
                 "ulid_generator",
                 "nanoid_generator",
@@ -1215,6 +1216,7 @@ mod tests {
                 "aes_crypto",
                 "text_compare",
                 "duplicate_detector",
+                "cron_parser",
                 "ipv4_subnet_calculator",
                 "json_csv_converter",
                 "ip_parser",
@@ -1230,8 +1232,8 @@ mod tests {
                 Category::Encoder => 8,
                 Category::Formatter => 5,
                 Category::Text => 3,
-                Category::Generator => 8,
-                Category::Converter => 7,
+                Category::Generator => 9,
+                Category::Converter => 8,
                 _ => 0,
             };
             let count = implemented_in(category).count();

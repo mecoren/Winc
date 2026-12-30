@@ -87,6 +87,8 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "json_csv_converter" => Some(&JSON_CSV),
         "json_array_table" => Some(&PLAIN),
         "duplicate_detector" => Some(&DUPLICATE),
+        "qrcode_tool" => Some(&PLAIN),
+        "cron_parser" => Some(&PLAIN),
         _ => None,
     }
 }
@@ -711,6 +713,8 @@ pub(crate) fn run(
             input,
             choices[0] == 1,
         )),
+        "qrcode_tool" => winc_toolkit::utility_tools::qrcode_svg(input),
+        "cron_parser" => winc_toolkit::utility_tools::cron_next(input, 5),
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {

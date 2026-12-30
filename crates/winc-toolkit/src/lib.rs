@@ -24,6 +24,7 @@ pub mod json_tree;
 pub mod paths;
 pub mod prefs;
 pub mod security_tools;
+pub mod utility_tools;
 
 /// 工具的标识，与 qraft 的 toolId 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
