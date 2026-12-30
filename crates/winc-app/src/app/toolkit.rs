@@ -10,6 +10,7 @@ mod catalog;
 mod codec;
 mod compare_docs;
 mod files;
+mod history;
 mod json_docs;
 mod json_formatter;
 mod prefs;
@@ -515,6 +516,8 @@ pub(crate) struct ToolkitState {
     pub base64: ToolDocs,
     /// 文本比较的文档。
     pub compare: ToolDocs,
+    /// 统一执行历史，最新的在前。
+    pub history: Vec<winc_toolkit::history::HistoryEntry>,
 }
 
 impl ToolkitState {
@@ -1377,10 +1380,30 @@ impl App {
         let Some(tool) = self.toolkit.active else {
             return;
         };
+        let record = matches!(tool, ToolId::JsonFormatter | ToolId::Base64Codec);
+        let input = record
+            .then(|| self.toolkit_docs_text(tool))
+            .flatten()
+            .unwrap_or_default();
+        let started = Instant::now();
         match tool {
             ToolId::JsonFormatter => self.toolkit_format(false),
             ToolId::Base64Codec => self.toolkit_base64_run(),
             ToolId::TextCompare => self.toolkit_compare(),
+        }
+        let failed = self
+            .toolkit
+            .message
+            .as_ref()
+            .is_some_and(|message| message.error)
+            || (tool == ToolId::JsonFormatter && self.toolkit.json_report.stats.is_none())
+            || (tool == ToolId::Base64Codec && self.toolkit.base64_error.is_some());
+        if record && !failed {
+            let output = self.toolkit_output_text(tool);
+            if !output.is_empty() {
+                self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
+                prefs::schedule_save(self);
+            }
         }
     }
 }

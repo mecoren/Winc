@@ -545,6 +545,14 @@ impl App {
         if let Some(hit) = hit(&self.hits.toolkit, x, y) {
             return Target::Toolkit(hit);
         }
+        // 工具箱侧栏的空白区域不属于文件树：点击应停在此处，不能落到下方视图。
+        if self.tools_enabled()
+            && self.panels.sidebar.visible
+            && self.panels.sidebar.view == winc_layout::SidebarView::Tools
+            && self.layout.tree.contains(x, y)
+        {
+            return Target::Blocked;
+        }
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)

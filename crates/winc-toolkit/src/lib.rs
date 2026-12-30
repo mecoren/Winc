@@ -4,8 +4,10 @@
 
 pub mod base64;
 pub mod catalog;
+pub mod clipboard_detect;
 pub mod compare;
 pub mod fuzzy;
+pub mod history;
 pub mod json;
 pub mod json_csv;
 pub mod json_entity;
@@ -14,6 +16,7 @@ pub mod json_ops;
 pub mod json_query;
 pub mod json_repair;
 pub mod json_tree;
+pub mod paths;
 pub mod prefs;
 
 /// 工具的标识，与 qraft 的 toolId 一致。

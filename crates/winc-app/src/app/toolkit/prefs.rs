@@ -88,6 +88,7 @@ pub(crate) fn load_prefs(app: &mut App) {
     app.compare_apply_options(options);
     let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
     app.toolkit.indent = indent_from_choice(choice);
+    app.toolkit.history = winc_toolkit::history::normalize(root.get("tool_history_v1"));
     // 旧版按 3 个分组保存折叠状态，迁移到按 8 个分类槽位保存的 v2。
     let mut collapsed = if root.contains_key("sidebar_collapsed_v2") {
         winc_toolkit::prefs::normalize_collapsed(root.get("sidebar_collapsed_v2"), TOOL_GROUP_COUNT)
@@ -140,6 +141,10 @@ pub(crate) fn save_prefs(app: &mut App) {
     root.insert(
         "json_formatter_history_v1".into(),
         winc_toolkit::prefs::json_history_value(&app.toolkit.json_history),
+    );
+    root.insert(
+        "tool_history_v1".into(),
+        winc_toolkit::history::to_value(&app.toolkit.history),
     );
     let choice = indent_to_choice(app.toolkit.indent);
     root.insert(

@@ -1,6 +1,7 @@
 //! 开发者工具箱的测试：展开面板、打开独立工具页、运行与结果、切回编辑器。
 
 mod catalog;
+mod history;
 
 use winc_toolkit::ToolId;
 

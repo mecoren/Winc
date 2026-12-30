@@ -97,9 +97,24 @@ impl App {
 
     /// 立即写回尚未保存的工具偏好（退出前调用）。
     pub(crate) fn toolkit_flush_prefs(&mut self) {
-        if self.toolkit.prefs_path.is_some() {
+        if self.tools_enabled() && self.toolkit.prefs_path.is_some() && self.toolkit_used() {
             super::prefs::save_prefs(self);
         }
+    }
+
+    /// 工具箱是否已经产生需要写盘的偏好：启用但从未使用时不创建偏好文件。
+    fn toolkit_used(&self) -> bool {
+        self.toolkit.active.is_some()
+            || self.toolkit.prefs_due.is_some()
+            || !self.toolkit.history.is_empty()
+            || !self.toolkit.json_docs.is_empty()
+            || !self.toolkit.compare_docs.is_empty()
+            || !self.toolkit.json.saved_input.is_empty()
+            || !self.toolkit.json.saved_output.is_empty()
+            || !self.toolkit.base64.saved_input.is_empty()
+            || !self.toolkit.base64.saved_output.is_empty()
+            || !self.toolkit.compare.saved_input.is_empty()
+            || !self.toolkit.compare.saved_output.is_empty()
     }
 
     /// 从 `tool_prefs.json` 还原工具偏好；路径未设置或文件不存在时保持默认。
