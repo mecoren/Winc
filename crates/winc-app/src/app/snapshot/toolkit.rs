@@ -1,5 +1,7 @@
 //! 开发者工具箱的测试：展开面板、打开独立工具页、运行与结果、切回编辑器。
 
+mod catalog;
+
 use winc_toolkit::ToolId;
 
 use super::*;
@@ -1941,4 +1943,59 @@ fn favorites_toggle_reorder_and_persist_in_config() {
     paint(&mut app);
     assert_eq!(app.toolkit_favorites(), [ToolId::Base64Codec]);
     assert_eq!(app.config.tools_favorites, ["base64_codec"]);
+}
+
+#[test]
+fn tools_sidebar_blank_area_does_not_fall_through_to_file_tree() {
+    let mut app = toolkit_app();
+    let sidebar = app.layout.sidebar;
+    let blank = (sidebar.x + 12.0, sidebar.bottom() - 12.0);
+    assert!(
+        !app.hits
+            .toolkit
+            .iter()
+            .any(|(r, _)| r.contains(blank.0, blank.1)),
+        "测试点应位于工具箱行之外的空白区"
+    );
+
+    click(&mut app, blank);
+    assert_ne!(
+        app.focus,
+        Focus::Tree,
+        "点击工具箱空白处不应把焦点交给文件树"
+    );
+    assert_eq!(app.panels.sidebar.view, winc_layout::SidebarView::Tools);
+
+    // 行按钮本身仍可正常点击。
+    press(&mut app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::JsonFormatter));
+
+    // 运行中关闭工具箱：即使侧栏 view 仍是 Tools，也回退文件树绘制与命中。
+    app.config.tools_enabled = Some(false);
+    paint(&mut app);
+    assert!(app.layout.tree.w > 0.0);
+}
+
+#[test]
+fn flush_prefs_does_not_create_file_unless_toolkit_used() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("tool_prefs.json");
+
+    let mut app = blank_app(false);
+    app.toolkit.prefs_path = Some(path.clone());
+    app.toolkit_flush_prefs();
+    assert!(!path.exists(), "工具箱未启用时退出不应写出偏好文件");
+
+    app.config.tools_enabled = Some(true);
+    app.toolkit_flush_prefs();
+    assert!(!path.exists(), "启用但未使用任何工具时不应写出偏好文件");
+
+    app.panels.sidebar.visible = true;
+    app.panels.sidebar.view = winc_layout::SidebarView::Tools;
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Tool(ToolId::JsonFormatter));
+    paint(&mut app);
+    app.toolkit_flush_prefs();
+    assert!(path.is_file(), "打开并使用过工具后退出应保存偏好");
 }

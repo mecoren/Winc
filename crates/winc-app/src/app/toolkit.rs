@@ -6,6 +6,7 @@
 //! 时恢复。工具页的文本区仍是 Winc 的可编辑 / 只读文档，绘制与输入复用编辑器。
 
 mod auto;
+mod catalog;
 mod codec;
 mod compare_docs;
 mod files;
@@ -32,6 +33,9 @@ use winc_toolkit::{ToolId, base64, json};
 use winit::event::MouseScrollDelta;
 
 use super::*;
+use winc_toolkit::catalog::Category;
+
+pub(crate) use catalog::{toolkit_category_slot, toolkit_visible_categories};
 
 /// 工具页输入、输出两手栏头部的高度（逻辑像素）：与 qraft 的编辑器标题栏同高（26，含 1 像素底线）。
 pub(crate) const TOOL_HEADER_H: f32 = 26.0;
@@ -40,8 +44,8 @@ pub(crate) const JSON_BANNER_H: f32 = 24.0;
 /// Base64 工具页配置面板的高度（逻辑像素）：从卡片顶部（原标签栏位置）开始，包含标题与两行选项。
 pub(crate) const BASE64_CONFIG_H: f32 = 114.0;
 
-/// 侧栏工具箱中的分类数量，与视图中的分组顺序一致。
-pub(crate) const TOOL_GROUP_COUNT: usize = 3;
+/// 侧栏工具箱的分类数量，与 `winc_toolkit::catalog::Category::ALL` 一致。
+pub(crate) const TOOL_GROUP_COUNT: usize = Category::ALL.len();
 
 /// JSON 格式化器页头的下拉菜单。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -353,6 +357,8 @@ pub(crate) struct JsonTabMenu {
 pub(crate) struct ToolkitState {
     /// 当前显示的工具页；回到编辑器时为 `None`。
     pub active: Option<ToolId>,
+    /// 当前窗口是否是通过“在新窗口打开”创建的工具弹窗。
+    pub standalone: bool,
     /// JSON 多文档工作区的文档，按创建顺序排列。
     pub json_docs: Vec<winc_toolkit::prefs::JsonDoc>,
     /// 当前激活的 JSON 文档标识。
@@ -385,7 +391,7 @@ pub(crate) struct ToolkitState {
     pub prefs_path: Option<std::path::PathBuf>,
     /// 偏好写回的到期时刻（500ms 防抖）。
     pub prefs_due: Option<Instant>,
-    /// 侧栏各分类是否已折叠。
+    /// 侧栏各分类是否已折叠，槽位与 `winc_toolkit::catalog::Category::ALL` 对齐。
     pub collapsed: [bool; TOOL_GROUP_COUNT],
     /// 侧栏右键菜单。
     pub menu: Option<ToolkitContextMenu>,
@@ -532,68 +538,6 @@ impl App {
         self.tools_enabled()
             .then_some(self.toolkit.active)
             .flatten()
-    }
-
-    /// 返回按收藏顺序排列的收藏工具。
-    pub(crate) fn toolkit_favorites(&self) -> Vec<ToolId> {
-        let mut favorites = Vec::new();
-        for id in &self.config.tools_favorites {
-            if let Some(tool) = ToolId::from_id(id)
-                && !favorites.contains(&tool)
-            {
-                favorites.push(tool);
-            }
-        }
-        favorites
-    }
-
-    /// 返回工具是否已收藏。
-    pub(crate) fn toolkit_is_favorite(&self, tool: ToolId) -> bool {
-        self.toolkit_favorites().contains(&tool)
-    }
-
-    /// 写回收藏列表并保存配置。
-    fn toolkit_set_favorites(&mut self, favorites: &[ToolId]) {
-        self.config.tools_favorites = favorites.iter().map(|tool| tool.id().to_owned()).collect();
-        self.save_config();
-    }
-
-    /// 切换工具收藏状态；新收藏排在末尾。
-    fn toolkit_toggle_favorite(&mut self, tool: ToolId) {
-        let mut favorites = self.toolkit_favorites();
-        if let Some(index) = favorites.iter().position(|item| *item == tool) {
-            favorites.remove(index);
-        } else {
-            favorites.push(tool);
-        }
-        self.toolkit_set_favorites(&favorites);
-    }
-
-    /// 收藏列表中上移或下移一项；越界时忽略。
-    fn toolkit_move_favorite(&mut self, tool: ToolId, delta: isize) {
-        let mut favorites = self.toolkit_favorites();
-        let Some(index) = favorites.iter().position(|item| *item == tool) else {
-            return;
-        };
-        let Some(next) = index.checked_add_signed(delta) else {
-            return;
-        };
-        if next < favorites.len() && next != index {
-            favorites.swap(index, next);
-            self.toolkit_set_favorites(&favorites);
-        }
-    }
-
-    /// 在新窗口中打开工具。
-    fn toolkit_open_in_new_window(&mut self, tool: ToolId) {
-        self.link
-            .shared
-            .request(crate::winc::Request::NewWindowTool(tool));
-    }
-
-    /// 启动新窗口时直接打开指定工具。
-    pub(crate) fn toolkit_open_external(&mut self, tool: ToolId) {
-        self.toolkit_open(tool);
     }
 
     /// 在侧栏工具箱或 JSON 文档 Tab 上右键：弹出自定义菜单，其他位置关闭菜单；
@@ -939,7 +883,12 @@ impl App {
                 self.set_focus(Focus::Editor);
             }
             ToolkitHit::Group(index) => {
-                if let Some(collapsed) = self.toolkit.collapsed.get_mut(index) {
+                if let Some(category) = toolkit_visible_categories().get(index)
+                    && let Some(collapsed) = self
+                        .toolkit
+                        .collapsed
+                        .get_mut(toolkit_category_slot(*category))
+                {
                     *collapsed = !*collapsed;
                 }
                 prefs::schedule_save(self);
@@ -1183,6 +1132,7 @@ impl App {
             self.toolkit_dismiss(None);
         }
         self.toolkit.active = Some(tool);
+        self.toolkit_record_recent(tool);
         self.toolkit.message = None;
         self.toolkit.mode_open = false;
         self.toolkit.base64_error = None;

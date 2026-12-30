@@ -41,6 +41,8 @@ pub use transfer::{Imported, export_config, import_config};
 /// [`Config::format_commands`]、[`Config::fix_commands`] 中表示这种语言不用工具的值，配置文件中
 /// 写作 `false`。
 pub const NO_TOOL: &str = "";
+/// 开发者工具箱最近使用列表保留的最大条目数，与 qraft 的 `MAX_RECENTS` 一致。
+pub const TOOLS_RECENTS_MAX: usize = 12;
 /// `lsp.select` 中表示使用项目目录中找到的服务器的值。
 pub const ENVIRONMENT_SELECT: &str = "environment";
 
@@ -630,6 +632,8 @@ pub struct Config {
     pub tools_enabled: Option<bool>,
     /// 开发者工具箱中收藏的工具标识，按收藏顺序排列。
     pub tools_favorites: Vec<String>,
+    /// 开发者工具箱中最近使用的工具标识，最新的在前，最多保留 [`TOOLS_RECENTS_MAX`] 项。
+    pub tools_recents: Vec<String>,
     /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
     /// 终端模块。
     pub debug_enabled: Option<bool>,

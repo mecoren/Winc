@@ -3,6 +3,7 @@
 //! 不依赖界面，也不持有状态：输入文本与参数直接得到结果，界面层负责文档与交互。
 
 pub mod base64;
+pub mod catalog;
 pub mod compare;
 pub mod fuzzy;
 pub mod json;

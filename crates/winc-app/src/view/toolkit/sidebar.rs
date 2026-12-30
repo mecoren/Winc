@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::app::Focus;
-use crate::app::toolkit::TOOL_GROUP_COUNT;
+use crate::app::toolkit::{toolkit_category_slot, toolkit_visible_categories};
+use winc_i18n::Locale;
+use winc_toolkit::catalog::{self, Category};
 
 /// 侧栏工具行的名称与图标。
 struct SidebarRow<'a> {
@@ -13,39 +15,33 @@ struct SidebarRow<'a> {
 /// 搜索框的高度（逻辑像素）。
 const SEARCH_FIELD_H: f32 = 24.0;
 
+/// 当前界面语言是否为英文。
+fn english() -> bool {
+    winc_i18n::locale() == Locale::EnUs
+}
+
+/// 返回工具在目录中的条目。
+fn entry(tool: ToolId) -> &'static catalog::CatalogEntry {
+    catalog::find(tool.id()).expect("已接入的工具必须在目录中")
+}
+
 /// 返回工具在列表与标签中显示的名称。
 pub(super) fn tool_label(tool: ToolId) -> &'static str {
-    match tool {
-        ToolId::JsonFormatter => t!("tools-json_formatter"),
-        ToolId::Base64Codec => t!("tools-base64_codec"),
-        ToolId::TextCompare => t!("tools-text_compare"),
-    }
+    entry(tool).name.text(english())
 }
 
-/// 返回工具分类中的描述（当前界面语言）。
-fn tool_description(tool: ToolId) -> &'static str {
-    match tool {
-        ToolId::JsonFormatter => t!("tools-desc-json_formatter"),
-        ToolId::Base64Codec => t!("tools-desc-base64_codec"),
-        ToolId::TextCompare => t!("tools-desc-text_compare"),
-    }
-}
-
-/// 返回工具用于搜索的英文名、英文描述与关键词，与名称和当前语言的描述一起匹配。
-fn tool_search_extra(tool: ToolId) -> &'static str {
-    match tool {
-        ToolId::JsonFormatter => {
-            "JSON Formatter format validate minify repair sort tree jsonpath jmespath convert xml yaml toml csv \
-             json jsonpath 格式化 压缩 修复 排序 树形 查询 转换"
-        }
-        ToolId::Base64Codec => {
-            "Base64 Codec encode decode url css html hex ascii basic auth data url file image audio video pdf \
-             base64 编码 解码 文件 图片 图片 音频 视频 pdf url 安全 严格"
-        }
-        ToolId::TextCompare => {
-            "Text Compare compare diff patch ignore whitespace case eol inline compare 比较 差异 文本 补丁 忽略空白"
-        }
-    }
+/// 返回工具用于搜索的文本：中英文名称、描述与关键词，附带下划线拆成空格的标识。
+fn tool_search_text(tool: ToolId) -> String {
+    let entry = entry(tool);
+    format!(
+        "{} {} {} {} {} {}",
+        entry.name.zh,
+        entry.name.en,
+        entry.description.zh,
+        entry.description.en,
+        entry.keywords.join(" "),
+        tool.id().replace('_', " "),
+    )
 }
 
 /// 在已选工具中按模糊匹配返回搜索结果（得分高的在前，同分保持目录顺序）。
@@ -54,17 +50,10 @@ fn search_tools(query: &str) -> Vec<ToolId> {
     if query.is_empty() {
         return Vec::new();
     }
-    let mut scored: Vec<(i32, ToolId)> = ToolId::ALL
-        .into_iter()
+    let mut scored: Vec<(i32, ToolId)> = catalog::implemented()
+        .filter_map(|entry| ToolId::from_id(entry.id))
         .filter_map(|tool| {
-            let target = format!(
-                "{} {} {} {}",
-                tool_label(tool),
-                tool_description(tool),
-                tool_search_extra(tool),
-                tool.id().replace('_', " "),
-            )
-            .to_lowercase();
+            let target = tool_search_text(tool).to_lowercase();
             winc_toolkit::fuzzy::fuzzy_score(&query, &target).map(|score| (score, tool))
         })
         .collect();
@@ -72,25 +61,42 @@ fn search_tools(query: &str) -> Vec<ToolId> {
     scored.into_iter().map(|(_, tool)| tool).collect()
 }
 
+/// 分类在侧栏使用的图标。
+fn category_icon(category: Category) -> HeaderIcon {
+    match category {
+        Category::Encoder => icons::binary,
+        Category::Tester => icons::regex,
+        Category::Formatter => icons::format,
+        Category::Generator => icons::sparkle,
+        Category::Graphic => icons::file_text,
+        Category::Editor => icons::file_code,
+        Category::Text => icons::file_text,
+        Category::Converter => icons::swap,
+    }
+}
+
 /// 返回侧栏工具箱的分类（主）及其子工具，顺序即显示顺序（与 qraft 的目录分类顺序一致）。
-fn tool_groups() -> [(&'static str, HeaderIcon, &'static [ToolId]); TOOL_GROUP_COUNT] {
-    [
-        (
-            t!("tools-category-encode"),
-            icons::binary,
-            &[ToolId::Base64Codec],
-        ),
-        (
-            t!("tools-category-format"),
-            icons::file_code,
-            &[ToolId::JsonFormatter],
-        ),
-        (
-            t!("tools-category-text"),
-            icons::file_text,
-            &[ToolId::TextCompare],
-        ),
-    ]
+///
+/// 元组第一项是分类在 `TOOL_GROUP_COUNT` 个折叠槽位中的下标；迁移期间只列出已有工具的
+/// 分类，全部工具接入后即恢复 qraft 的 8 个分类。
+fn tool_groups() -> Vec<(usize, &'static str, HeaderIcon, Vec<ToolId>)> {
+    let english = english();
+    toolkit_visible_categories()
+        .into_iter()
+        .filter_map(|category| {
+            let tools: Vec<ToolId> = catalog::implemented_in(category)
+                .filter_map(|entry| ToolId::from_id(entry.id))
+                .collect();
+            (!tools.is_empty()).then(|| {
+                (
+                    toolkit_category_slot(category),
+                    category.label().text(english),
+                    category_icon(category),
+                    tools,
+                )
+            })
+        })
+        .collect()
 }
 
 /// 返回工具在列表与标签中的图标绘制函数。
@@ -202,9 +208,9 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         y += SIDEBAR_ROW_H + 2.0;
     }
 
-    for (index, (label, icon, tools)) in tool_groups().into_iter().enumerate() {
+    for (index, (slot, label, icon, tools)) in tool_groups().into_iter().enumerate() {
         let row = Rect::new(x, y, w, SIDEBAR_ROW_H);
-        let collapsed = app.toolkit.collapsed.get(index).copied().unwrap_or(false);
+        let collapsed = app.toolkit.collapsed.get(slot).copied().unwrap_or(false);
         draw_sidebar_group(
             app,
             frame,
@@ -216,7 +222,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         );
         y += SIDEBAR_ROW_H + 2.0;
         if !collapsed {
-            for &tool in tools {
+            for tool in tools {
                 let row = Rect::new(
                     x + SIDEBAR_INDENT,
                     y,

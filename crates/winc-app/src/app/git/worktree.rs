@@ -279,6 +279,14 @@ impl App {
     /// 附属工作树时后面接主工作树的名字（「feat-x — winc」），便于区分同一仓库的各个窗口。没有打开
     /// 目录时为 `None`。
     pub(in crate::app) fn window_title(&self) -> Option<String> {
+        if self.toolkit.standalone
+            && let Some(tool) = self.toolkit.active
+        {
+            let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
+            if let Some(entry) = winc_toolkit::catalog::find(tool.id()) {
+                return Some(entry.name.text(english).to_owned());
+            }
+        }
         let name = self.editor.workspace.as_ref().map(|ws| ws.name.as_str())?;
         let name = self
             .session_path()

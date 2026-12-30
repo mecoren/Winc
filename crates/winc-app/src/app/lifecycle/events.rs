@@ -4,7 +4,7 @@ use winc_config::WindowFrame;
 
 use super::placement::{
     DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, place, place_default, place_settings,
-    screens, window_position,
+    place_tool, screens, window_position,
 };
 use super::*;
 
@@ -51,32 +51,38 @@ impl ApplicationHandler<UserEvent> for App {
         } else {
             let title =
                 (self.window_title()).unwrap_or_else(|| winc_layout::PRODUCT_NAME.to_owned());
-            let saved = self.saved_window_frame();
-            // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
-            // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
-            let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
-                position: Some(at),
-                scale,
-                ..saved.unwrap_or(WindowFrame {
-                    position: None,
-                    width: DEFAULT_WIDTH,
-                    height: DEFAULT_HEIGHT,
+            if let Some(size) = self.window.preferred_size {
+                let min = self.window.min_size.unwrap_or((MIN_WIDTH, MIN_HEIGHT));
+                let placed = place_tool(&screens(event_loop), size, min);
+                (title, None, None, placed.width, placed.height, min.0, min.1)
+            } else {
+                let saved = self.saved_window_frame();
+                // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
+                // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
+                let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
+                    position: Some(at),
                     scale,
-                    maximized: false,
-                })
-            });
-            let frame = cascade.or(saved);
-            let screens = screens(event_loop);
-            let placed = frame.map_or_else(|| place_default(&screens), |f| place(&f, &screens));
-            (
-                title,
-                saved,
-                frame.map(|f| (f, placed.position)),
-                placed.width,
-                placed.height,
-                MIN_WIDTH,
-                MIN_HEIGHT,
-            )
+                    ..saved.unwrap_or(WindowFrame {
+                        position: None,
+                        width: DEFAULT_WIDTH,
+                        height: DEFAULT_HEIGHT,
+                        scale,
+                        maximized: false,
+                    })
+                });
+                let frame = cascade.or(saved);
+                let screens = screens(event_loop);
+                let placed = frame.map_or_else(|| place_default(&screens), |f| place(&f, &screens));
+                (
+                    title,
+                    saved,
+                    frame.map(|f| (f, placed.position)),
+                    placed.width,
+                    placed.height,
+                    MIN_WIDTH,
+                    MIN_HEIGHT,
+                )
+            }
         };
         // 建窗口之前能定下的外观；X11、Wayland 上总能定下。
         let theme = forced_theme(&self.appearance.theme_choice).or_else(|| self.system_theme());

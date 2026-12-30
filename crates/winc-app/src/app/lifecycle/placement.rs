@@ -180,6 +180,18 @@ pub(super) fn place_default(screens: &[Screen]) -> Placement {
     fit(width, height, (MIN_WIDTH, MIN_HEIGHT), None, screen)
 }
 
+/// 工具弹窗的大小：按目录给定的首选尺寸居中（位置由系统决定），并限制在显示器与最小尺寸之间。
+pub(super) fn place_tool(screens: &[Screen], size: (f64, f64), min: (f64, f64)) -> Placement {
+    let frame = WindowFrame {
+        position: None,
+        width: size.0,
+        height: size.1,
+        scale: 1.0,
+        maximized: false,
+    };
+    place_with(&frame, min, |_| size, screens)
+}
+
 /// 由系统决定位置的窗口所在的显示器：左上角位于原点的一台（Windows 上即主显示器），没有时为
 /// 第一台。
 fn primary(screens: &[Screen]) -> Option<&Screen> {

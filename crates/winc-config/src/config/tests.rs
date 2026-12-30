@@ -863,3 +863,16 @@ fn tools_favorites_reads_and_writes_back() {
     assert!(config.tools_favorites.is_empty());
     assert!(!problems.is_empty());
 }
+
+/// `tools.recents`：最近使用按顺序读入、写回。
+#[test]
+fn tools_recents_reads_and_writes_back() {
+    let (config, problems) =
+        Config::parse(r#"{"tools":{"recents":["json_formatter","base64_codec"]}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.tools_recents, ["json_formatter", "base64_codec"]);
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+    let (config, problems) = Config::parse(r#"{"tools":{"recents":"no"}}"#);
+    assert!(config.tools_recents.is_empty());
+    assert!(!problems.is_empty());
+}

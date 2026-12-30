@@ -88,10 +88,19 @@ pub(crate) fn load_prefs(app: &mut App) {
     app.compare_apply_options(options);
     let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
     app.toolkit.indent = indent_from_choice(choice);
-    let collapsed = winc_toolkit::prefs::normalize_collapsed(
-        root.get("sidebar_collapsed_v1"),
-        TOOL_GROUP_COUNT,
-    );
+    // 旧版按 3 个分组保存折叠状态，迁移到按 8 个分类槽位保存的 v2。
+    let mut collapsed = if root.contains_key("sidebar_collapsed_v2") {
+        winc_toolkit::prefs::normalize_collapsed(root.get("sidebar_collapsed_v2"), TOOL_GROUP_COUNT)
+    } else {
+        let mut migrated = vec![false; TOOL_GROUP_COUNT];
+        if let Some(items) = root.get("sidebar_collapsed_v1").and_then(Value::as_array) {
+            for (slot, value) in [0, 2, 6].into_iter().zip(items) {
+                migrated[slot] = value.as_bool().unwrap_or(false);
+            }
+        }
+        migrated
+    };
+    collapsed.resize(TOOL_GROUP_COUNT, false);
     for (slot, value) in app.toolkit.collapsed.iter_mut().zip(collapsed) {
         *slot = value;
     }
@@ -137,7 +146,8 @@ pub(crate) fn save_prefs(app: &mut App) {
         "json_formatter".into(),
         json!({ "values": { "indent": choice } }),
     );
-    root.insert("sidebar_collapsed_v1".into(), json!(app.toolkit.collapsed));
+    root.remove("sidebar_collapsed_v1");
+    root.insert("sidebar_collapsed_v2".into(), json!(app.toolkit.collapsed));
     let Ok(text) = serde_json::to_string_pretty(&Value::Object(root)) else {
         return;
     };

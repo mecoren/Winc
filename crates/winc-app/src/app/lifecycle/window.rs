@@ -904,6 +904,10 @@ pub struct WindowState {
     pub(crate) hidden: bool,
     /// 当前窗口是否仅用于承载独立「设置」界面。
     pub(crate) settings_only: bool,
+    /// 工具弹窗的首选大小；`Some` 时建窗不沿用主窗口的最后大小。
+    pub(crate) preferred_size: Option<(f64, f64)>,
+    /// 工具弹窗的最小大小。
+    pub(crate) min_size: Option<(f64, f64)>,
     /// 窗口正常显示（未最大化、全屏或最小化）时的大小和位置，关闭时记录。
     ///
     /// 最小化期间不更新；从最小化的窗口打开新窗口时按该位置错开（见 `App::cascade_from`）。
@@ -963,6 +967,8 @@ impl Default for WindowState {
             session_due: false,
             hidden: false,
             settings_only: false,
+            preferred_size: None,
+            min_size: None,
             frame: None,
             frame_due: None,
             resize_due: None,

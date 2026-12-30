@@ -1047,9 +1047,25 @@ impl Winc {
                         }
                     }
                     Request::NewWindowTool(tool) => {
-                        if let Some(key) = self.new_window_for_content(event_loop, None, None, true)
+                        if let Some(key) = self
+                            .windows
+                            .iter()
+                            .find(|slot| slot.app.is_tool_window(tool))
+                            .map(|slot| slot.key)
+                        {
+                            if let Some(app) = self.by_key(key) {
+                                app.raise();
+                            }
+                            self.activate(key);
+                        } else if let Some(key) =
+                            self.new_window_for_content(event_loop, None, None, true)
                             && let Some(app) = self.by_key(key)
                         {
+                            let (width, height) = winc_toolkit::catalog::find(tool.id())
+                                .and_then(|entry| entry.popout)
+                                .unwrap_or((900, 640));
+                            app.window.preferred_size = Some((f64::from(width), f64::from(height)));
+                            app.window.min_size = Some((480.0, 360.0));
                             app.toolkit_open_external(tool);
                         }
                     }
