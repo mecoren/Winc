@@ -4,7 +4,8 @@ use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::TOOL_HEADER_H;
 use crate::app::toolkit::simple::{
-    FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, config_h, extras, spec,
+    ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, actions,
+    config_h, extras, spec,
 };
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
@@ -91,6 +92,30 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
             &labels,
             area,
         );
+        y += SIMPLE_ROW_H;
+    }
+
+    // 按钮动作按每行固定列数排列。
+    let action_list = actions(tool);
+    for (row, chunk) in action_list.chunks(ACTIONS_PER_ROW).enumerate() {
+        let start = row * ACTIONS_PER_ROW;
+        let available = (max_x - label_x).max(0.0);
+        let gap = 8.0_f32;
+        let button_w = ((available - gap * (chunk.len() as f32 - 1.0)) / chunk.len() as f32)
+            .clamp(60.0, 150.0);
+        let mut x = label_x;
+        for (column, action) in chunk.iter().enumerate() {
+            let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, button_w, SEGMENT_H);
+            draw_simple_button(
+                app,
+                frame,
+                rect,
+                action.label.text(english),
+                ToolkitHit::SimpleAction(start + column),
+                area,
+            );
+            x += button_w + gap;
+        }
         y += SIMPLE_ROW_H;
     }
 

@@ -248,6 +248,103 @@ Frames: {count}",
     ))
 }
 
+#[derive(Clone)]
+struct ListCountRow {
+    value: String,
+    count: usize,
+}
+
+fn parse_list(text: &str, case_sensitive: bool, trim: bool) -> (Vec<String>, Vec<ListCountRow>) {
+    let mut keys: Vec<String> = Vec::new();
+    let mut rows: Vec<ListCountRow> = Vec::new();
+    for line in text.split('\n') {
+        let raw = if trim { line.trim() } else { line };
+        if raw.is_empty() {
+            continue;
+        }
+        let key = if case_sensitive {
+            raw.to_owned()
+        } else {
+            raw.to_lowercase()
+        };
+        if let Some(index) = keys.iter().position(|value| *value == key) {
+            rows[index].count += 1;
+        } else {
+            keys.push(key);
+            rows.push(ListCountRow {
+                value: raw.to_owned(),
+                count: 1,
+            });
+        }
+    }
+    (keys, rows)
+}
+
+/// 列表比对（对齐 qraft `compareListsWithCounts`）：`mode` 0=交集、1=并集、2=仅 A、3=仅 B；
+/// 忽略空行、按首次出现顺序、可选忽略大小写/去空白与 `value\tcount` 输出。
+#[must_use]
+pub fn list_compare_with(
+    left: &str,
+    right: &str,
+    mode: usize,
+    case_sensitive: bool,
+    trim: bool,
+    with_counts: bool,
+) -> String {
+    let (a_keys, a_rows) = parse_list(left, case_sensitive, trim);
+    let (b_keys, b_rows) = parse_list(right, case_sensitive, trim);
+    let count_of = |keys: &[String], rows: &[ListCountRow], key: &str| -> Option<usize> {
+        keys.iter()
+            .position(|value| value == key)
+            .and_then(|index| rows.get(index).map(|row| row.count))
+    };
+    let rows: Vec<ListCountRow> = match mode {
+        0 => a_keys
+            .iter()
+            .filter(|key| b_keys.contains(key))
+            .filter_map(|key| {
+                let index = a_keys.iter().position(|value| value == key)?;
+                Some(a_rows[index].clone())
+            })
+            .collect(),
+        1 => {
+            let mut out = a_rows.clone();
+            for (index, key) in b_keys.iter().enumerate() {
+                if !a_keys.contains(key) {
+                    out.push(ListCountRow {
+                        value: b_rows[index].value.clone(),
+                        count: 1,
+                    });
+                }
+            }
+            out
+        }
+        2 => a_keys
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| !b_keys.contains(*key))
+            .map(|(index, _)| a_rows[index].clone())
+            .collect(),
+        _ => b_keys
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| !a_keys.contains(*key))
+            .map(|(index, _)| b_rows[index].clone())
+            .collect(),
+    };
+    let _ = count_of;
+    rows.iter()
+        .map(|row| {
+            if with_counts {
+                format!("{}\t{}", row.value, row.count)
+            } else {
+                row.value.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,5 +422,24 @@ mod tests {
         let simulated = color_blindness(source.to_str().expect("path"), 1).expect("simulate");
         assert!(simulated.contains("Preset: 1"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_compare_modes_case_trim_and_counts() {
+        let left = "A\nb\nb\n";
+        let right = "a\nc";
+        assert_eq!(list_compare_with(left, right, 0, false, true, false), "A");
+        assert_eq!(
+            list_compare_with(left, right, 1, false, true, false),
+            "A\nb\nc"
+        );
+        assert_eq!(list_compare_with(left, right, 2, false, true, false), "b");
+        assert_eq!(list_compare_with(left, right, 3, false, true, false), "c");
+        assert_eq!(list_compare_with(left, right, 0, true, true, false), "");
+        assert_eq!(list_compare_with(left, right, 2, false, true, true), "b\t2");
+        assert_eq!(
+            list_compare_with("a\n\nB", "a", 1, false, true, false),
+            "a\nB"
+        );
     }
 }

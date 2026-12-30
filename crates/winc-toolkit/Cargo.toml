@@ -37,6 +37,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 similar = "2.7"
 toml = { version = "0.8", features = ["preserve_order"] }
+toml_edit = "0.22"
 uuid = { version = "1", features = ["v4", "v7"] }
 xsd-schema = "0.4"
 

@@ -1,6 +1,6 @@
 //! 二维码 SVG 生成与 Cron 表达式解析。
 
-use chrono::{Datelike, Timelike, Utc};
+use chrono::{Datelike, FixedOffset, Local, Timelike, Utc};
 
 /// 把文本编码为 SVG 二维码。
 ///
@@ -110,6 +110,241 @@ pub fn cron_next(expr: &str, count: usize) -> Result<String, String> {
     Err(format!("no matching run found for: {expr}"))
 }
 
+fn parse_field_named(
+    field: &str,
+    min: u32,
+    max: u32,
+    names: Option<&[&str]>,
+    wrap: Option<u32>,
+) -> Result<Vec<u32>, String> {
+    let field = if field == "?" { "*" } else { field };
+    let replace_name = |token: &str| -> Result<u32, String> {
+        let lower = token.to_ascii_lowercase();
+        if let Some(names) = names
+            && let Some(index) = names.iter().position(|name| *name == lower)
+        {
+            return Ok(min + index as u32);
+        }
+        token
+            .parse::<u32>()
+            .map_err(|_| format!("invalid cron value: {token}"))
+    };
+    let mut values = Vec::new();
+    for part in field.split(',') {
+        let (range, step) = match part.split_once('/') {
+            Some((range, step)) => (
+                range,
+                step.parse::<u32>()
+                    .map_err(|_| "invalid cron step".to_owned())?,
+            ),
+            None => (part, 1),
+        };
+        if step == 0 {
+            return Err("cron step must be positive".into());
+        }
+        let (start, end) = if range == "*" {
+            (min, max)
+        } else if let Some((start, end)) = range.split_once('-') {
+            (replace_name(start)?, replace_name(end)?)
+        } else {
+            let value = replace_name(range)?;
+            if part.contains('/') {
+                (value, max)
+            } else {
+                (value, value)
+            }
+        };
+        if start < min || end > max || start > end {
+            return Err(format!("cron value out of range {min}..={max}"));
+        }
+        for value in (start..=end).step_by(step as usize) {
+            values.push(match wrap {
+                Some(_) => value % max,
+                None => value,
+            });
+        }
+    }
+    values.sort_unstable();
+    values.dedup();
+    Ok(values)
+}
+
+struct CronSchedule {
+    seconds: Vec<u32>,
+    minutes: Vec<u32>,
+    hours: Vec<u32>,
+    days: Vec<u32>,
+    months: Vec<u32>,
+    weekdays: Vec<u32>,
+}
+
+const MONTH_NAMES: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const DAY_NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+fn parse_cron_schedule(expr: &str) -> Result<CronSchedule, String> {
+    let fields: Vec<&str> = expr.split_whitespace().collect();
+    let (seconds, rest) = match fields.len() {
+        5 => ("0", &fields[..]),
+        6 => (fields[0], &fields[1..]),
+        _ => return Err("cron expression must have 5 or 6 fields".into()),
+    };
+    Ok(CronSchedule {
+        seconds: parse_field_named(seconds, 0, 59, None, None)?,
+        minutes: parse_field_named(rest[0], 0, 59, None, None)?,
+        hours: parse_field_named(rest[1], 0, 23, None, None)?,
+        days: parse_field_named(rest[2], 1, 31, None, None)?,
+        months: parse_field_named(rest[3], 1, 12, Some(&MONTH_NAMES), None)?,
+        weekdays: parse_field_named(rest[4], 0, 7, Some(&DAY_NAMES), Some(7))?,
+    })
+}
+
+impl CronSchedule {
+    fn matches(&self, time: chrono::DateTime<FixedOffset>) -> bool {
+        let weekday = time.weekday().num_days_from_sunday();
+        self.seconds.contains(&time.second())
+            && self.minutes.contains(&time.minute())
+            && self.hours.contains(&time.hour())
+            && self.days.contains(&time.day())
+            && self.months.contains(&time.month())
+            && self.weekdays.contains(&weekday)
+    }
+}
+
+enum CronTz {
+    Named(chrono_tz::Tz),
+    Local,
+}
+
+impl CronTz {
+    fn label(&self) -> String {
+        match self {
+            Self::Named(tz) => tz.name().to_owned(),
+            Self::Local => "local".to_owned(),
+        }
+    }
+
+    fn local_time(&self, utc: chrono::DateTime<Utc>) -> chrono::DateTime<FixedOffset> {
+        match self {
+            Self::Named(tz) => utc.with_timezone(tz).fixed_offset(),
+            Self::Local => {
+                let offset = *Local::now().offset();
+                utc.with_timezone(&offset).fixed_offset()
+            }
+        }
+    }
+}
+
+fn parse_cron_tz(timezone: &str) -> Result<CronTz, String> {
+    let name = timezone.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case("local") {
+        return Ok(CronTz::Local);
+    }
+    name.parse::<chrono_tz::Tz>()
+        .map(CronTz::Named)
+        .map_err(|_| format!("unknown timezone: {name}"))
+}
+
+fn cron_description(expr: &str) -> String {
+    let normalized: Vec<&str> = expr.split_whitespace().collect();
+    let fields: &[&str] = if normalized.len() == 6 {
+        &normalized[1..]
+    } else {
+        &normalized[..]
+    };
+    if fields.len() != 5 {
+        return "Invalid cron expression".into();
+    }
+    let [minute, hour, day, month, weekday] =
+        [fields[0], fields[1], fields[2], fields[3], fields[4]];
+    match (minute, hour, day, month, weekday) {
+        ("*", "*", "*", "*", "*") => "Every minute".into(),
+        (m, "*", "*", "*", "*") if m.starts_with("*/") => {
+            format!("Every {} minutes", &m[2..])
+        }
+        ("0", "*", "*", "*", "*") => "Every hour".into(),
+        ("0", "0", "*", "*", "*") => "Every day at 00:00".into(),
+        ("0", h, "*", "*", "1-5" | "mon-fri") => {
+            format!("At {h:0>2}:00, Monday through Friday")
+        }
+        (m, h, d, mo, w) => {
+            format!("At {h:0>2}:{m:0>2} on day {d} of month {mo}, weekday {w}")
+        }
+    }
+}
+
+/// Cron 解析（对齐 qraft：5/6 段、数量 1..=100、时区、下一次/上一次执行时间、描述）。
+///
+/// # Errors
+///
+/// 表达式或时区非法时返回错误。
+pub fn cron_schedule(expr: &str, count: usize, timezone: &str) -> Result<String, String> {
+    let schedule = parse_cron_schedule(expr)?;
+    let tz = parse_cron_tz(timezone)?;
+    let count = count.clamp(1, 100);
+    let has_seconds = expr.split_whitespace().count() == 6;
+    let now = Utc::now();
+    let step_seconds: i64 = if has_seconds { 1 } else { 60 };
+    let mut next = Vec::new();
+    let mut cursor = now
+        .with_second(0)
+        .and_then(|time| time.with_nanosecond(0))
+        .unwrap_or(now)
+        + chrono::Duration::seconds(step_seconds);
+    let max_steps = if has_seconds {
+        366 * 24 * 3600
+    } else {
+        366 * 24 * 60 * 2
+    };
+    for _ in 0..max_steps {
+        if schedule.matches(tz.local_time(cursor)) {
+            next.push(tz.local_time(cursor));
+            if next.len() >= count {
+                break;
+            }
+        }
+        cursor += chrono::Duration::seconds(step_seconds);
+    }
+    let mut previous = Vec::new();
+    let mut cursor = now
+        .with_second(0)
+        .and_then(|time| time.with_nanosecond(0))
+        .unwrap_or(now)
+        - chrono::Duration::seconds(step_seconds);
+    for _ in 0..max_steps {
+        if schedule.matches(tz.local_time(cursor)) {
+            previous.push(tz.local_time(cursor));
+            if previous.len() >= count {
+                break;
+            }
+        }
+        cursor -= chrono::Duration::seconds(step_seconds);
+    }
+    let format = if has_seconds {
+        "%Y-%m-%d %H:%M:%S"
+    } else {
+        "%Y-%m-%d %H:%M"
+    };
+    let mut out = format!(
+        "Expression: {}\nDescription: {}\nTimezone: {}",
+        expr.trim(),
+        cron_description(expr),
+        tz.label()
+    );
+    out.push_str("\nNext:");
+    for time in &next {
+        use std::fmt::Write as _;
+        let _ = write!(out, "\n- {}", time.format(format));
+    }
+    out.push_str("\nPrevious:");
+    for time in &previous {
+        use std::fmt::Write as _;
+        let _ = write!(out, "\n- {}", time.format(format));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +367,28 @@ mod tests {
             assert_eq!(minute % 5, 0, "{line}");
         }
         assert!(cron_next("bad cron", 1).is_err());
+    }
+
+    #[test]
+    fn cron_schedule_supports_seconds_timezone_and_previous() {
+        let out = cron_schedule("*/5 * * * *", 3, "UTC").expect("cron");
+        assert!(out.contains("Description: Every 5 minutes"));
+        assert!(out.contains("Timezone: UTC"));
+        assert!(out.contains("Next:"));
+        assert!(out.contains("Previous:"));
+        assert!(out.matches("\n- 20").count() >= 3);
+        let with_seconds = cron_schedule("*/10 * * * * *", 2, "Asia/Shanghai").expect("seconds");
+        assert!(with_seconds.contains("Timezone: Asia/Shanghai"));
+        assert!(
+            with_seconds
+                .lines()
+                .any(|line| line.matches(':').count() >= 2 && line.starts_with("- "))
+        );
+        let named = cron_schedule("0 9 * * mon-fri", 2, "UTC").expect("named");
+        assert!(named.contains("Monday through Friday"));
+        let local = cron_schedule("0 0 * * *", 1, "local").expect("local");
+        assert!(local.contains("Timezone: local"));
+        assert!(cron_schedule("bad", 1, "UTC").is_err());
+        assert!(cron_schedule("0 0 * * *", 1, "No/Such").is_err());
     }
 }

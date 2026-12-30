@@ -185,6 +185,8 @@ pub(crate) enum ToolkitHit {
     SimplePick,
     /// 通用工具页：导出输出文件。
     SimpleSave,
+    /// 通用工具页的按钮动作（文本处理等）。
+    SimpleAction(usize),
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -1009,6 +1011,7 @@ impl App {
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
             ToolkitHit::SimplePick => self.simple_pick_file(),
             ToolkitHit::SimpleSave => self.simple_save_file(),
+            ToolkitHit::SimpleAction(index) => self.simple_action(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);

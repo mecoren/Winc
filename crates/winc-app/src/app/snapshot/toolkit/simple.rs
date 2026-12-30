@@ -200,11 +200,14 @@ fn formatter_and_regex_tools_run_through_generic_page() {
     open_generic(&mut app, "json_minifier");
     app.run(winc_editor::Command::Insert("b\na\nb".into()));
     paint(&mut app);
-    press(&mut app, ToolkitHit::SimpleOption(0, 7));
-    paint(&mut app);
-    press(&mut app, ToolkitHit::Run);
+    press(&mut app, ToolkitHit::SimpleAction(14));
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "b\na");
+    press(&mut app, ToolkitHit::SimpleAction(43));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(15));
+    paint(&mut app);
     assert_eq!(text(&app, output), "a\nb");
 
     let mut app = toolkit_app();
@@ -255,10 +258,18 @@ fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
-    let out = text(&app, output);
-    assert!(out.contains("- a"));
-    assert!(out.contains("+ c"));
-    assert!(out.contains("= b"));
+    assert_eq!(text(&app, output), "b");
+    press(&mut app, ToolkitHit::SimpleOption(0, 2));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "a");
+    press(&mut app, ToolkitHit::SimpleOption(0, 3));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "c");
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    press(&mut app, ToolkitHit::SimpleToggle(2));
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "b\t1");
 }
 
 #[test]
@@ -439,4 +450,153 @@ fn digest_bytes(hex: &str) -> Vec<u8> {
                 .and_then(|pair| u8::from_str_radix(pair, 16).ok())
         })
         .collect()
+}
+
+#[test]
+fn aligned_formatter_converter_and_text_options() {
+    // 文本处理：按钮动作 + 查找替换
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_minifier");
+    app.run(winc_editor::Command::Insert("a1 b22".into()));
+    paint(&mut app);
+    app.toolkit.simple.fields[0].set_text(r"(\d+)");
+    app.toolkit.simple.fields[1].set_text("[$1]");
+    press(&mut app, ToolkitHit::SimpleAction(33));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "a[1] b[22]");
+
+    // SQL：方言、关键字小写、单行压缩
+    let mut app = toolkit_app();
+    open_generic(&mut app, "sql_formatter");
+    app.toolkit.simple.fields[0].set_text("postgresql");
+    app.run(winc_editor::Command::Insert("SELECT *\nFROM users".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let sql = text(&app, output);
+    assert!(sql.contains("select") && !sql.contains('\n'));
+
+    // XML：属性换行
+    let mut app = toolkit_app();
+    open_generic(&mut app, "xml_formatter");
+    app.run(winc_editor::Command::Insert(
+        r#"<r a="1" b="2"><x>1</x></r>"#.into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("a=\"1\"\n  b=\"2\""));
+
+    // YAML：键排序
+    let mut app = toolkit_app();
+    open_generic(&mut app, "yaml_formatter");
+    app.run(winc_editor::Command::Insert("b: 1\na: 2".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let yaml = text(&app, output);
+    assert!(yaml.find("a:").unwrap() < yaml.find("b:").unwrap());
+
+    // TOML：键重排
+    let mut app = toolkit_app();
+    open_generic(&mut app, "toml_formatter");
+    app.run(winc_editor::Command::Insert("b = 1\na = 2".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(1));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let toml = text(&app, output);
+    assert!(toml.find('a').unwrap() < toml.find('b').unwrap());
+
+    // 正则：标志位与替换模板
+    let mut app = toolkit_app();
+    open_generic(&mut app, "regex_tester");
+    app.toolkit.simple.fields[0].set_text("ABC");
+    app.run(winc_editor::Command::Insert("abc ABC".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Matches: 2"));
+
+    // JSON→CSV：分隔符与深层展平
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_csv_converter");
+    app.toolkit.simple.fields[0].set_text(";");
+    press(&mut app, ToolkitHit::SimpleToggle(2));
+    app.run(winc_editor::Command::Insert(
+        r#"[{"a":{"b":1},"c":"x;y"}]"#.into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let csv_out = text(&app, output);
+    assert!(csv_out.contains("a.b;c"), "output: {csv_out:?}");
+    assert!(csv_out.contains("\"x;y\""));
+
+    // JSON 数组表格：TSV
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_array_table");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.run(winc_editor::Command::Insert(r#"[{"a":1,"b":2}]"#.into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("a\tb"));
+
+    // 颜色转换：RGBA 与命名色
+    let mut app = toolkit_app();
+    open_generic(&mut app, "color_converter");
+    app.run(winc_editor::Command::Insert("rgba(255, 0, 0, 0.5)".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let color = text(&app, output);
+    assert!(color.contains("HEX: #ff000080"));
+    assert!(color.contains("Alpha: 0.5"));
+    assert!(color.contains("Nearest name: red"));
+
+    // IPv4 子网拆分 / IPv6 解析
+    let mut app = toolkit_app();
+    open_generic(&mut app, "ipv4_subnet_calculator");
+    app.toolkit.simple.fields[0].set_text("28");
+    app.run(winc_editor::Command::Insert("192.168.1.130/26".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Split /28: 4 subnet(s)"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "ip_parser");
+    app.run(winc_editor::Command::Insert("2001:db8::/48".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("CIDR: 2001:db8::/48"));
+
+    // Cron：含秒模式与数量
+    let mut app = toolkit_app();
+    open_generic(&mut app, "cron_parser");
+    app.toolkit.simple.fields[0].set_text("2");
+    app.toolkit.simple.fields[1].set_text("UTC");
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    app.run(winc_editor::Command::Insert("*/10 * * * * *".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let cron = text(&app, output);
+    assert!(cron.contains("Timezone: UTC"));
+    assert!(cron.contains("Next:"));
+    assert!(cron.contains("Previous:"));
 }

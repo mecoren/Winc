@@ -66,6 +66,17 @@ const NO_EXTRAS: SimpleExtras = SimpleExtras {
     save: None,
 };
 
+/// 通用工具页的按钮动作（用于文本处理等按钮驱动的工具）。
+pub(crate) struct SimpleAction {
+    /// 按钮文字。
+    pub label: Localized,
+    /// 动作标识（由各工具的 run 解释）。
+    pub op: usize,
+}
+
+/// 每个配置行最多显示的动作按钮数量。
+pub(crate) const ACTIONS_PER_ROW: usize = 6;
+
 /// 通用工具配置面板的一行高度（逻辑像素）。
 pub(crate) const SIMPLE_ROW_H: f32 = 30.0;
 /// 通用工具配置面板的上下留白（逻辑像素）。
@@ -76,7 +87,7 @@ pub(crate) const TOGGLES_PER_ROW: usize = 3;
 pub(crate) const FIELDS_PER_ROW: usize = 2;
 
 /// 分段选项的最大数量。
-pub(crate) const MAX_CHOICES: usize = 6;
+pub(crate) const MAX_CHOICES: usize = 8;
 /// 单行文本输入的最大数量。
 pub(crate) const MAX_FIELDS: usize = 6;
 /// 开关选项的最大数量。
@@ -89,9 +100,19 @@ pub(crate) fn config_rows(tool_id: &str) -> usize {
     };
     let extras = extras(tool_id);
     spec.options.len()
+        + actions(tool_id).len().div_ceil(ACTIONS_PER_ROW)
         + extras.toggles.len().div_ceil(TOGGLES_PER_ROW)
         + usize::from(extras.pick.is_some())
         + spec.fields.len().div_ceil(FIELDS_PER_ROW)
+}
+
+/// 返回工具的按钮动作列表；没有时返回空切片。
+pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
+    match tool_id {
+        "json_minifier" => TEXT_ACTIONS,
+        "duplicate_detector" => DUPLICATE_ACTIONS,
+        _ => &[],
+    }
 }
 
 /// 工具是否在输入或配置变化后自动执行（与 qraft 的实时预览一致）。
@@ -103,7 +124,6 @@ pub(crate) fn auto_run(tool_id: &str) -> bool {
             | "jwt_parser"
             | "basic_auth_generator"
             | "hmac_generator"
-            | "json_minifier"
             | "sql_formatter"
             | "xml_formatter"
             | "yaml_formatter"
@@ -289,20 +309,60 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
             pick: None,
             save: Some("output.html"),
         },
+        "json_minifier" => SimpleExtras {
+            toggles: TEXT_TOGGLES,
+            pick: None,
+            save: None,
+        },
+        "sql_formatter" => SimpleExtras {
+            toggles: SQL_TOGGLES,
+            pick: None,
+            save: None,
+        },
         "xml_formatter" => SimpleExtras {
-            toggles: &[],
+            toggles: XML_TOGGLES,
             pick: None,
             save: Some("output.xml"),
         },
         "yaml_formatter" => SimpleExtras {
-            toggles: &[],
+            toggles: YAML_TOGGLES,
             pick: None,
             save: Some("output.yaml"),
         },
         "toml_formatter" => SimpleExtras {
-            toggles: &[],
+            toggles: TOML_TOGGLES,
             pick: None,
             save: Some("output.toml"),
+        },
+        "regex_tester" => SimpleExtras {
+            toggles: REGEX_TOGGLES,
+            pick: None,
+            save: None,
+        },
+        "json_csv_converter" => SimpleExtras {
+            toggles: JSON_CSV_TOGGLES,
+            pick: None,
+            save: None,
+        },
+        "duplicate_detector" => SimpleExtras {
+            toggles: DUPLICATE_TOGGLES,
+            pick: None,
+            save: Some("duplicates.tsv"),
+        },
+        "json_array_table" => SimpleExtras {
+            toggles: JSON_TABLE_TOGGLES,
+            pick: None,
+            save: None,
+        },
+        "cron_parser" => SimpleExtras {
+            toggles: CRON_TOGGLES,
+            pick: None,
+            save: None,
+        },
+        "list_comparer" => SimpleExtras {
+            toggles: LIST_COMPARE_TOGGLES,
+            pick: None,
+            save: None,
         },
         _ => NO_EXTRAS,
     }
@@ -319,6 +379,8 @@ pub(crate) struct SimpleToolState {
     pub fields: [TextField; MAX_FIELDS],
     /// 开关状态。
     pub toggles: [bool; MAX_TOGGLES],
+    /// 当前选中的按钮动作（`None` 时由工具决定默认动作）。
+    pub action: Option<usize>,
 }
 
 impl SimpleToolState {
@@ -328,6 +390,7 @@ impl SimpleToolState {
         self.choices = [0; MAX_CHOICES];
         self.fields = std::array::from_fn(|_| TextField::default());
         self.toggles = [false; MAX_TOGGLES];
+        self.action = None;
         if let Some(spec) = spec(tool) {
             for (index, option) in spec.options.iter().take(MAX_CHOICES).enumerate() {
                 self.choices[index] = option.default;
@@ -359,7 +422,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "sql_formatter" => Some(&SQL),
         "xml_formatter" => Some(&XML),
         "yaml_formatter" => Some(&YAML),
-        "toml_formatter" => Some(&PLAIN),
+        "toml_formatter" => Some(&TOML),
         "regex_tester" => Some(&REGEX),
         "lorem_ipsum" => Some(&LOREM),
         "password_generator" => Some(&PASSWORD),
@@ -368,18 +431,18 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "nanoid_generator" => Some(&NANOID),
         "number_base_converter" => Some(&NUMBER_BASE),
         "timestamp_converter" => Some(&TIMESTAMP),
-        "color_converter" => Some(&PLAIN),
+        "color_converter" => Some(&COLOR),
         "ip_parser" => Some(&PLAIN),
-        "ipv4_subnet_calculator" => Some(&PLAIN),
+        "ipv4_subnet_calculator" => Some(&IPV4_SUBNET),
         "json_csv_converter" => Some(&JSON_CSV),
-        "json_array_table" => Some(&PLAIN),
+        "json_array_table" => Some(&JSON_TABLE),
         "duplicate_detector" => Some(&DUPLICATE),
         "qrcode_tool" => Some(&PLAIN),
-        "cron_parser" => Some(&PLAIN),
+        "cron_parser" => Some(&CRON),
         "folder_analyzer" => Some(&PATH),
         "image_metadata" => Some(&PATH),
         "markdown_editor" => Some(&PLAIN),
-        "list_comparer" => Some(&PLAIN),
+        "list_comparer" => Some(&LIST_COMPARE),
         "image_converter" => Some(&IMAGE),
         "png_compressor" => Some(&PATH),
         "color_blindness_simulator" => Some(&COLOR_BLIND),
@@ -765,74 +828,401 @@ const OTP: SimpleSpec = SimpleSpec {
     ],
 };
 
+const TEXT_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "转义",
+            en: "Escape",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "去转义",
+            en: "Unescape",
+        },
+        op: 1,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "去空白",
+            en: "Strip whitespace",
+        },
+        op: 2,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "URL 编码",
+            en: "URL encode",
+        },
+        op: 3,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "整链编码",
+            en: "URL encode URI",
+        },
+        op: 4,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "URL 解码",
+            en: "URL decode",
+        },
+        op: 5,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "Unicode→中文",
+            en: "Unicode → Chinese",
+        },
+        op: 6,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "中文→Unicode",
+            en: "Chinese → Unicode",
+        },
+        op: 7,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "标点→英文",
+            en: "CN symbols → ASCII",
+        },
+        op: 8,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "大写",
+            en: "UPPER",
+        },
+        op: 9,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "小写",
+            en: "lower",
+        },
+        op: 10,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "句首大写",
+            en: "Capitalize sentences",
+        },
+        op: 11,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "词首大写",
+            en: "Capitalize words",
+        },
+        op: 12,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "反转文本",
+            en: "Reverse text",
+        },
+        op: 13,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "行去重",
+            en: "Unique lines",
+        },
+        op: 14,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "行排序",
+            en: "Sort lines",
+        },
+        op: 15,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "camelCase",
+            en: "camelCase",
+        },
+        op: 16,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "PascalCase",
+            en: "PascalCase",
+        },
+        op: 17,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "snake_case",
+            en: "snake_case",
+        },
+        op: 18,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "kebab-case",
+            en: "kebab-case",
+        },
+        op: 19,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "CONSTANT_CASE",
+            en: "CONSTANT_CASE",
+        },
+        op: 20,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "去行空白",
+            en: "Trim lines",
+        },
+        op: 21,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "删空行",
+            en: "Remove empty lines",
+        },
+        op: 22,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "删换行",
+            en: "Remove line breaks",
+        },
+        op: 23,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "LF→CRLF",
+            en: "LF → CRLF",
+        },
+        op: 24,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "CRLF→LF",
+            en: "CRLF → LF",
+        },
+        op: 25,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "行降序",
+            en: "Sort lines desc",
+        },
+        op: 26,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "自然排序",
+            en: "Natural sort",
+        },
+        op: 27,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "反转行序",
+            en: "Reverse lines",
+        },
+        op: 28,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "行洗牌",
+            en: "Shuffle lines",
+        },
+        op: 29,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "大小写互换",
+            en: "Swap case",
+        },
+        op: 30,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "全角→半角",
+            en: "Fullwidth → ASCII",
+        },
+        op: 31,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "相邻去重",
+            en: "Remove adjacent duplicates",
+        },
+        op: 32,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "查找替换",
+            en: "Find & replace",
+        },
+        op: 100,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取 URL",
+            en: "Extract URLs",
+        },
+        op: 101,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取邮箱",
+            en: "Extract emails",
+        },
+        op: 102,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取 IP",
+            en: "Extract IPs",
+        },
+        op: 103,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取日期",
+            en: "Extract dates",
+        },
+        op: 104,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取引号内容",
+            en: "Extract quoted",
+        },
+        op: 105,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "词频统计",
+            en: "Word frequency",
+        },
+        op: 106,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "删除包含行",
+            en: "Remove lines containing",
+        },
+        op: 107,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "添加前缀",
+            en: "Add prefix",
+        },
+        op: 108,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "添加行号",
+            en: "Number lines",
+        },
+        op: 109,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "输出→输入",
+            en: "Use output as input",
+        },
+        op: 110,
+    },
+];
+
 const TEXT: SimpleSpec = SimpleSpec {
-    options: &[SimpleOption {
-        labels: &[
-            Localized {
-                zh: "转义",
-                en: "Escape",
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "查找 / 模式",
+                en: "Find / pattern",
             },
-            Localized {
-                zh: "去转义",
-                en: "Unescape",
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "替换为",
+                en: "Replacement",
             },
-            Localized {
-                zh: "去空白",
-                en: "Trim",
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "关键字",
+                en: "Keyword",
             },
-            Localized {
-                zh: "URL 编码",
-                en: "URL encode",
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "行前缀",
+                en: "Prefix",
             },
-            Localized {
-                zh: "URL 解码",
-                en: "URL decode",
-            },
-            Localized {
-                zh: "大写",
-                en: "UPPER",
-            },
-            Localized {
-                zh: "小写",
-                en: "lower",
-            },
-            Localized {
-                zh: "排序去重",
-                en: "Sort+unique",
-            },
-        ],
-        default: 0,
-    }],
-    fields: &[],
+            default: "",
+        },
+    ],
 };
 
 const SQL: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
             Localized {
-                zh: "通用",
-                en: "Generic",
+                zh: "关键字大写",
+                en: "UPPER",
             },
             Localized {
-                zh: "PostgreSQL",
-                en: "PostgreSQL",
+                zh: "关键字小写",
+                en: "lower",
             },
             Localized {
-                zh: "SQL Server",
-                en: "SQL Server",
+                zh: "保留大小写",
+                en: "Preserve",
             },
         ],
         default: 0,
     }],
-    fields: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "方言 (sql/mysql/postgresql/...)",
+                en: "Dialect (sql/mysql/postgresql/...)",
+            },
+            default: "sql",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "缩进 (2/4/tab)",
+                en: "Indent (2/4/tab)",
+            },
+            default: "2",
+        },
+    ],
 };
 
 const XML: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
             Localized {
-                zh: "格式化",
-                en: "Format",
+                zh: "2 空格",
+                en: "2 spaces",
+            },
+            Localized {
+                zh: "4 空格",
+                en: "4 spaces",
+            },
+            Localized {
+                zh: "Tab",
+                en: "Tab",
             },
             Localized {
                 zh: "精简",
@@ -848,8 +1238,12 @@ const YAML: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
             Localized {
-                zh: "格式化",
-                en: "Format",
+                zh: "2 空格",
+                en: "2 spaces",
+            },
+            Localized {
+                zh: "4 空格",
+                en: "4 spaces",
             },
             Localized {
                 zh: "精简",
@@ -861,16 +1255,139 @@ const YAML: SimpleSpec = SimpleSpec {
     fields: &[],
 };
 
+const TOML: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "2 空格",
+                en: "2 spaces",
+            },
+            Localized {
+                zh: "4 空格",
+                en: "4 spaces",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const XML_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "属性换行",
+        en: "Attributes on new lines",
+    },
+    default: false,
+}];
+const YAML_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "键排序",
+        en: "Sort keys",
+    },
+    default: false,
+}];
+const TOML_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "表项对齐",
+            en: "Align entries",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "键重排",
+            en: "Reorder keys",
+        },
+        default: false,
+    },
+];
+const SQL_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "压缩为单行",
+        en: "Minify",
+    },
+    default: false,
+}];
+const TEXT_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "正则模式",
+            en: "Regex",
+        },
+        default: true,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "区分大小写",
+            en: "Case sensitive",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "附加统计",
+            en: "Append stats",
+        },
+        default: false,
+    },
+];
+
+const REGEX_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "忽略大小写 (i)",
+            en: "Ignore case (i)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "多行 (m)",
+            en: "Multiline (m)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "点匹配换行 (s)",
+            en: "Dot matches newline (s)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "忽略空白 (x)",
+            en: "Ignore whitespace (x)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "交换贪婪 (U)",
+            en: "Swap greed (U)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "CRLF 模式 (R)",
+            en: "CRLF mode (R)",
+        },
+        default: false,
+    },
+];
+
 const REGEX: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
             Localized {
-                zh: "查找",
-                en: "Find",
+                zh: "匹配信息",
+                en: "Match info",
             },
             Localized {
-                zh: "替换",
-                en: "Replace",
+                zh: "替换结果",
+                en: "Substitution",
             },
         ],
         default: 0,
@@ -885,7 +1402,7 @@ const REGEX: SimpleSpec = SimpleSpec {
         },
         SimpleField {
             label: Localized {
-                zh: "替换为",
+                zh: "替换模板",
                 en: "Replacement",
             },
             default: "",
@@ -1105,6 +1622,30 @@ const TIMESTAMP: SimpleSpec = SimpleSpec {
     }],
 };
 
+const JSON_CSV_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "CSV 含表头",
+            en: "CSV has header",
+        },
+        default: true,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "类型推断",
+            en: "Infer types",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "深层展平",
+            en: "Deep flatten",
+        },
+        default: false,
+    },
+];
+
 const JSON_CSV: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
@@ -1119,25 +1660,253 @@ const JSON_CSV: SimpleSpec = SimpleSpec {
         ],
         default: 0,
     }],
-    fields: &[],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "分隔符 ( , ; Tab | )",
+            en: "Delimiter ( , ; Tab | )",
+        },
+        default: ",",
+    }],
 };
 
+const DUPLICATE_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "统计表格",
+            en: "Count table",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "去重",
+            en: "Deduplicate",
+        },
+        op: 1,
+    },
+];
+
+const DUPLICATE_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "包含唯一行",
+        en: "Include unique rows",
+    },
+    default: true,
+}];
+
 const DUPLICATE: SimpleSpec = SimpleSpec {
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "按行",
+                    en: "Line",
+                },
+                Localized {
+                    zh: "子串",
+                    en: "Substring",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "保留首个",
+                    en: "Keep first",
+                },
+                Localized {
+                    zh: "保留末尾",
+                    en: "Keep last",
+                },
+                Localized {
+                    zh: "全部删除",
+                    en: "Remove all",
+                },
+            ],
+            default: 0,
+        },
+    ],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "子串偏移",
+                en: "Substring offset",
+            },
+            default: "0",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "子串长度",
+                en: "Substring length",
+            },
+            default: "1",
+        },
+    ],
+};
+
+const JSON_TABLE_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "深层展平",
+            en: "Deep flatten",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "首行作表头",
+            en: "First row as header",
+        },
+        default: false,
+    },
+];
+
+const JSON_TABLE: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
         labels: &[
             Localized {
-                zh: "检测重复",
-                en: "Find duplicates",
+                zh: "Markdown",
+                en: "Markdown",
             },
             Localized {
-                zh: "去重",
-                en: "Deduplicate",
+                zh: "TSV",
+                en: "TSV",
+            },
+            Localized {
+                zh: "CSV",
+                en: "CSV",
             },
         ],
         default: 0,
     }],
     fields: &[],
 };
+
+const COLOR: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "自动",
+                en: "Auto",
+            },
+            Localized {
+                zh: "HEX",
+                en: "HEX",
+            },
+            Localized {
+                zh: "RGB",
+                en: "RGB",
+            },
+            Localized {
+                zh: "HSL",
+                en: "HSL",
+            },
+            Localized {
+                zh: "HSV",
+                en: "HSV",
+            },
+            Localized {
+                zh: "CMYK",
+                en: "CMYK",
+            },
+            Localized {
+                zh: "CSS 名称",
+                en: "CSS name",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const IPV4_SUBNET: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "子网拆分前缀 (可选)",
+            en: "Split prefix (optional)",
+        },
+        default: "",
+    }],
+};
+
+const CRON: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "数量 (1-100)",
+                en: "Count (1-100)",
+            },
+            default: "5",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "时区 (local/UTC/IANA)",
+                en: "Timezone (local/UTC/IANA)",
+            },
+            default: "local",
+        },
+    ],
+};
+
+const CRON_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "含秒字段 (6 段)",
+        en: "Include seconds (6 fields)",
+    },
+    default: false,
+}];
+
+const LIST_COMPARE: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "交集",
+                en: "Intersection",
+            },
+            Localized {
+                zh: "并集",
+                en: "Union",
+            },
+            Localized {
+                zh: "仅 A",
+                en: "Only A",
+            },
+            Localized {
+                zh: "仅 B",
+                en: "Only B",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const LIST_COMPARE_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "区分大小写",
+            en: "Case sensitive",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "去空白",
+            en: "Trim items",
+        },
+        default: true,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "显示计数",
+            en: "With counts",
+        },
+        default: false,
+    },
+];
 
 const IMAGE: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
@@ -1217,9 +1986,37 @@ pub(crate) fn run(
     choices: &[usize; MAX_CHOICES],
     fields: &[String; MAX_FIELDS],
     toggles: &[bool; MAX_TOGGLES],
+    action: Option<usize>,
 ) -> Result<String, String> {
     let _ = toggles;
     match tool_id {
+        "json_minifier" => {
+            let result = match action.unwrap_or(0) {
+                0..=32 => {
+                    winc_toolkit::formatter_tools::text_transform(action.unwrap_or(0), input)?
+                }
+                100 => winc_toolkit::formatter_tools::apply_find_replace(
+                    input, &fields[0], &fields[1], toggles[0], toggles[1],
+                )?,
+                101..=105 => winc_toolkit::formatter_tools::extract_pattern(
+                    input,
+                    action.unwrap_or(101) - 101,
+                ),
+                106 => winc_toolkit::formatter_tools::word_frequency(input, None),
+                107 => winc_toolkit::formatter_tools::remove_lines_containing(input, &fields[2]),
+                108 => winc_toolkit::formatter_tools::add_prefix_suffix(input, &fields[3], ""),
+                109 => winc_toolkit::formatter_tools::number_lines(input),
+                other => return Err(format!("unknown text action: {other}")),
+            };
+            if toggles[2] {
+                Ok(format!(
+                    "{result}\n\n{}",
+                    winc_toolkit::formatter_tools::text_stats_summary(input)
+                ))
+            } else {
+                Ok(result)
+            }
+        }
         "gzip_codec" => match choices[0] {
             0 => winc_toolkit::codec_tools::gzip_encode_text(input),
             _ => winc_toolkit::codec_tools::gzip_decode_text(input),
@@ -1284,22 +2081,42 @@ pub(crate) fn run(
                 winc_toolkit::crypto_tools::aes_decrypt_with(input, &fields[0], choices[1] == 0)
             }
         }
-        "json_minifier" => winc_toolkit::formatter_tools::text_operation(choices[0], input),
-        "sql_formatter" => Ok(winc_toolkit::formatter_tools::sql_format(choices[0], input)),
-        "xml_formatter" => Ok(match choices[0] {
-            0 => winc_toolkit::formatter_tools::xml_format(input),
-            _ => winc_toolkit::formatter_tools::xml_minify(input),
-        }),
-        "yaml_formatter" => match choices[0] {
-            0 => winc_toolkit::formatter_tools::yaml_format(input),
-            _ => winc_toolkit::formatter_tools::yaml_minify(input),
-        },
-        "toml_formatter" => winc_toolkit::formatter_tools::toml_format(input),
-        "regex_tester" => winc_toolkit::formatter_tools::regex_run(
-            &fields[0],
-            input,
-            (choices[0] == 1).then_some(fields[1].as_str()),
+        "sql_formatter" => {
+            let dialect = winc_toolkit::formatter_tools::SQL_DIALECTS
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case(fields[0].trim()))
+                .unwrap_or(0);
+            let indent = match fields[1].trim().to_ascii_lowercase().as_str() {
+                "4" => 1,
+                "tab" | "\t" => 2,
+                _ => 0,
+            };
+            winc_toolkit::formatter_tools::sql_format_with(
+                dialect, indent, choices[0], toggles[0], input,
+            )
+        }
+        "xml_formatter" => {
+            winc_toolkit::formatter_tools::xml_format_with(choices[0], toggles[0], input)
+        }
+        "yaml_formatter" => {
+            winc_toolkit::formatter_tools::yaml_format_with(choices[0], toggles[0], input)
+        }
+        "toml_formatter" => winc_toolkit::formatter_tools::toml_format_with(
+            choices[0], toggles[0], toggles[1], input,
         ),
+        "regex_tester" => {
+            if fields[0].is_empty() {
+                return Ok(String::new());
+            }
+            let mut flags = String::from("g");
+            for (index, flag) in ['i', 'm', 's', 'x', 'U', 'R'].iter().enumerate() {
+                if toggles[index] {
+                    flags.push(*flag);
+                }
+            }
+            let replacement = (choices[0] == 1).then_some(fields[1].as_str());
+            winc_toolkit::formatter_tools::regex_lab(&fields[0], &flags, input, replacement)
+        }
         "lorem_ipsum" => {
             let count = fields[0].trim().parse::<usize>().unwrap_or(3);
             Ok(winc_toolkit::generator_tools::lorem_generate(
@@ -1369,21 +2186,78 @@ pub(crate) fn run(
             };
             winc_toolkit::generator_tools::timestamp_convert_full(input, timezone)
         }
-        "color_converter" => winc_toolkit::converter_tools::color_convert(input),
-        "ip_parser" => winc_toolkit::converter_tools::ip_parse(input),
-        "ipv4_subnet_calculator" => winc_toolkit::converter_tools::ipv4_subnet(input),
-        "json_csv_converter" => winc_toolkit::converter_tools::json_csv(input, choices[0] == 0),
-        "json_array_table" => winc_toolkit::converter_tools::json_array_table(input),
-        "duplicate_detector" => Ok(winc_toolkit::converter_tools::duplicate_lines(
+        "color_converter" => {
+            let formats = ["auto", "hex", "rgb", "hsl", "hsv", "cmyk", "name"];
+            let format = formats.get(choices[0]).copied().unwrap_or("auto");
+            winc_toolkit::color::color_convert_with(input, format)
+        }
+        "ip_parser" => winc_toolkit::converter_tools::ip_parse_full(input),
+        "ipv4_subnet_calculator" => {
+            let split_prefix = if fields[0].trim().is_empty() {
+                None
+            } else {
+                Some(
+                    fields[0]
+                        .trim()
+                        .parse::<u8>()
+                        .map_err(|_| "split prefix must be an integer".to_owned())?,
+                )
+            };
+            winc_toolkit::converter_tools::ipv4_subnet_full(input, split_prefix)
+        }
+        "json_csv_converter" => winc_toolkit::converter_tools::json_csv_with(
             input,
-            choices[0] == 1,
-        )),
+            choices[0] == 0,
+            &fields[0],
+            toggles[0],
+            toggles[1],
+            toggles[2],
+        ),
+        "json_array_table" => winc_toolkit::converter_tools::json_array_table_with(
+            input, choices[0], toggles[0], toggles[1],
+        ),
+        "duplicate_detector" => {
+            let substring = (choices[0] == 1).then_some((
+                fields[0].trim().parse::<usize>().unwrap_or(0),
+                fields[1].trim().parse::<usize>().unwrap_or(1),
+            ));
+            if action.unwrap_or(0) == 1 {
+                Ok(winc_toolkit::converter_tools::duplicate_dedupe(
+                    input, substring, choices[1],
+                ))
+            } else {
+                Ok(winc_toolkit::converter_tools::duplicate_table(
+                    input, substring, toggles[0],
+                ))
+            }
+        }
         "qrcode_tool" => winc_toolkit::utility_tools::qrcode_svg(input),
-        "cron_parser" => winc_toolkit::utility_tools::cron_next(input, 5),
+        "cron_parser" => {
+            let raw = input.trim();
+            let expression = if raw.is_empty() { "0 0 * * *" } else { raw };
+            let expression = if toggles[0] && expression.split_whitespace().count() == 5 {
+                format!("0 {expression}")
+            } else {
+                expression.to_owned()
+            };
+            let count = fields[0].trim().parse::<usize>().unwrap_or(5);
+            let timezone = fields[1].trim();
+            let timezone = if timezone.is_empty() {
+                "local"
+            } else {
+                timezone
+            };
+            winc_toolkit::utility_tools::cron_schedule(&expression, count, timezone)
+        }
         "folder_analyzer" => winc_toolkit::file_tools::folder_analyze(&fields[0]),
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
         "markdown_editor" => Ok(winc_toolkit::extra_tools::markdown_html(input)),
-        "list_comparer" => Ok(winc_toolkit::extra_tools::list_compare(input)),
+        "list_comparer" => {
+            let (left, right) = input.split_once("\n---\n").unwrap_or((input, ""));
+            Ok(winc_toolkit::extra_tools::list_compare_with(
+                left, right, choices[0], toggles[0], toggles[1], toggles[2],
+            ))
+        }
         "image_converter" => {
             let width = fields[1].trim().parse::<u32>().ok();
             winc_toolkit::extra_tools::image_convert(&fields[0], choices[0], width)
@@ -1525,7 +2399,8 @@ impl App {
         let fields =
             std::array::from_fn(|index| self.toolkit.simple.fields[index].text().to_owned());
         let toggles = self.toolkit.simple.toggles;
-        match run(id, &input, &choices, &fields, &toggles) {
+        let action = self.toolkit.simple.action;
+        match run(id, &input, &choices, &fields, &toggles, action) {
             Ok(output) => {
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
@@ -1585,6 +2460,30 @@ impl App {
             self.toolkit.simple.choices[option] = value;
             self.simple_auto_run();
         }
+    }
+
+    /// 点击通用工具的按钮动作并立即执行。
+    pub(super) fn simple_action(&mut self, index: usize) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let Some(action) = actions(tool.id()).get(index) else {
+            return;
+        };
+        if action.op == 110 {
+            let text = self
+                .toolkit
+                .generic
+                .output
+                .and_then(|id| self.doc_text(id))
+                .unwrap_or_default();
+            if let Some(input) = self.toolkit.generic.input {
+                self.doc_replace(input, &text);
+            }
+            return;
+        }
+        self.toolkit.simple.action = Some(action.op);
+        self.simple_run();
     }
 
     /// 切换通用工具的开关。

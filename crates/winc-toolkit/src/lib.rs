@@ -6,6 +6,7 @@ pub mod base64;
 pub mod catalog;
 pub mod clipboard_detect;
 pub mod codec_tools;
+pub mod color;
 pub mod compare;
 pub mod converter_tools;
 pub mod crypto_tools;
