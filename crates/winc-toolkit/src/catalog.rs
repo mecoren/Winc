@@ -189,7 +189,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["certificate", "x509", "pem", "证书", "ssl"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "public_key_decoder",
@@ -215,7 +215,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "gzip_codec",
@@ -607,7 +607,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["otp", "totp", "hotp", "2fa", "动态口令", "两步验证"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "aes_crypto",
@@ -632,7 +632,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "color_blindness_simulator",
@@ -1191,6 +1191,8 @@ mod tests {
             ids,
             [
                 "base64_codec",
+                "certificate_decoder",
+                "public_key_decoder",
                 "gzip_codec",
                 "html_codec",
                 "jwt_parser",
@@ -1198,14 +1200,16 @@ mod tests {
                 "json_formatter",
                 "hash_calculator",
                 "hmac_generator",
+                "otp_generator",
+                "aes_crypto",
                 "text_compare"
             ]
         );
         for category in Category::ALL {
             let expected = match category {
-                Category::Encoder => 5,
+                Category::Encoder => 8,
                 Category::Formatter | Category::Text => 1,
-                Category::Generator => 2,
+                Category::Generator => 3,
                 _ => 0,
             };
             let count = implemented_in(category).count();

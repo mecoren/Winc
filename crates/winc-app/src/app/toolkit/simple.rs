@@ -64,9 +64,18 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "basic_auth_generator" => Some(&BASIC_AUTH),
         "hash_calculator" => Some(&HASH),
         "hmac_generator" => Some(&HMAC),
+        "certificate_decoder" => Some(&PLAIN),
+        "public_key_decoder" => Some(&PLAIN),
+        "aes_crypto" => Some(&AES),
+        "otp_generator" => Some(&OTP),
         _ => None,
     }
 }
+
+const PLAIN: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[],
+};
 
 const GZIP: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
@@ -232,6 +241,80 @@ const HMAC: SimpleSpec = SimpleSpec {
     }],
 };
 
+const AES: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "加密",
+                en: "Encrypt",
+            },
+            Localized {
+                zh: "解密",
+                en: "Decrypt",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "口令",
+            en: "Passphrase",
+        },
+        default: "",
+    }],
+};
+
+const OTP: SimpleSpec = SimpleSpec {
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "TOTP",
+                    en: "TOTP",
+                },
+                Localized {
+                    zh: "HOTP",
+                    en: "HOTP",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "SHA-1",
+                    en: "SHA-1",
+                },
+                Localized {
+                    zh: "SHA-256",
+                    en: "SHA-256",
+                },
+                Localized {
+                    zh: "SHA-512",
+                    en: "SHA-512",
+                },
+            ],
+            default: 0,
+        },
+    ],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "Base32 密钥",
+                en: "Base32 secret",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "HOTP 计数器",
+                en: "HOTP counter",
+            },
+            default: "0",
+        },
+    ],
+};
+
 /// 执行通用工具；错误信息直接作为界面提示返回。
 pub(crate) fn run(
     tool_id: &str,
@@ -257,6 +340,22 @@ pub(crate) fn run(
         )),
         "hash_calculator" => winc_toolkit::security_tools::hash_text(choices[0], input),
         "hmac_generator" => winc_toolkit::security_tools::hmac_text(choices[0], &fields[0], input),
+        "certificate_decoder" => winc_toolkit::crypto_tools::decode_certificate(input),
+        "public_key_decoder" => winc_toolkit::crypto_tools::decode_public_key(input),
+        "aes_crypto" => match choices[0] {
+            0 => winc_toolkit::crypto_tools::aes_encrypt(&fields[0], input),
+            _ => winc_toolkit::crypto_tools::aes_decrypt(&fields[0], input),
+        },
+        "otp_generator" => match choices[0] {
+            0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
+            _ => {
+                let counter = fields[1]
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| "HOTP counter must be a non-negative integer".to_owned())?;
+                winc_toolkit::crypto_tools::hotp(&fields[0], choices[1], counter)
+            }
+        },
         _ => Err(format!("tool {tool_id} is not implemented")),
     }
 }

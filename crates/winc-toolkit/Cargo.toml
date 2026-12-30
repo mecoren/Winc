@@ -10,10 +10,14 @@ homepage.workspace = true
 
 [dependencies]
 winc-editor.workspace = true
+aes-gcm = "0.10"
 base64 = "0.22"
 chrono = "0.4"
 flate2 = "1"
 hmac = "0.12"
+pem = "3"
+pbkdf2 = "0.12"
+x509-parser = "0.16"
 jmespath = "0.5"
 jsonpath-rust = "1.0"
 md-5 = "0.10"

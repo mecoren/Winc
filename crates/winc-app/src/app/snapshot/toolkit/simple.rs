@@ -133,3 +133,63 @@ fn jwt_basic_auth_hash_and_hmac_tools_run_through_generic_page() {
     assert_eq!(token.split('.').count(), 3);
     assert!(token.starts_with("eyJ"));
 }
+
+#[test]
+fn certificate_public_key_aes_and_otp_tools_run_through_generic_page() {
+    let cert = include_str!("../../../../../winc-toolkit/tests/fixtures/test_cert.pem");
+    let public = include_str!("../../../../../winc-toolkit/tests/fixtures/test_pub.pem");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "certificate_decoder");
+    app.run(winc_editor::Command::Insert(cert.into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let text_out = text(&app, output);
+    assert!(text_out.contains("Subject:"));
+    assert!(text_out.contains("SHA-256 Fingerprint:"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "public_key_decoder");
+    app.run(winc_editor::Command::Insert(public.into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let text_out = text(&app, output);
+    assert!(text_out.contains("Type: PUBLIC KEY"));
+    assert!(text_out.contains("Algorithm:"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "aes_crypto");
+    app.toolkit.simple.fields[0].set_text("pw");
+    app.run(winc_editor::Command::Insert("secret 文本".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let encrypted = text(&app, output);
+    assert!(encrypted.starts_with("v1:"));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(encrypted));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "secret 文本");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "otp_generator");
+    app.toolkit.simple.fields[0].set_text("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    app.toolkit.simple.fields[1].set_text("1");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "287082");
+}
