@@ -1,0 +1,135 @@
+//! 通用纯文本工具页（GZip / HTML）的交互测试。
+
+use super::*;
+
+fn open_generic(app: &mut App, id: &'static str) -> ToolId {
+    let tool = ToolId::Generic(id);
+    open_tool(app, tool);
+    assert_eq!(app.toolkit.active, Some(tool));
+    tool
+}
+
+#[test]
+fn gzip_tool_encodes_and_decodes_through_generic_page() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "gzip_codec");
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(0, 0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(0, 1)));
+    app.run(winc_editor::Command::Insert("hello 世界".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let encoded = text(&app, output);
+    assert!(!encoded.is_empty());
+    assert_eq!(
+        winc_toolkit::codec_tools::gzip_decode_text(&encoded).expect("解码"),
+        "hello 世界"
+    );
+
+    // 切到解压：把编码结果写回输入后运行，得到原文。
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(encoded));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "hello 世界");
+}
+
+#[test]
+fn html_tool_encodes_and_decodes_through_generic_page() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("<b>x & y</b>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "&lt;b&gt;x &amp; y&lt;/b&gt;");
+
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(
+        "&lt;b&gt;x &amp; y&lt;/b&gt;".into(),
+    ));
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "<b>x & y</b>");
+}
+
+#[test]
+fn generic_tool_clear_and_copy_shortcuts_work() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("<x>".into()));
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Character("c".into()), "c", true, true));
+    assert_eq!(app.clipboard_text().as_deref(), Some("&lt;x&gt;"));
+    assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("输入文档");
+    assert_eq!(text(&app, input), "");
+}
+
+#[test]
+fn jwt_basic_auth_hash_and_hmac_tools_run_through_generic_page() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "basic_auth_generator");
+    app.toolkit.simple.fields[0].set_text("user");
+    app.toolkit.simple.fields[1].set_text("pass");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleField(0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleField(1)));
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "Basic dXNlcjpwYXNz");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "hash_calculator");
+    app.run(winc_editor::Command::Insert("abc".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(
+        text(&app, output),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "hmac_generator");
+    app.toolkit.simple.fields[0].set_text("key");
+    app.run(winc_editor::Command::Insert(
+        "The quick brown fox jumps over the lazy dog".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(
+        text(&app, output),
+        "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8"
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "jwt_parser");
+    app.toolkit.simple.fields[0].set_text("secret");
+    app.run(winc_editor::Command::Insert("{\"sub\":\"1\"}".into()));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let token = text(&app, output);
+    assert_eq!(token.split('.').count(), 3);
+    assert!(token.starts_with("eyJ"));
+}

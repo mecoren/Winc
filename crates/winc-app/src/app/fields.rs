@@ -50,6 +50,7 @@ impl App {
             Focus::Prompt => self.prompt_field_mut(),
             Focus::Toolkit => Some(&mut self.toolkit.query_field),
             Focus::ToolkitSearch => Some(&mut self.toolkit.search),
+            Focus::ToolkitOption(index) => self.toolkit.simple.fields.get_mut(index),
             Focus::ToolkitTabRename => {
                 if self.toolkit.json_tab_rename.is_some() {
                     self.toolkit
@@ -161,7 +162,7 @@ impl App {
                 Focus::PluginInput => self.plugin_input_field_changed(),
                 Focus::PageField => self.page_field_edited(),
                 Focus::Toolkit => self.toolkit_refresh_query(),
-                Focus::ToolkitSearch | Focus::ToolkitTabRename => {}
+                Focus::ToolkitSearch | Focus::ToolkitTabRename | Focus::ToolkitOption(_) => {}
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;

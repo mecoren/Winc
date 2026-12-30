@@ -232,7 +232,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["gzip", "zip", "压缩", "解压"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "html_codec",
@@ -249,7 +249,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["html", "entity", "实体", "转义"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "jwt_parser",
@@ -266,7 +266,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["jwt", "token", "令牌"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "basic_auth_generator",
@@ -283,7 +283,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["basic auth", "authorization", "认证", "请求头"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "regex_tester",
@@ -471,7 +471,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["hash", "checksum", "md5", "sha", "哈希", "校验和"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "lorem_ipsum",
@@ -590,7 +590,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["hmac", "secret", "sha", "签名", "摘要"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "otp_generator",
@@ -1187,18 +1187,29 @@ mod tests {
     #[test]
     fn implemented_tools_are_hidden_until_migrated() {
         let ids: Vec<&str> = implemented().map(|entry| entry.id).collect();
-        assert_eq!(ids, ["base64_codec", "json_formatter", "text_compare"]);
+        assert_eq!(
+            ids,
+            [
+                "base64_codec",
+                "gzip_codec",
+                "html_codec",
+                "jwt_parser",
+                "basic_auth_generator",
+                "json_formatter",
+                "hash_calculator",
+                "hmac_generator",
+                "text_compare"
+            ]
+        );
         for category in Category::ALL {
+            let expected = match category {
+                Category::Encoder => 5,
+                Category::Formatter | Category::Text => 1,
+                Category::Generator => 2,
+                _ => 0,
+            };
             let count = implemented_in(category).count();
-            assert_eq!(
-                count,
-                usize::from(matches!(
-                    category,
-                    Category::Encoder | Category::Formatter | Category::Text
-                )),
-                "分类 {} 的实现数量",
-                category.id()
-            );
+            assert_eq!(count, expected, "分类 {} 的实现数量", category.id());
         }
     }
 

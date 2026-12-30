@@ -10,6 +10,7 @@ mod compare;
 mod json_formatter;
 mod json_menu;
 mod sidebar;
+mod simple;
 use winc_theme::{RADIUS_ROW, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};
 use winc_toolkit::ToolId;
 
@@ -53,6 +54,7 @@ pub(in crate::view) fn draw_page_chrome(app: &mut App, frame: &mut Frame<'_>) {
             draw_compare_toolbar(app, frame);
             draw_compare_header(app, frame);
         }
+        Some(ToolId::Generic(_)) => simple::draw_simple_chrome(app, frame),
         None => {}
     }
 }

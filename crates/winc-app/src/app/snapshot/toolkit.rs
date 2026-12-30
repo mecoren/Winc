@@ -4,6 +4,7 @@ mod catalog;
 mod clipboard;
 mod history;
 mod pdf_preview;
+mod simple;
 
 use winc_toolkit::ToolId;
 

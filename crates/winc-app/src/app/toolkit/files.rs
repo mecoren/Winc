@@ -275,6 +275,7 @@ impl App {
             ToolId::JsonFormatter => self.toolkit.json.output,
             ToolId::Base64Codec => self.toolkit.base64.output,
             ToolId::TextCompare => None,
+            ToolId::Generic(_) => self.toolkit.generic.output,
         };
         let Some(text) = output.and_then(|id| self.doc_text(id)) else {
             return;

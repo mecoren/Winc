@@ -15,7 +15,9 @@ mod history;
 mod json_docs;
 mod json_formatter;
 mod prefs;
+pub(crate) mod simple;
 mod text_compare;
+use simple::SimpleToolState;
 use std::collections::HashSet;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -173,6 +175,10 @@ pub(crate) enum ToolkitHit {
     JsonClipboardFill,
     /// JSON：忽略当前剪贴板填充候选。
     JsonClipboardDismiss,
+    /// 通用工具页的分段选项：选项下标与选中项。
+    SimpleOption(usize, usize),
+    /// 通用工具页的单行文本选项。
+    SimpleField(usize),
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -527,6 +533,10 @@ pub(crate) struct ToolkitState {
     pub json_clipboard_fill: Option<String>,
     /// 本会话中已经忽略过的剪贴板内容。
     pub json_clipboard_dismissed: HashSet<String>,
+    /// 通用纯文本工具页的当前状态。
+    pub simple: SimpleToolState,
+    /// 通用纯文本工具的输入、输出文档。
+    pub generic: ToolDocs,
 }
 
 impl ToolkitState {
@@ -620,6 +630,7 @@ impl App {
             }
             ToolId::TextCompare => Some(l.top_bar.bottom()),
             ToolId::Base64Codec => Some(l.top_bar.y + BASE64_CONFIG_H),
+            ToolId::Generic(_) => Some(l.top_bar.bottom() + TOOL_HEADER_H),
         }
     }
 
@@ -645,6 +656,7 @@ impl App {
             Some(ToolId::Base64Codec) => {
                 (BASE64_CONFIG_H + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
             }
+            Some(ToolId::Generic(_)) => TOOL_HEADER_H,
         }
     }
 
@@ -748,11 +760,21 @@ impl App {
                 self.toolkit_run();
                 true
             }
-            (_, "l", false) if matches!(tool, ToolId::JsonFormatter | ToolId::Base64Codec) => {
+            (_, "l", false)
+                if matches!(
+                    tool,
+                    ToolId::JsonFormatter | ToolId::Base64Codec | ToolId::Generic(_)
+                ) =>
+            {
                 self.toolkit_clear_input();
                 true
             }
-            (_, "c", true) if matches!(tool, ToolId::JsonFormatter | ToolId::Base64Codec) => {
+            (_, "c", true)
+                if matches!(
+                    tool,
+                    ToolId::JsonFormatter | ToolId::Base64Codec | ToolId::Generic(_)
+                ) =>
+            {
                 self.toolkit_copy();
                 true
             }
@@ -784,6 +806,7 @@ impl App {
                     None,
                 );
             }
+            Some(ToolId::Generic(_)) => self.simple_clear_input(),
             _ => {}
         }
     }
@@ -957,6 +980,8 @@ impl App {
             }
             ToolkitHit::JsonClipboardFill => self.json_clipboard_accept(),
             ToolkitHit::JsonClipboardDismiss => self.json_clipboard_dismiss(),
+            ToolkitHit::SimpleOption(option, value) => self.simple_pick(option, value),
+            ToolkitHit::SimpleField(index) => self.set_focus(Focus::ToolkitOption(index)),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1119,6 +1144,7 @@ impl App {
             ToolId::JsonFormatter => self.toolkit.json.clone(),
             ToolId::Base64Codec => self.toolkit.base64.clone(),
             ToolId::TextCompare => self.toolkit.compare.clone(),
+            ToolId::Generic(_) => self.toolkit.generic.clone(),
         }
     }
 
@@ -1128,6 +1154,7 @@ impl App {
             ToolId::JsonFormatter => &mut self.toolkit.json,
             ToolId::Base64Codec => &mut self.toolkit.base64,
             ToolId::TextCompare => &mut self.toolkit.compare,
+            ToolId::Generic(_) => &mut self.toolkit.generic,
         }
     }
 
@@ -1219,6 +1246,7 @@ impl App {
                 }
             }
             ToolId::TextCompare => self.toolkit_open_compare(),
+            ToolId::Generic(_) => self.simple_open(tool),
         }
         self.toolkit_check_clipboard();
         self.set_focus(Focus::Editor);
@@ -1403,6 +1431,7 @@ impl App {
             ToolId::JsonFormatter => self.toolkit_format(false),
             ToolId::Base64Codec => self.toolkit_base64_run(),
             ToolId::TextCompare => self.toolkit_compare(),
+            ToolId::Generic(_) => self.simple_run(),
         }
         let failed = self
             .toolkit

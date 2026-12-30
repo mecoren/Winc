@@ -5,6 +5,7 @@
 pub mod base64;
 pub mod catalog;
 pub mod clipboard_detect;
+pub mod codec_tools;
 pub mod compare;
 pub mod fuzzy;
 pub mod history;
@@ -18,6 +19,7 @@ pub mod json_repair;
 pub mod json_tree;
 pub mod paths;
 pub mod prefs;
+pub mod security_tools;
 
 /// 工具的标识，与 qraft 的 toolId 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,6 +30,8 @@ pub enum ToolId {
     Base64Codec,
     /// 文本比较工具。
     TextCompare,
+    /// 由通用纯文本工具页承载的目录工具，保存其目录标识。
+    Generic(&'static str),
 }
 
 impl ToolId {
@@ -44,11 +48,17 @@ impl ToolId {
             ToolId::JsonFormatter => "json_formatter",
             ToolId::Base64Codec => "base64_codec",
             ToolId::TextCompare => "text_compare",
+            ToolId::Generic(id) => id,
         }
     }
 
-    /// 按标识字符串查找工具；未知标识返回 `None`。
+    /// 按标识字符串查找工具；目录中已接入的工具返回其标识，未知或未接入时返回 `None`。
     pub fn from_id(id: &str) -> Option<ToolId> {
-        ToolId::ALL.into_iter().find(|tool| tool.id() == id)
+        if let Some(tool) = ToolId::ALL.into_iter().find(|tool| tool.id() == id) {
+            return Some(tool);
+        }
+        catalog::find(id)
+            .filter(|entry| entry.implemented)
+            .map(|entry| ToolId::Generic(entry.id))
     }
 }

@@ -1,0 +1,320 @@
+//! 通用纯文本工具页：选项由目录声明，输入/输出复用编辑文档，执行函数按工具标识分派。
+
+use super::*;
+use winc_toolkit::catalog::Localized;
+
+/// 一个分段选择选项。
+pub(crate) struct SimpleOption {
+    /// 各选项的本地化名称。
+    pub labels: &'static [Localized],
+    /// 默认选中的下标。
+    pub default: usize,
+}
+
+/// 一个单行文本输入选项。
+pub(crate) struct SimpleField {
+    /// 占位文字。
+    pub label: Localized,
+    /// 默认值。
+    pub default: &'static str,
+}
+
+/// 一个通用工具的配置。
+pub(crate) struct SimpleSpec {
+    /// 顶部最多两个分段选择选项。
+    pub options: &'static [SimpleOption],
+    /// 顶部最多两个单行文本输入。
+    pub fields: &'static [SimpleField],
+}
+
+/// 通用工具页的当前状态。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SimpleToolState {
+    /// 当前显示的工具标识。
+    pub tool: Option<&'static str>,
+    /// 两个分段选项的选中下标。
+    pub choices: [usize; 2],
+    /// 两个单行文本输入。
+    pub fields: [TextField; 2],
+}
+
+impl SimpleToolState {
+    /// 重置指定工具的选项为默认值。
+    fn reset(&mut self, tool: &'static str) {
+        self.tool = Some(tool);
+        self.choices = [0, 0];
+        self.fields = [TextField::default(), TextField::default()];
+        if let Some(spec) = spec(tool) {
+            for (index, option) in spec.options.iter().take(2).enumerate() {
+                self.choices[index] = option.default;
+            }
+            for (index, field) in spec.fields.iter().take(2).enumerate() {
+                self.fields[index].set_text(field.default);
+            }
+        }
+    }
+}
+
+/// 返回工具的配置；未接入通用页或不需要选项时返回 `None`。
+pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
+    match tool_id {
+        "gzip_codec" => Some(&GZIP),
+        "html_codec" => Some(&HTML),
+        "jwt_parser" => Some(&JWT),
+        "basic_auth_generator" => Some(&BASIC_AUTH),
+        "hash_calculator" => Some(&HASH),
+        "hmac_generator" => Some(&HMAC),
+        _ => None,
+    }
+}
+
+const GZIP: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "压缩",
+                en: "Compress",
+            },
+            Localized {
+                zh: "解压",
+                en: "Decompress",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const HTML: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "编码",
+                en: "Encode",
+            },
+            Localized {
+                zh: "解码",
+                en: "Decode",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const JWT: SimpleSpec = SimpleSpec {
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "解码",
+                    en: "Decode",
+                },
+                Localized {
+                    zh: "编码",
+                    en: "Encode",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "HS256",
+                    en: "HS256",
+                },
+                Localized {
+                    zh: "HS384",
+                    en: "HS384",
+                },
+                Localized {
+                    zh: "HS512",
+                    en: "HS512",
+                },
+            ],
+            default: 0,
+        },
+    ],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "密钥",
+            en: "Secret",
+        },
+        default: "",
+    }],
+};
+
+const BASIC_AUTH: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "用户名",
+                en: "Username",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "密码",
+                en: "Password",
+            },
+            default: "",
+        },
+    ],
+};
+
+const HASH: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "MD5",
+                en: "MD5",
+            },
+            Localized {
+                zh: "SHA-1",
+                en: "SHA-1",
+            },
+            Localized {
+                zh: "SHA-224",
+                en: "SHA-224",
+            },
+            Localized {
+                zh: "SHA-256",
+                en: "SHA-256",
+            },
+            Localized {
+                zh: "SHA-384",
+                en: "SHA-384",
+            },
+            Localized {
+                zh: "SHA-512",
+                en: "SHA-512",
+            },
+        ],
+        default: 3,
+    }],
+    fields: &[],
+};
+
+const HMAC: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "SHA-1",
+                en: "SHA-1",
+            },
+            Localized {
+                zh: "SHA-224",
+                en: "SHA-224",
+            },
+            Localized {
+                zh: "SHA-256",
+                en: "SHA-256",
+            },
+            Localized {
+                zh: "SHA-384",
+                en: "SHA-384",
+            },
+            Localized {
+                zh: "SHA-512",
+                en: "SHA-512",
+            },
+        ],
+        default: 2,
+    }],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "Secret Key",
+            en: "Secret Key",
+        },
+        default: "",
+    }],
+};
+
+/// 执行通用工具；错误信息直接作为界面提示返回。
+pub(crate) fn run(
+    tool_id: &str,
+    input: &str,
+    choices: &[usize; 2],
+    fields: &[String; 2],
+) -> Result<String, String> {
+    match tool_id {
+        "gzip_codec" => match choices[0] {
+            0 => winc_toolkit::codec_tools::gzip_encode_text(input),
+            _ => winc_toolkit::codec_tools::gzip_decode_text(input),
+        },
+        "html_codec" => Ok(match choices[0] {
+            0 => winc_toolkit::codec_tools::html_encode(input),
+            _ => winc_toolkit::codec_tools::html_decode(input),
+        }),
+        "jwt_parser" => match choices[0] {
+            0 => winc_toolkit::security_tools::jwt_decode(input, &fields[0]),
+            _ => winc_toolkit::security_tools::jwt_encode(choices[1], &fields[0], input),
+        },
+        "basic_auth_generator" => Ok(winc_toolkit::security_tools::basic_auth(
+            &fields[0], &fields[1],
+        )),
+        "hash_calculator" => winc_toolkit::security_tools::hash_text(choices[0], input),
+        "hmac_generator" => winc_toolkit::security_tools::hmac_text(choices[0], &fields[0], input),
+        _ => Err(format!("tool {tool_id} is not implemented")),
+    }
+}
+
+impl App {
+    /// 打开一个通用纯文本工具。
+    pub(super) fn simple_open(&mut self, tool: ToolId) {
+        let id = tool.id();
+        self.toolkit.simple.reset(id);
+        self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);
+    }
+
+    /// 执行当前通用工具并写入输出文档。
+    pub(super) fn simple_run(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let id = tool.id();
+        let Some(input) = self.toolkit_docs_text(tool) else {
+            self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
+            return;
+        };
+        let started = Instant::now();
+        let choices = self.toolkit.simple.choices;
+        let fields = [
+            self.toolkit.simple.fields[0].text().to_owned(),
+            self.toolkit.simple.fields[1].text().to_owned(),
+        ];
+        match run(id, &input, &choices, &fields) {
+            Ok(output) => {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
+                prefs::schedule_save(self);
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
+    }
+
+    /// 清空通用工具的输入与输出。
+    pub(super) fn simple_clear_input(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        if let Some(input) = self.toolkit.generic.input {
+            self.doc_replace(input, "");
+        }
+        self.toolkit.message = None;
+        self.toolkit_write_output(tool, t!("tools-output"), "", None);
+    }
+
+    /// 选择通用工具的分段选项。
+    pub(super) fn simple_pick(&mut self, option: usize, value: usize) {
+        if option < 2 {
+            self.toolkit.simple.choices[option] = value;
+        }
+    }
+}

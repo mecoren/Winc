@@ -458,6 +458,7 @@ impl App {
             ToolId::JsonFormatter => l.top_bar.bottom() + TOOL_HEADER_H + self.toolkit_banner_h(),
             ToolId::TextCompare => l.top_bar.bottom() + TOOL_HEADER_H,
             ToolId::Base64Codec => l.top_bar.y + BASE64_CONFIG_H + TOOL_HEADER_H,
+            ToolId::Generic(_) => l.top_bar.bottom() + TOOL_HEADER_H,
         };
         if y >= l.top_bar.y && y < header_bottom {
             return true;

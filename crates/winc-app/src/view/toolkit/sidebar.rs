@@ -105,6 +105,9 @@ pub(super) fn tool_icon(tool: ToolId) -> HeaderIcon {
         ToolId::JsonFormatter => icons::braces,
         ToolId::Base64Codec => icons::binary,
         ToolId::TextCompare => icons::compare,
+        ToolId::Generic(_) => {
+            catalog::find(tool.id()).map_or(icons::wrench, |entry| category_icon(entry.category))
+        }
     }
 }
 

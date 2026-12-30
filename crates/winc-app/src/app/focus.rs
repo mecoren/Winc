@@ -19,6 +19,8 @@ pub enum Focus {
     ToolkitSearch,
     /// JSON 文档 Tab 栏里正在重命名的输入框。
     ToolkitTabRename,
+    /// 通用工具页第 `n` 个单行文本选项。
+    ToolkitOption(usize),
     /// 侧栏搜索面板的查找输入。
     GlobalQuery,
     /// 侧栏搜索面板的替换输入。

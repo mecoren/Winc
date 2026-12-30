@@ -285,6 +285,7 @@ impl App {
             Focus::Toolkit => self.on_key_toolkit_field(event, &base, cmd),
             Focus::ToolkitSearch => self.on_key_toolkit_search(event, &base, cmd),
             Focus::ToolkitTabRename => self.on_key_toolkit_tab_rename(event, &base, cmd),
+            Focus::ToolkitOption(_) => self.on_key_field(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
                 self.on_key_search_dialog(event, &base, cmd)
