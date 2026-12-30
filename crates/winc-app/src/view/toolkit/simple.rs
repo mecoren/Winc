@@ -3,7 +3,9 @@
 use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::TOOL_HEADER_H;
-use crate::app::toolkit::simple::{SIMPLE_PAD_Y, SIMPLE_ROW_H, config_h, extras, spec};
+use crate::app::toolkit::simple::{
+    FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, config_h, extras, spec,
+};
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
 
@@ -66,44 +68,38 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
     };
     let extras = extras(tool);
 
-    // 第一行：分段选项、开关与文件选择按钮。
-    if !spec.options.is_empty() || !extras.toggles.is_empty() || extras.pick.is_some() {
+    // 每个分段选项一行。
+    for (option_index, option) in spec.options.iter().enumerate() {
+        let selected = app.toolkit.simple.choices[option_index];
+        let labels: Vec<(&str, bool, ToolkitHit)> = option
+            .labels
+            .iter()
+            .enumerate()
+            .map(|(value, label)| {
+                (
+                    label.text(english),
+                    value == selected,
+                    ToolkitHit::SimpleOption(option_index, value),
+                )
+            })
+            .collect();
+        draw_segments_at(
+            app,
+            frame,
+            label_x,
+            y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
+            &labels,
+            area,
+        );
+        y += SIMPLE_ROW_H;
+    }
+
+    // 开关按每行三个排列。
+    for (row, chunk) in extras.toggles.chunks(TOGGLES_PER_ROW).enumerate() {
         let mut x = label_x;
-        for (option_index, option) in spec.options.iter().enumerate() {
-            let selected = app.toolkit.simple.choices[option_index];
-            let labels: Vec<(&str, bool, ToolkitHit)> = option
-                .labels
-                .iter()
-                .enumerate()
-                .map(|(value, label)| {
-                    (
-                        label.text(english),
-                        value == selected,
-                        ToolkitHit::SimpleOption(option_index, value),
-                    )
-                })
-                .collect();
-            let (_, width) = segment_metrics(app, frame, &labels);
-            if x + width > max_x {
-                break;
-            }
-            let used = draw_segments_at(
-                app,
-                frame,
-                x,
-                y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
-                &labels,
-                area,
-            );
-            x += used + 12.0;
-        }
-        for (index, toggle) in extras.toggles.iter().enumerate() {
+        for (column, toggle) in chunk.iter().enumerate() {
+            let index = row * TOGGLES_PER_ROW + column;
             let label = toggle.label.text(english);
-            let width =
-                frame.measure(Font::ui(app.fonts.ui_small), label) + 8.0 + SETTINGS_SWITCH_W;
-            if x + width > max_x {
-                break;
-            }
             let used = draw_switch_option(
                 app,
                 frame,
@@ -114,31 +110,46 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
                 area,
             );
             x += used + 12.0;
-        }
-        if let Some(pick) = extras.pick {
-            let label = if pick.folder {
-                t!("tools-pick-folder")
-            } else {
-                t!("tools-pick-file")
-            };
-            let button_w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).max(72.0);
-            if x + button_w <= max_x {
-                let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, button_w, SEGMENT_H);
-                draw_simple_button(app, frame, rect, label, ToolkitHit::SimplePick, area);
+            if x > max_x {
+                break;
             }
         }
         y += SIMPLE_ROW_H;
     }
 
-    // 第二行：单行文本输入。
-    if !spec.fields.is_empty() {
+    // 文件 / 文件夹选择按钮单独一行。
+    if let Some(pick) = extras.pick {
+        let label = if pick.folder {
+            t!("tools-pick-folder")
+        } else {
+            t!("tools-pick-file")
+        };
+        let button_w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).max(72.0);
+        let rect = Rect::new(
+            label_x,
+            y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
+            button_w,
+            SEGMENT_H,
+        );
+        draw_simple_button(app, frame, rect, label, ToolkitHit::SimplePick, area);
+        y += SIMPLE_ROW_H;
+    }
+
+    // 单行文本输入按每行两个排列。
+    for (row, chunk) in spec.fields.chunks(FIELDS_PER_ROW).enumerate() {
+        let start = row * FIELDS_PER_ROW;
+        let available = (max_x - label_x).max(0.0);
+        let width = if chunk.len() == 1 {
+            360.0_f32.min(available)
+        } else {
+            ((available - 10.0) / 2.0).clamp(80.0, 240.0)
+        };
         let mut x = label_x;
-        for (index, field_spec) in spec.fields.iter().enumerate() {
-            let available = (max_x - x).max(0.0);
+        for (column, field_spec) in chunk.iter().enumerate() {
+            let index = start + column;
             if available < 80.0 {
                 break;
             }
-            let width = 220.0_f32.min(available);
             let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, width, SEGMENT_H);
             let focused = app.focus == Focus::ToolkitOption(index);
             let mut field = std::mem::take(&mut app.toolkit.simple.fields[index]);
@@ -159,6 +170,7 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
                 .push((rect, ToolkitHit::SimpleField(index)));
             x += width + 10.0;
         }
+        y += SIMPLE_ROW_H;
     }
     let _ = y;
 }

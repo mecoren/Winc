@@ -170,7 +170,7 @@ fn certificate_public_key_aes_and_otp_tools_run_through_generic_page() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     let encrypted = text(&app, output);
-    assert!(encrypted.starts_with("v1:"));
+    assert!(!encrypted.starts_with("v1:") && !encrypted.is_empty());
     press(&mut app, ToolkitHit::SimpleOption(0, 1));
     paint(&mut app);
     app.set_focus(Focus::Editor);
@@ -298,4 +298,145 @@ fn generic_tool_config_panel_pick_and_save() {
         has_hit(&app, ToolkitHit::SimpleSave),
         "二维码工具应显示保存结果按钮"
     );
+}
+
+#[test]
+fn aligned_generator_security_and_converter_options() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "password_generator");
+    app.toolkit.simple.fields[0].set_text("20");
+    app.toolkit.simple.fields[1].set_text("3");
+    press(&mut app, ToolkitHit::SimpleToggle(3));
+    press(&mut app, ToolkitHit::SimpleToggle(4));
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let passwords = text(&app, output);
+    assert_eq!(passwords.lines().count(), 3);
+    assert!(passwords.lines().all(|line| line.chars().count() == 20));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "lorem_ipsum");
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).starts_with("Lorem ipsum"));
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    app.toolkit.simple.fields[0].set_text("4");
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output).split(' ').count(), 4);
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "uuid_generator");
+    app.toolkit.simple.fields[0].set_text("2");
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let ids = text(&app, output);
+    assert_eq!(ids.lines().count(), 2);
+    assert!(
+        ids.lines()
+            .all(|line| line.len() == 36 && line == line.to_uppercase())
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "ulid_generator");
+    app.toolkit.simple.fields[0].set_text("3");
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output).lines().count(), 3);
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "nanoid_generator");
+    app.toolkit.simple.fields[0].set_text("2");
+    app.toolkit.simple.fields[1].set_text("8");
+    app.toolkit.simple.fields[2].set_text("abc");
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let nano = text(&app, output);
+    assert_eq!(nano.lines().count(), 2);
+    assert!(
+        nano.lines()
+            .all(|line| line.len() == 8 && line.chars().all(|ch| "abc".contains(ch)))
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    press(&mut app, ToolkitHit::SimpleOption(1, 1));
+    app.run(winc_editor::Command::Insert("你好".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).is_ascii());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "basic_auth_generator");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.run(winc_editor::Command::Insert("Basic dXNlcjpwYXNz".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "Username: user\nPassword: pass");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "hmac_generator");
+    app.toolkit.simple.fields[0].set_text("key");
+    press(&mut app, ToolkitHit::SimpleOption(1, 1));
+    app.run(winc_editor::Command::Insert("abc".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let digest = text(&app, output);
+    assert_ne!(
+        digest,
+        winc_toolkit::security_tools::hmac_text(2, "key", "abc").unwrap()
+    );
+    assert_eq!(
+        winc_toolkit::security_tools::encode_digest(
+            1,
+            &digest_bytes(&winc_toolkit::security_tools::hmac_text(2, "key", "abc").unwrap())
+        ),
+        digest
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "number_base_converter");
+    app.toolkit.simple.fields[0].set_text("16");
+    app.run(winc_editor::Command::Insert("FF".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let result = text(&app, output);
+    assert!(result.contains("HEX: FF"));
+    assert!(result.contains("DEC: 255"));
+    assert!(result.contains("BIN: 1111 1111"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "timestamp_converter");
+    app.toolkit.simple.fields[0].set_text("UTC");
+    app.run(winc_editor::Command::Insert("1700000000".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Unix (seconds): 1700000000"));
+}
+
+fn digest_bytes(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .filter_map(|pair| {
+            std::str::from_utf8(pair)
+                .ok()
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect()
 }

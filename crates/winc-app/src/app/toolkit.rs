@@ -541,6 +541,10 @@ pub(crate) struct ToolkitState {
     pub json_clipboard_dismissed: HashSet<String>,
     /// 通用纯文本工具页的当前状态。
     pub simple: SimpleToolState,
+    /// 通用工具输入变化后等待自动执行的时刻（400ms 防抖）。
+    pub simple_auto_due: Option<Instant>,
+    /// 最近一次已同步的通用工具输入文档修订号。
+    pub simple_seen_revision: Option<u64>,
     /// 通用纯文本工具的输入、输出文档。
     pub generic: ToolDocs,
 }

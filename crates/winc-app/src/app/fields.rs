@@ -174,7 +174,8 @@ impl App {
                 Focus::PluginInput => self.plugin_input_field_changed(),
                 Focus::PageField => self.page_field_edited(),
                 Focus::Toolkit => self.toolkit_refresh_query(),
-                Focus::ToolkitSearch | Focus::ToolkitTabRename | Focus::ToolkitOption(_) => {}
+                Focus::ToolkitOption(_) => self.simple_field_edited(),
+                Focus::ToolkitSearch | Focus::ToolkitTabRename => {}
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;

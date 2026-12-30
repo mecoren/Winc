@@ -82,63 +82,154 @@ pub fn decode_public_key(input: &str) -> Result<String, String> {
     Ok(out)
 }
 
-const AES_ITERATIONS: u32 = 210_000;
+const AES_ITERATIONS: u32 = 100_000;
+const AES_LEGACY_ITERATIONS: u32 = 210_000;
 
-fn derive_key(password: &str, salt: &[u8]) -> [u8; 32] {
+fn derive_key_with(password: &str, salt: &[u8], iterations: u32) -> [u8; 32] {
     let mut key = [0_u8; 32];
-    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, AES_ITERATIONS, &mut key);
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, iterations, &mut key);
     key
 }
 
-/// AES-256-GCM 加密：格式 `v1:<salt>:<nonce>:<ciphertext>`（Base64）。
-///
-/// # Errors
-///
-/// 加密失败时返回错误。
-pub fn aes_encrypt(password: &str, plaintext: &str) -> Result<String, String> {
-    let mut salt = [0_u8; 16];
-    let mut nonce = [0_u8; 12];
-    rand::thread_rng().fill_bytes(&mut salt);
-    rand::thread_rng().fill_bytes(&mut nonce);
-    let key = derive_key(password, &salt);
-    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("aes key: {e}"))?;
-    let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), plaintext.as_bytes())
-        .map_err(|e| format!("aes encrypt: {e}"))?;
-    let engine = base64::engine::general_purpose::STANDARD;
-    Ok(format!(
-        "v1:{}:{}:{}",
-        engine.encode(salt),
-        engine.encode(nonce),
-        engine.encode(ciphertext)
-    ))
+fn parse_raw_key(input: &str) -> Result<[u8; 32], String> {
+    let trimmed = input.trim();
+    if !trimmed.is_empty()
+        && trimmed.len().is_multiple_of(2)
+        && trimmed.chars().all(|ch| ch.is_ascii_hexdigit())
+    {
+        let mut out = [0_u8; 32];
+        if trimmed.len() != 64 {
+            return Err("hex key must be 256-bit (64 hex chars)".into());
+        }
+        for (index, byte) in out.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&trimmed[index * 2..index * 2 + 2], 16)
+                .map_err(|_| "invalid hex key".to_owned())?;
+        }
+        return Ok(out);
+    }
+    let bytes = crate::codec_tools::base64_decode_loose(trimmed)
+        .map_err(|_| "key must be 256-bit (64 hex chars or 44 base64 chars)".to_owned())?;
+    bytes
+        .try_into()
+        .map_err(|_| "key must be 256-bit (64 hex chars or 44 base64 chars)".to_owned())
 }
 
-/// AES-256-GCM 解密，口令错误或格式非法时返回错误。
+/// AES-256-GCM 加密（qraft 兼容的密钥来源）：`use_passphrase` 为真时用
+/// PBKDF2-SHA256 100k 迭代派生密钥并生成随机盐，否则使用 256-bit 原始密钥
+/// （hex 64 字符或 base64 32 字节）。输出为 Base64 信封 `iv(12) + [salt(16)] + ciphertext`。
 ///
 /// # Errors
 ///
-/// 格式非法、口令错误、认证失败或明文不是 UTF-8 时返回错误。
-pub fn aes_decrypt(password: &str, encoded: &str) -> Result<String, String> {
-    let parts: Vec<&str> = encoded.trim().split(':').collect();
-    if parts.len() != 4 || parts[0] != "v1" {
+/// 密钥为空、格式非法或加密失败时返回错误。
+pub fn aes_encrypt_with(
+    plaintext: &str,
+    key_source: &str,
+    use_passphrase: bool,
+) -> Result<String, String> {
+    if key_source.is_empty() {
+        return Err("empty key".into());
+    }
+    let mut iv = [0_u8; 12];
+    rand::thread_rng().fill_bytes(&mut iv);
+    let (key, salt): ([u8; 32], Vec<u8>) = if use_passphrase {
+        let mut salt = vec![0_u8; 16];
+        rand::thread_rng().fill_bytes(&mut salt);
+        (derive_key_with(key_source, &salt, AES_ITERATIONS), salt)
+    } else {
+        (parse_raw_key(key_source)?, Vec::new())
+    };
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("aes key: {e}"))?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&iv), plaintext.as_bytes())
+        .map_err(|e| format!("aes encrypt: {e}"))?;
+    let mut envelope = Vec::with_capacity(iv.len() + salt.len() + ciphertext.len());
+    envelope.extend_from_slice(&iv);
+    envelope.extend_from_slice(&salt);
+    envelope.extend_from_slice(&ciphertext);
+    Ok(base64::engine::general_purpose::STANDARD.encode(envelope))
+}
+
+/// AES-256-GCM 解密，兼容 qraft Base64 信封与旧版 `v1:<salt>:<nonce>:<ciphertext>`。
+///
+/// # Errors
+///
+/// 密钥为空、格式非法、密钥错误或明文不是 UTF-8 时返回错误。
+pub fn aes_decrypt_with(
+    encoded: &str,
+    key_source: &str,
+    use_passphrase: bool,
+) -> Result<String, String> {
+    if key_source.is_empty() {
+        return Err("empty key".into());
+    }
+    let trimmed = encoded.trim();
+    if let Some(legacy) = trimmed.strip_prefix("v1:") {
+        return aes_decrypt_legacy(key_source, legacy);
+    }
+    let envelope = crate::codec_tools::base64_decode_loose(trimmed)?;
+    let minimum = if use_passphrase {
+        12 + 16 + 16
+    } else {
+        12 + 16
+    };
+    if envelope.len() < minimum {
+        return Err("ciphertext too short".into());
+    }
+    let iv = &envelope[..12];
+    let (key, ciphertext) = if use_passphrase {
+        let salt = &envelope[12..28];
+        (
+            derive_key_with(key_source, salt, AES_ITERATIONS),
+            &envelope[28..],
+        )
+    } else {
+        (parse_raw_key(key_source)?, &envelope[12..])
+    };
+    let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("aes key: {e}"))?;
+    let plaintext = cipher
+        .decrypt(Nonce::from_slice(iv), ciphertext)
+        .map_err(|_| "decryption failed (wrong key or corrupted data)".to_owned())?;
+    String::from_utf8(plaintext).map_err(|_| "decrypted data is not UTF-8".to_owned())
+}
+
+fn aes_decrypt_legacy(password: &str, encoded: &str) -> Result<String, String> {
+    let parts: Vec<&str> = encoded.split(':').collect();
+    if parts.len() != 3 {
         return Err("expected v1:<salt>:<nonce>:<ciphertext>".into());
     }
     let engine = base64::engine::general_purpose::STANDARD;
-    let salt = engine.decode(parts[1]).map_err(|e| format!("salt: {e}"))?;
-    let nonce = engine.decode(parts[2]).map_err(|e| format!("nonce: {e}"))?;
+    let salt = engine.decode(parts[0]).map_err(|e| format!("salt: {e}"))?;
+    let nonce = engine.decode(parts[1]).map_err(|e| format!("nonce: {e}"))?;
     let ciphertext = engine
-        .decode(parts[3])
+        .decode(parts[2])
         .map_err(|e| format!("ciphertext: {e}"))?;
     if salt.len() != 16 || nonce.len() != 12 {
         return Err("invalid salt or nonce length".into());
     }
-    let key = derive_key(password, &salt);
+    let key = derive_key_with(password, &salt, AES_LEGACY_ITERATIONS);
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| format!("aes key: {e}"))?;
     let plaintext = cipher
         .decrypt(Nonce::from_slice(&nonce), ciphertext.as_slice())
         .map_err(|_| "decryption failed (wrong password or corrupted data)".to_owned())?;
     String::from_utf8(plaintext).map_err(|_| "decrypted data is not UTF-8".to_owned())
+}
+
+/// AES-256-GCM 口令加密（qraft 兼容信封）。
+///
+/// # Errors
+///
+/// 口令为空或加密失败时返回错误。
+pub fn aes_encrypt(password: &str, plaintext: &str) -> Result<String, String> {
+    aes_encrypt_with(plaintext, password, true)
+}
+
+/// AES-256-GCM 口令解密。
+///
+/// # Errors
+///
+/// 口令错误或格式非法时返回错误。
+pub fn aes_decrypt(password: &str, encoded: &str) -> Result<String, String> {
+    aes_decrypt_with(encoded, password, true)
 }
 
 fn base32_decode(secret: &str) -> Result<Vec<u8>, String> {
@@ -205,34 +296,83 @@ fn otp_code(secret: &str, algorithm: usize, counter: u64, digits: u32) -> Result
     ))
 }
 
-/// 生成 HOTP 动态口令。
+/// 生成指定位置数的 HOTP 动态口令（位数限制 6..=10）。
+///
+/// # Errors
+///
+/// 密钥不是合法 Base32 或算法未知时返回错误。
+pub fn hotp_with(
+    secret: &str,
+    algorithm: usize,
+    counter: u64,
+    digits: u32,
+) -> Result<String, String> {
+    otp_code(secret, algorithm, counter, digits.clamp(6, 10))
+}
+
+/// 生成 HOTP 动态口令（6 位）。
 ///
 /// # Errors
 ///
 /// 密钥不是合法 Base32 或算法未知时返回错误。
 pub fn hotp(secret: &str, algorithm: usize, counter: u64) -> Result<String, String> {
-    otp_code(secret, algorithm, counter, 6)
+    hotp_with(secret, algorithm, counter, 6)
 }
 
-/// 生成 TOTP 动态口令（30 秒周期）。
+/// 生成指定位置数的 TOTP 动态口令（30 秒周期）。
+///
+/// # Errors
+///
+/// 密钥不是合法 Base32 或算法未知时返回错误。
+pub fn totp_at_with(
+    secret: &str,
+    algorithm: usize,
+    unix_secs: u64,
+    digits: u32,
+) -> Result<String, String> {
+    otp_code(secret, algorithm, unix_secs / 30, digits.clamp(6, 10))
+}
+
+/// 生成 TOTP 动态口令（6 位）。
 ///
 /// # Errors
 ///
 /// 密钥不是合法 Base32 或算法未知时返回错误。
 pub fn totp_at(secret: &str, algorithm: usize, unix_secs: u64) -> Result<String, String> {
-    otp_code(secret, algorithm, unix_secs / 30, 6)
+    totp_at_with(secret, algorithm, unix_secs, 6)
 }
 
-/// 用当前系统时间生成 TOTP。
+/// 用当前系统时间生成指定位置数的 TOTP。
+///
+/// # Errors
+///
+/// 密钥不是合法 Base32 或算法未知时返回错误。
+pub fn totp_now_with(secret: &str, algorithm: usize, digits: u32) -> Result<String, String> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    totp_at_with(secret, algorithm, secs, digits)
+}
+
+/// 用当前系统时间生成 TOTP（6 位）。
 ///
 /// # Errors
 ///
 /// 密钥不是合法 Base32 或算法未知时返回错误。
 pub fn totp_now(secret: &str, algorithm: usize) -> Result<String, String> {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs());
-    totp_at(secret, algorithm, secs)
+    totp_now_with(secret, algorithm, 6)
+}
+
+/// 常数时间比较用户输入与动态口令（与 qraft 一致）。
+#[must_use]
+pub fn constant_time_equal(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.bytes()
+        .zip(b.bytes())
+        .fold(0_u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 /// 剩余 TOTP 周期秒数。
@@ -254,9 +394,25 @@ mod tests {
     #[test]
     fn aes_roundtrip_and_wrong_password() {
         let encrypted = aes_encrypt("pw", "秘密").expect("encrypt");
-        assert!(encrypted.starts_with("v1:"));
+        assert!(!encrypted.starts_with("v1:"), "新信封为 Base64");
         assert_eq!(aes_decrypt("pw", &encrypted).expect("decrypt"), "秘密");
         assert!(aes_decrypt("bad", &encrypted).is_err());
+
+        let raw = [7_u8; 32];
+        let hex_key: String = raw.iter().map(|byte| format!("{byte:02x}")).collect();
+        let raw_encrypted = aes_encrypt_with("raw 明文", &hex_key, false).expect("raw encrypt");
+        assert_eq!(
+            aes_decrypt_with(&raw_encrypted, &hex_key, false).expect("raw decrypt"),
+            "raw 明文"
+        );
+        let b64_key = base64::engine::general_purpose::STANDARD.encode(raw);
+        assert!(
+            aes_decrypt_with(&raw_encrypted, &b64_key, false)
+                .expect("base64 key")
+                .contains("明文")
+        );
+        assert!(aes_encrypt_with("x", &hex_key[..62], false).is_err());
+        assert!(aes_decrypt_with(&raw_encrypted, "", false).is_err());
     }
 
     #[test]
@@ -269,6 +425,9 @@ mod tests {
         assert_eq!(sha256.len(), 6);
         assert_eq!(sha512.len(), 6);
         assert_ne!(sha256, "287082", "不同算法应产生不同口令");
+        assert_eq!(hotp_with(secret, 0, 1, 8).expect("8 digits").len(), 8);
+        assert!(constant_time_equal("123456", "123456"));
+        assert!(!constant_time_equal("123456", "123457"));
     }
 
     #[test]

@@ -85,6 +85,31 @@ impl App {
                 }
             }
         }
+        if self.tools_enabled()
+            && let Some(ToolId::Generic(id)) = self.toolkit.active
+            && super::simple::auto_run(id)
+        {
+            let revision = self
+                .toolkit
+                .generic
+                .input
+                .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+                .map(|doc| doc.revision);
+            if let Some(revision) = revision
+                && self.toolkit.simple_seen_revision != Some(revision)
+            {
+                self.toolkit.simple_seen_revision = Some(revision);
+                self.toolkit.simple_auto_due = Some(now + super::json_docs::AUTO_FORMAT_DELAY);
+            }
+            if let Some(due) = self.toolkit.simple_auto_due {
+                if now >= due {
+                    self.toolkit.simple_auto_due = None;
+                    self.simple_auto_run();
+                } else {
+                    wake = Some(wake.map_or(due, |current| current.min(due)));
+                }
+            }
+        }
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);

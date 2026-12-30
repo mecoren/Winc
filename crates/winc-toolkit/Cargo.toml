@@ -12,7 +12,9 @@ homepage.workspace = true
 winc-editor.workspace = true
 aes-gcm = "0.10"
 base64 = "0.22"
+blake3 = "1"
 chrono = "0.4"
+chrono-tz = "0.10"
 flate2 = "1"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff"] }
@@ -24,6 +26,7 @@ x509-parser = "0.16"
 jmespath = "0.5"
 jsonpath-rust = "1.0"
 md-5 = "0.10"
+num-bigint = "0.4"
 rand = "0.8"
 regex.workspace = true
 sha1 = "0.10"
