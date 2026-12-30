@@ -102,6 +102,7 @@ fn tools_sidebar_groups_and_editor_default() {
         ToolkitHit::Group(2),
         ToolkitHit::Group(3),
         ToolkitHit::Group(4),
+        ToolkitHit::Group(5),
         ToolkitHit::Tool(ToolId::JsonFormatter),
         ToolkitHit::Tool(ToolId::Base64Codec),
         ToolkitHit::Tool(ToolId::TextCompare),

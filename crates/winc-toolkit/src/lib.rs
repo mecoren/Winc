@@ -10,6 +10,7 @@ pub mod compare;
 pub mod crypto_tools;
 pub mod formatter_tools;
 pub mod fuzzy;
+pub mod generator_tools;
 pub mod history;
 pub mod json;
 pub mod json_csv;

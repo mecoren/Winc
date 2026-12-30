@@ -15,6 +15,7 @@ fn catalog_sidebar_groups_and_visible_categories_match_implemented_tools() {
             winc_toolkit::catalog::Category::Formatter,
             winc_toolkit::catalog::Category::Generator,
             winc_toolkit::catalog::Category::Text,
+            winc_toolkit::catalog::Category::Converter,
         ],
         "迁移期间只显示已有工具的分类，顺序与 qraft 目录一致"
     );

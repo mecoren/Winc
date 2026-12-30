@@ -74,6 +74,13 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "yaml_formatter" => Some(&YAML),
         "toml_formatter" => Some(&PLAIN),
         "regex_tester" => Some(&REGEX),
+        "lorem_ipsum" => Some(&LOREM),
+        "password_generator" => Some(&PASSWORD),
+        "uuid_generator" => Some(&UUID),
+        "ulid_generator" => Some(&PLAIN),
+        "nanoid_generator" => Some(&NANOID),
+        "number_base_converter" => Some(&NUMBER_BASE),
+        "timestamp_converter" => Some(&TIMESTAMP),
         _ => None,
     }
 }
@@ -449,6 +456,148 @@ const REGEX: SimpleSpec = SimpleSpec {
     ],
 };
 
+const LOREM: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "段落",
+                en: "Paragraphs",
+            },
+            Localized {
+                zh: "句子",
+                en: "Sentence",
+            },
+            Localized {
+                zh: "单词",
+                en: "Words",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const PASSWORD: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "全部",
+                en: "All",
+            },
+            Localized {
+                zh: "字母数字",
+                en: "Alphanumeric",
+            },
+            Localized {
+                zh: "字母",
+                en: "Letters",
+            },
+            Localized {
+                zh: "数字",
+                en: "Digits",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const UUID: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized { zh: "v4", en: "v4" },
+            Localized { zh: "v7", en: "v7" },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const NANOID: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "长度",
+                en: "Length",
+            },
+            default: "21",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "字母表",
+                en: "Alphabet",
+            },
+            default: "",
+        },
+    ],
+};
+
+const NUMBER_BASE: SimpleSpec = SimpleSpec {
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "源 2",
+                    en: "From 2",
+                },
+                Localized {
+                    zh: "源 8",
+                    en: "From 8",
+                },
+                Localized {
+                    zh: "源 10",
+                    en: "From 10",
+                },
+                Localized {
+                    zh: "源 16",
+                    en: "From 16",
+                },
+            ],
+            default: 2,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "目标 2",
+                    en: "To 2",
+                },
+                Localized {
+                    zh: "目标 8",
+                    en: "To 8",
+                },
+                Localized {
+                    zh: "目标 10",
+                    en: "To 10",
+                },
+                Localized {
+                    zh: "目标 16",
+                    en: "To 16",
+                },
+            ],
+            default: 3,
+        },
+    ],
+    fields: &[],
+};
+
+const TIMESTAMP: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "时间戳→日期",
+                en: "Timestamp → date",
+            },
+            Localized {
+                zh: "日期→时间戳",
+                en: "Date → timestamp",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
 /// 执行通用工具；错误信息直接作为界面提示返回。
 pub(crate) fn run(
     tool_id: &str,
@@ -496,6 +645,23 @@ pub(crate) fn run(
             input,
             (choices[0] == 1).then_some(fields[1].as_str()),
         ),
+        "lorem_ipsum" => Ok(winc_toolkit::generator_tools::lorem_ipsum(choices[0])),
+        "password_generator" => Ok(winc_toolkit::generator_tools::password(choices[0], 20)),
+        "uuid_generator" => Ok(winc_toolkit::generator_tools::uuid_generate(choices[0])),
+        "ulid_generator" => Ok(winc_toolkit::generator_tools::ulid_now()),
+        "nanoid_generator" => {
+            let length = fields[0]
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "length must be a positive integer".to_owned())?;
+            winc_toolkit::generator_tools::nanoid(length, &fields[1])
+        }
+        "number_base_converter" => {
+            winc_toolkit::generator_tools::number_base(input, choices[0], choices[1])
+        }
+        "timestamp_converter" => {
+            winc_toolkit::generator_tools::timestamp_convert(input, choices[0] == 0)
+        }
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {

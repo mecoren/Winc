@@ -488,7 +488,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["lorem", "ipsum", "placeholder", "假文", "占位"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "password_generator",
@@ -505,7 +505,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["password", "random", "密码", "随机"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "qrcode_tool",
@@ -539,7 +539,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["uuid", "guid", "v1", "v4", "v7"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "ulid_generator",
@@ -556,7 +556,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["ulid", "sortable", "标识符"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "nanoid_generator",
@@ -573,7 +573,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["nanoid", "id", "字母表", "长度"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "hmac_generator",
@@ -1019,7 +1019,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["timestamp", "date", "time", "时间戳", "日期", "时间"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "number_base_converter",
@@ -1044,7 +1044,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "json_array_table",
@@ -1205,10 +1205,17 @@ mod tests {
                 "yaml_formatter",
                 "toml_formatter",
                 "hash_calculator",
+                "lorem_ipsum",
+                "password_generator",
+                "uuid_generator",
+                "ulid_generator",
+                "nanoid_generator",
                 "hmac_generator",
                 "otp_generator",
                 "aes_crypto",
-                "text_compare"
+                "text_compare",
+                "timestamp_converter",
+                "number_base_converter"
             ]
         );
         for category in Category::ALL {
@@ -1217,7 +1224,8 @@ mod tests {
                 Category::Encoder => 8,
                 Category::Formatter => 5,
                 Category::Text => 2,
-                Category::Generator => 3,
+                Category::Generator => 8,
+                Category::Converter => 2,
                 _ => 0,
             };
             let count = implemented_in(category).count();
