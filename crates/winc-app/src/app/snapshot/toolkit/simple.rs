@@ -193,3 +193,44 @@ fn certificate_public_key_aes_and_otp_tools_run_through_generic_page() {
     let output = app.toolkit.generic.output.expect("输出文档");
     assert_eq!(text(&app, output), "287082");
 }
+
+#[test]
+fn formatter_and_regex_tools_run_through_generic_page() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_minifier");
+    app.run(winc_editor::Command::Insert("b\na\nb".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 7));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert_eq!(text(&app, output), "a\nb");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "sql_formatter");
+    app.run(winc_editor::Command::Insert(
+        "select * from users where id=1".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("SELECT"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "regex_tester");
+    app.toolkit.simple.fields[0].set_text(r"\d+");
+    app.toolkit.simple.fields[1].set_text("#");
+    app.run(winc_editor::Command::Insert("a1 b22".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("1..2: 1"));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(text(&app, output), "a# b#");
+}

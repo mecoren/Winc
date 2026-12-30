@@ -8,6 +8,7 @@ pub mod clipboard_detect;
 pub mod codec_tools;
 pub mod compare;
 pub mod crypto_tools;
+pub mod formatter_tools;
 pub mod fuzzy;
 pub mod history;
 pub mod json;

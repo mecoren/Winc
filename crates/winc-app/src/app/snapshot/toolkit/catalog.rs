@@ -11,6 +11,7 @@ fn catalog_sidebar_groups_and_visible_categories_match_implemented_tools() {
         categories,
         [
             winc_toolkit::catalog::Category::Encoder,
+            winc_toolkit::catalog::Category::Tester,
             winc_toolkit::catalog::Category::Formatter,
             winc_toolkit::catalog::Category::Generator,
             winc_toolkit::catalog::Category::Text,

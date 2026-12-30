@@ -68,6 +68,12 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "public_key_decoder" => Some(&PLAIN),
         "aes_crypto" => Some(&AES),
         "otp_generator" => Some(&OTP),
+        "json_minifier" => Some(&TEXT),
+        "sql_formatter" => Some(&SQL),
+        "xml_formatter" => Some(&XML),
+        "yaml_formatter" => Some(&YAML),
+        "toml_formatter" => Some(&PLAIN),
+        "regex_tester" => Some(&REGEX),
         _ => None,
     }
 }
@@ -315,6 +321,134 @@ const OTP: SimpleSpec = SimpleSpec {
     ],
 };
 
+const TEXT: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "转义",
+                en: "Escape",
+            },
+            Localized {
+                zh: "去转义",
+                en: "Unescape",
+            },
+            Localized {
+                zh: "去空白",
+                en: "Trim",
+            },
+            Localized {
+                zh: "URL 编码",
+                en: "URL encode",
+            },
+            Localized {
+                zh: "URL 解码",
+                en: "URL decode",
+            },
+            Localized {
+                zh: "大写",
+                en: "UPPER",
+            },
+            Localized {
+                zh: "小写",
+                en: "lower",
+            },
+            Localized {
+                zh: "排序去重",
+                en: "Sort+unique",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const SQL: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "通用",
+                en: "Generic",
+            },
+            Localized {
+                zh: "PostgreSQL",
+                en: "PostgreSQL",
+            },
+            Localized {
+                zh: "SQL Server",
+                en: "SQL Server",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const XML: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "格式化",
+                en: "Format",
+            },
+            Localized {
+                zh: "精简",
+                en: "Minify",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const YAML: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "格式化",
+                en: "Format",
+            },
+            Localized {
+                zh: "精简",
+                en: "Minify",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
+
+const REGEX: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "查找",
+                en: "Find",
+            },
+            Localized {
+                zh: "替换",
+                en: "Replace",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "正则表达式",
+                en: "Pattern",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "替换为",
+                en: "Replacement",
+            },
+            default: "",
+        },
+    ],
+};
+
 /// 执行通用工具；错误信息直接作为界面提示返回。
 pub(crate) fn run(
     tool_id: &str,
@@ -346,6 +480,22 @@ pub(crate) fn run(
             0 => winc_toolkit::crypto_tools::aes_encrypt(&fields[0], input),
             _ => winc_toolkit::crypto_tools::aes_decrypt(&fields[0], input),
         },
+        "json_minifier" => winc_toolkit::formatter_tools::text_operation(choices[0], input),
+        "sql_formatter" => Ok(winc_toolkit::formatter_tools::sql_format(choices[0], input)),
+        "xml_formatter" => Ok(match choices[0] {
+            0 => winc_toolkit::formatter_tools::xml_format(input),
+            _ => winc_toolkit::formatter_tools::xml_minify(input),
+        }),
+        "yaml_formatter" => match choices[0] {
+            0 => winc_toolkit::formatter_tools::yaml_format(input),
+            _ => winc_toolkit::formatter_tools::yaml_minify(input),
+        },
+        "toml_formatter" => winc_toolkit::formatter_tools::toml_format(input),
+        "regex_tester" => winc_toolkit::formatter_tools::regex_run(
+            &fields[0],
+            input,
+            (choices[0] == 1).then_some(fields[1].as_str()),
+        ),
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {

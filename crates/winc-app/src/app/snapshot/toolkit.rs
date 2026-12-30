@@ -100,6 +100,8 @@ fn tools_sidebar_groups_and_editor_default() {
         ToolkitHit::Group(0),
         ToolkitHit::Group(1),
         ToolkitHit::Group(2),
+        ToolkitHit::Group(3),
+        ToolkitHit::Group(4),
         ToolkitHit::Tool(ToolId::JsonFormatter),
         ToolkitHit::Tool(ToolId::Base64Codec),
         ToolkitHit::Tool(ToolId::TextCompare),
@@ -110,8 +112,8 @@ fn tools_sidebar_groups_and_editor_default() {
         );
     }
 
-    // 折叠 JSON 所在分类（分组顺序与 qraft 目录一致：编解码器、格式化工具、文本处理）后子工具隐藏，再次展开恢复。
-    press(&mut app, ToolkitHit::Group(1));
+    // 折叠 JSON 所在分类（编解码器、测试工具、格式化工具、生成器、文本处理）后子工具隐藏，再次展开恢复。
+    press(&mut app, ToolkitHit::Group(2));
     paint(&mut app);
     assert!(
         !app.hits
@@ -125,7 +127,7 @@ fn tools_sidebar_groups_and_editor_default() {
             .iter()
             .any(|(_, h)| *h == ToolkitHit::Tool(ToolId::Base64Codec))
     );
-    press(&mut app, ToolkitHit::Group(1));
+    press(&mut app, ToolkitHit::Group(2));
     paint(&mut app);
     assert!(
         app.hits

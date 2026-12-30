@@ -300,7 +300,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["regex", "regexp", "正则"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "xml_xsd_tester",
@@ -386,7 +386,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "sql_formatter",
@@ -403,7 +403,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["sql", "format", "格式化"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "xml_formatter",
@@ -420,7 +420,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["xml", "format", "minify", "格式化", "精简"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "yaml_formatter",
@@ -437,7 +437,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["yaml", "yml", "format", "格式化", "压缩"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "toml_formatter",
@@ -454,7 +454,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["toml", "format", "格式化"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "hash_calculator",
@@ -1197,7 +1197,13 @@ mod tests {
                 "html_codec",
                 "jwt_parser",
                 "basic_auth_generator",
+                "regex_tester",
                 "json_formatter",
+                "json_minifier",
+                "sql_formatter",
+                "xml_formatter",
+                "yaml_formatter",
+                "toml_formatter",
                 "hash_calculator",
                 "hmac_generator",
                 "otp_generator",
@@ -1207,8 +1213,10 @@ mod tests {
         );
         for category in Category::ALL {
             let expected = match category {
+                Category::Tester => 1,
                 Category::Encoder => 8,
-                Category::Formatter | Category::Text => 1,
+                Category::Formatter => 5,
+                Category::Text => 2,
                 Category::Generator => 3,
                 _ => 0,
             };
