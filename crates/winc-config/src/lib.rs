@@ -22,13 +22,13 @@ mod version;
 pub use config::{
     AiProtocol, AutoPair, AutoPairs, AutoSave, BackgroundFit, Backup, BracketGuides,
     CodeActionOnSave, CodeActionsOnSave, CommandConflict, Config, ConfigFile, CursorStyle,
-    ENVIRONMENT_SELECT, FolderDrop, ForwardPort, Imported, LogPlacement, LspServer, NO_TOOL,
-    OptionAsMeta, OutlinePosition, PathSeparator, PullMode, RemoteHost, RenderWhitespace, Saved,
-    SearchStyle, SmoothCaret, SplitPosition, StartupView, TOOLS_RECENTS_MAX, TerminalRightClick,
-    TextWidth, ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode, VimMapping, WorktreeOpen,
-    add_settings_sections, canonical_encoding, canonical_fallback_encoding, config_path,
-    export_config, import_config, move_server_options, plugins_dir, project_config_path,
-    server_settings_span, themes_dir,
+    ENVIRONMENT_SELECT, FolderDrop, ForwardPort, Imported, LogPlacement, LspServer, MarkdownView,
+    NO_TOOL, OptionAsMeta, OutlinePosition, PathSeparator, PullMode, RemoteHost, RenderWhitespace,
+    Saved, SearchStyle, SmoothCaret, SplitPosition, StartupView, TOOLS_RECENTS_MAX,
+    TerminalRightClick, TextWidth, ThemeChoice, TreeSortOrder, VimClipboard, VimMapMode,
+    VimMapping, WorktreeOpen, add_settings_sections, canonical_encoding,
+    canonical_fallback_encoding, config_path, export_config, import_config, move_server_options,
+    plugins_dir, project_config_path, server_settings_span, themes_dir,
 };
 pub use font::{FontRequest, font_list, parse_font_features, resolve_font, resolve_font_list};
 pub use json::Json;
@@ -49,8 +49,8 @@ pub use state::{
     ChangelistNameError, FilePlace, LspState, MAX_COMMIT_MESSAGES, MAX_PLACES,
     MAX_PLUGIN_INPUT_PROJECTS, MAX_RECENT, MAX_RECENT_FILES, MAX_SESSIONS, PageTab, PaneNode,
     PanelSizes, PluginSource, PluginUpdate, RECENT_IN_MENU, RegistrySource, RegistryStatus,
-    RepoChangelists, Session, SessionPane, SessionPanes, SessionRepositories, SessionSection,
-    SettingsView, State, Tab, TerminalEditor, TerminalGroup, TerminalSession, WindowFrame,
-    state_path, telemetry_path, terminal_outputs_dir,
+    RepoChangelists, SearchSession, Session, SessionPane, SessionPanes, SessionRepositories,
+    SessionSection, SettingsView, State, Tab, TerminalEditor, TerminalGroup, TerminalSession,
+    WindowFrame, state_path, telemetry_path, terminal_outputs_dir,
 };
 pub use version::compare_versions;

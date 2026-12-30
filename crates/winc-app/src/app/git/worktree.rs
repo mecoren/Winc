@@ -528,6 +528,7 @@ impl App {
             | Then::Pushed
             | Then::ConfirmRemove(_)
             | Then::ConfirmForcePush(_)
+            | Then::ChoosePull(_)
             | Then::ConfirmForceDelete(..)
             | Then::RebasePlan(_)
             | Then::History(_)

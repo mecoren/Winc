@@ -10,8 +10,10 @@ mod notes;
 mod place;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
-pub(in crate::view) use line::draw_inline_blame_tail;
 pub(super) use line::{collect_bracket_colors, supports_bracket_colorization};
+pub(in crate::view) use line::{
+    collect_faded_columns, draw_inline_blame_tail, draw_token_strike, strike_rect,
+};
 
 use cpui_render::Color;
 use winc_config::BracketGuides;
@@ -184,7 +186,14 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         let selection = replacing.map_or(doc.selection, |sel| Selection::point(sel.from()));
         // Vim 的可视模式下光标画在选区的光标一端所含的字符上。
         let vim_caret = app.vim_caret();
-        let caret = vim_caret.map_or(selection.head, |(pos, _)| pos);
+        let helix = app.helix_caret(doc, selection).is_some();
+        let caret = vim_caret.map_or_else(
+            || {
+                doc.folded_selection_caret(selection)
+                    .unwrap_or(selection.head)
+            },
+            |(pos, _)| pos,
+        );
         let (caret_line, caret_col) = text.pos_to_line_col(caret);
         let text_drop = app.text_drop().map(|pos| text.pos_to_line_col(pos));
         // 多光标：主选区以外、位于可见范围内的选区和光标（行，列）。光标可能有上万个，
@@ -203,8 +212,13 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             visible_selections(doc.extra_selections(), &shown_range).to_vec();
         let extra_carets: Vec<(usize, usize)> = extra
             .iter()
-            .filter(|s| shown_range.contains(&s.head))
-            .map(|s| text.pos_to_line_col(s.head))
+            .map(|s| {
+                app.helix_caret(doc, *s)
+                    .or_else(|| doc.folded_selection_caret(*s))
+                    .unwrap_or(s.head)
+            })
+            .filter(|pos| shown_range.contains(pos))
+            .map(|pos| text.pos_to_line_col(pos))
             .collect();
 
         let indent_unit = match doc.indent() {
@@ -229,6 +243,11 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             }
         }
         let renamed = (!show_matches).then(|| app.lsp_rename_marks(doc)).flatten();
+        let lsp_highlights = (!show_matches && renamed.is_none())
+            .then(|| app.lsp_document_highlights(doc))
+            .flatten()
+            .map(|cache| cache.marks.as_slice());
+        let suppress_textual = lsp_highlights.is_some() || app.lsp_highlights_suppress_textual(doc);
         let screen = Screen {
             app,
             doc,
@@ -258,7 +277,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             // 光标所在的词在屏幕上其他位置的出现。查找条打开时只标注查找结果，重命名时只标注
             // 服务器给出的出现，避免两种底色混杂。文件中只有该词本身时不标注。
             renamed,
-            occurrences: occurrences.filter(|_| !show_matches && renamed.is_none()),
+            lsp_highlights,
+            occurrences: occurrences
+                .filter(|_| !show_matches && renamed.is_none() && !suppress_textual),
             brace,
             active_pairs: &active_pairs,
             foldable: &foldable,
@@ -271,7 +292,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             relative: app.vim_relative(),
             yanked: app.vim_yanked(id),
             vim_caret: vim_caret.map(|(_, shape)| shape),
-            styled_caret: app.styled_caret(),
+            // Helix 键位的各个光标形状相同。
+            styled_caret: (app.styled_caret())
+                .or_else(|| vim_caret.map(|(_, shape)| shape).filter(|_| helix)),
             extra_carets: &extra_carets,
             hunks,
             open: app
@@ -444,6 +467,8 @@ struct Screen<'a> {
     show_matches: bool,
     /// 就地重命名时该符号在文档中的各处出现；未在重命名时为 `None`。
     renamed: Option<&'a crate::app::lsp::RenameMarks>,
+    /// 语言服务器返回的当前光标处符号的语义引用高亮。
+    lsp_highlights: Option<&'a [crate::app::lsp::HighlightMark]>,
     occurrences: Option<Occurrences>,
     /// 光标旁的括号和与之配对的括号（字符偏移）。
     brace: Option<(usize, usize)>,
@@ -932,13 +957,23 @@ impl Screen<'_> {
     fn draw_selections(&self, frame: &mut Frame<'_>) {
         let row_y = |line: usize| self.row_y(line);
         let line_y = |line: usize| self.line_y(line);
+        let palette = &self.app.palette;
+        let normal = SelectionStyle::Fill(if self.app.editor_focused() {
+            palette.selection
+        } else {
+            palette.selection_inactive
+        });
+        // Vim 普通模式只把光标移到匹配起点，侧栏高亮仍用完整的匹配范围。
+        let (selection, style) = match self.app.result_match() {
+            Some(hit) => (hit, SelectionStyle::Fill(palette.search_current)),
+            None => (self.selection, normal),
+        };
         // 当前查找匹配已经用独立的高亮底色和描边标出；主选区恰好等于该匹配时不重复画选区，
         // 避免蓝色选区底色与暖色高亮叠加发脏，以及选区上下边缘从圆角高亮后方露出。
         let primary = (!self.show_matches
             || !self.extra.is_empty()
-            || self.app.bars.search.current_match()
-                != Some((self.selection.from(), self.selection.to())))
-        .then_some(&self.selection);
+            || self.app.bars.search.current_match() != Some((selection.from(), selection.to())))
+        .then_some(selection);
         // 按住修饰键时鼠标下的链接：下划线。
         let link = (self.app.pointer.link.as_ref())
             .filter(|link| {
@@ -948,11 +983,11 @@ impl Screen<'_> {
             .map(|link| {
                 (
                     Selection::new(link.from, link.to),
-                    Some(self.app.palette.text),
+                    SelectionStyle::Underline(palette.text),
                 )
             });
         let mut held = None;
-        let mut draw = |marked: (Selection, Option<Color>), held: &mut Option<WrappedLine>| {
+        let mut draw = |marked: (Selection, SelectionStyle), held: &mut Option<WrappedLine>| {
             if marked.0.is_empty() {
                 return;
             }
@@ -964,8 +999,8 @@ impl Screen<'_> {
                 draw_selection(app, frame, marked, segments, columns, origin_x, &row_y);
             }
         };
-        if let Some(&selection) = primary {
-            draw((selection, None), &mut held);
+        if let Some(selection) = primary {
+            draw((selection, style), &mut held);
         }
         let mut rest = self.extra;
         while let Some(first) = rest.first() {
@@ -981,10 +1016,10 @@ impl Screen<'_> {
                 run = &run[..run.partition_point(|s| s.from() < shown.end)];
             }
             for &selection in run {
-                draw((selection, None), &mut held);
+                draw((selection, normal), &mut held);
             }
         }
-        for marked in (self.yanked.map(|s| (s, None)).into_iter()).chain(link) {
+        for marked in (self.yanked.map(|s| (s, normal)).into_iter()).chain(link) {
             draw(marked, &mut held);
         }
     }
