@@ -234,3 +234,29 @@ fn formatter_and_regex_tools_run_through_generic_page() {
     paint(&mut app);
     assert_eq!(text(&app, output), "a# b#");
 }
+
+#[test]
+fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert("# Hi\n\n**bold**".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let html = text(&app, output);
+    assert!(html.contains("<h1>Hi</h1>"));
+    assert!(html.contains("<strong>bold</strong>"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "list_comparer");
+    app.run(winc_editor::Command::Insert("a\nb\n---\nb\nc".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let out = text(&app, output);
+    assert!(out.contains("- a"));
+    assert!(out.contains("+ c"));
+    assert!(out.contains("= b"));
+}

@@ -91,6 +91,13 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "cron_parser" => Some(&PLAIN),
         "folder_analyzer" => Some(&PATH),
         "image_metadata" => Some(&PATH),
+        "markdown_editor" => Some(&PLAIN),
+        "list_comparer" => Some(&PLAIN),
+        "image_converter" => Some(&IMAGE),
+        "png_compressor" => Some(&PATH),
+        "color_blindness_simulator" => Some(&COLOR_BLIND),
+        "pdf_editor" => Some(&PATH),
+        "office_editor" => Some(&PATH),
         _ => None,
     }
 }
@@ -653,6 +660,77 @@ const DUPLICATE: SimpleSpec = SimpleSpec {
     fields: &[],
 };
 
+const IMAGE: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "PNG",
+                en: "PNG",
+            },
+            Localized {
+                zh: "JPEG",
+                en: "JPEG",
+            },
+            Localized {
+                zh: "WebP",
+                en: "WebP",
+            },
+            Localized {
+                zh: "BMP",
+                en: "BMP",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "图片路径",
+                en: "Image path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "宽度",
+                en: "Width",
+            },
+            default: "",
+        },
+    ],
+};
+
+const COLOR_BLIND: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "红色盲",
+                en: "Protanopia",
+            },
+            Localized {
+                zh: "绿色盲",
+                en: "Deuteranopia",
+            },
+            Localized {
+                zh: "蓝色盲",
+                en: "Tritanopia",
+            },
+            Localized {
+                zh: "全色盲",
+                en: "Achromatopsia",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[SimpleField {
+        label: Localized {
+            zh: "图片路径",
+            en: "Image path",
+        },
+        default: "",
+    }],
+};
+
 /// 执行通用工具；错误信息直接作为界面提示返回。
 pub(crate) fn run(
     tool_id: &str,
@@ -730,6 +808,18 @@ pub(crate) fn run(
         "cron_parser" => winc_toolkit::utility_tools::cron_next(input, 5),
         "folder_analyzer" => winc_toolkit::file_tools::folder_analyze(&fields[0]),
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
+        "markdown_editor" => Ok(winc_toolkit::extra_tools::markdown_html(input)),
+        "list_comparer" => Ok(winc_toolkit::extra_tools::list_compare(input)),
+        "image_converter" => {
+            let width = fields[1].trim().parse::<u32>().ok();
+            winc_toolkit::extra_tools::image_convert(&fields[0], choices[0], width)
+        }
+        "png_compressor" => winc_toolkit::extra_tools::png_compress(&fields[0]),
+        "color_blindness_simulator" => {
+            winc_toolkit::extra_tools::color_blindness(&fields[0], choices[0])
+        }
+        "pdf_editor" => pdf_view(&fields[0]),
+        "office_editor" => office_view(&fields[0]),
         "otp_generator" => match choices[0] {
             0 => winc_toolkit::crypto_tools::totp_now(&fields[0], choices[1]),
             _ => {
@@ -741,6 +831,59 @@ pub(crate) fn run(
             }
         },
         _ => Err(format!("tool {tool_id} is not implemented")),
+    }
+}
+
+fn pdf_view(path: &str) -> Result<String, String> {
+    let document = winc_preview::pdf::Document::open(std::path::Path::new(path.trim()))?;
+    let mut out = format!(
+        "Pages: {}
+",
+        document.pages().len()
+    );
+    for (index, page) in document.pages().iter().enumerate() {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            out,
+            "Page {}: {:.0} x {:.0} pt",
+            index + 1,
+            page.width,
+            page.height
+        );
+    }
+    Ok(out)
+}
+
+fn office_view(path: &str) -> Result<String, String> {
+    let path = std::path::Path::new(path.trim());
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "docx" | "docm" | "dotx" | "dotm" => {
+            let converted = winc_preview::docx::load(path)?;
+            Ok(converted.markdown)
+        }
+        "xlsx" | "xlsm" => {
+            let table = winc_preview::table::load_workbook(path)?;
+            let mut out = String::new();
+            for sheet in &table.sheets {
+                use std::fmt::Write as _;
+                let _ = writeln!(out, "## {}", sheet.name);
+                for row in 0..sheet.row_count() {
+                    let cells: Vec<&str> = sheet.row(row).collect();
+                    let _ = writeln!(out, "{}", cells.join("	"));
+                }
+            }
+            Ok(out)
+        }
+        "pptx" | "pptm" => Ok("PPTX preview is available through the editor preview pane".into()),
+        "doc" | "xls" | "ppt" => {
+            Ok("Legacy Office format: convert to docx/xlsx/pptx before opening".into())
+        }
+        _ => Err(format!("unsupported Office extension: {ext}")),
     }
 }
 

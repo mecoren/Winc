@@ -649,7 +649,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["color", "blind", "色盲", "色弱", "无障碍"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "image_converter",
@@ -666,7 +666,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["image", "png", "jpeg", "webp", "转换"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "png_compressor",
@@ -683,7 +683,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["png", "compress", "压缩", "图片优化", "oxipng", "pngquant"],
         heavy: false,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "image_metadata",
@@ -785,7 +785,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: true,
         popout: Some((1000, 720)),
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "list_comparer",
@@ -802,7 +802,7 @@ pub const ALL: &[CatalogEntry] = &[
         keywords: &["list", "compare", "列表", "比对"],
         heavy: true,
         popout: None,
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "duplicate_detector",
@@ -886,7 +886,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: false,
         popout: Some((1100, 760)),
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "office_editor",
@@ -919,7 +919,7 @@ pub const ALL: &[CatalogEntry] = &[
         ],
         heavy: false,
         popout: Some((1100, 720)),
-        implemented: false,
+        implemented: true,
     },
     CatalogEntry {
         id: "cron_parser",
@@ -1214,10 +1214,17 @@ mod tests {
                 "hmac_generator",
                 "otp_generator",
                 "aes_crypto",
+                "color_blindness_simulator",
+                "image_converter",
+                "png_compressor",
                 "image_metadata",
                 "text_compare",
+                "markdown_editor",
+                "list_comparer",
                 "duplicate_detector",
                 "folder_analyzer",
+                "pdf_editor",
+                "office_editor",
                 "cron_parser",
                 "ipv4_subnet_calculator",
                 "json_csv_converter",
@@ -1230,14 +1237,14 @@ mod tests {
         );
         for category in Category::ALL {
             let expected = match category {
-                Category::Tester => 1,
                 Category::Encoder => 8,
+                Category::Tester => 1,
                 Category::Formatter => 5,
-                Category::Text => 4,
                 Category::Generator => 9,
-                Category::Graphic => 1,
+                Category::Graphic => 4,
+                Category::Editor => 2,
+                Category::Text => 6,
                 Category::Converter => 8,
-                _ => 0,
             };
             let count = implemented_in(category).count();
             assert_eq!(count, expected, "分类 {} 的实现数量", category.id());
