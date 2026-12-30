@@ -60,13 +60,15 @@ impl App {
         if self.toolkit.active == Some(ToolId::TextCompare)
             && let Some(patch) = self.toolkit.compare_patch.take()
         {
-            match std::fs::write(path, patch) {
+            match winc_config::files::write_private(path, patch) {
                 Ok(()) => {
                     let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                    self.flash(text.clone());
                     self.toolkit.message = Some(ToolMessage { text, error: false });
                 }
                 Err(error) => {
                     let prefix = t!("tools-base64-save-failed");
+                    self.flash(format!("{prefix}{error}"));
                     self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
                 }
             }
@@ -76,13 +78,15 @@ impl App {
         let Some(binary) = self.toolkit.binary.as_ref() else {
             return;
         };
-        match std::fs::write(path, &binary.bytes) {
+        match winc_config::files::write_private(path, &binary.bytes) {
             Ok(()) => {
                 let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                self.flash(text.clone());
                 self.toolkit.message = Some(ToolMessage { text, error: false });
             }
             Err(error) => {
                 let prefix = t!("tools-base64-save-failed");
+                self.flash(format!("{prefix}{error}"));
                 self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
             }
         }

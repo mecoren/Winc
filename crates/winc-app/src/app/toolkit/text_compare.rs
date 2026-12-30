@@ -112,7 +112,7 @@ impl App {
             self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             return;
         };
-        if left.is_empty() && right.is_empty() {
+        if left.trim().is_empty() && right.trim().is_empty() {
             self.toolkit.message = Some(ToolMessage {
                 text: t!("tools-compare-patch-empty").to_owned(),
                 error: false,
@@ -120,19 +120,37 @@ impl App {
             return;
         }
         let options = self.toolkit.compare_options;
-        let (old_title, new_title) = self.compare_side_titles();
+        let (old_name, new_name) = self.compare_patch_names();
         let result = compare::compute_diff_with_names(
             &normalize_compare(&left, options),
             &normalize_compare(&right, options),
             options,
-            &old_title,
-            &new_title,
+            &old_name,
+            &new_name,
         );
         self.toolkit.compare_patch = Some(result.patch);
         self.toolkit.message = None;
+        let title = self
+            .compare_active_doc()
+            .map(|doc| doc.title.trim().to_owned())
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| "compare".to_owned());
+        let name = format!("{title}.patch");
         self.pick(crate::app::Pick::ToolkitSave {
-            name: "changes.patch".into(),
+            name: name.into_boxed_str(),
         });
+    }
+
+    /// 返回补丁头使用的两侧文件名：未从文件装入时与 qraft 一致回退为 `original` / `modified`。
+    fn compare_patch_names(&self) -> (String, String) {
+        let doc = self.compare_active_doc();
+        let old = doc
+            .and_then(|doc| doc.original_file_name.clone())
+            .unwrap_or_else(|| "original".to_owned());
+        let new = doc
+            .and_then(|doc| doc.modified_file_name.clone())
+            .unwrap_or_else(|| "modified".to_owned());
+        (old, new)
     }
 }
 

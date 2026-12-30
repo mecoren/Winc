@@ -282,6 +282,8 @@ pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
     };
     let right_title = if file_decode {
         t!("tools-base64-preview-title")
+    } else if encode_file {
+        t!("tools-base64-output-title")
     } else {
         t!("tools-output")
     };
@@ -388,7 +390,7 @@ pub(super) fn draw_base64_header(app: &mut App, frame: &mut Frame<'_>) {
         }
         status.push_str(&bytes);
     }
-    if !status.is_empty() && !file_decode {
+    if !status.is_empty() && !file_decode && !encode_file {
         let actions_w = header_actions_width(app, frame, &right_actions);
         let room = (right.w - 12.0 - actions_w - 8.0 - 40.0).max(0.0);
         let shown = ellipsize(frame, &status, app.fonts.ui_small, room);

@@ -124,9 +124,11 @@ impl App {
         self.toolkit.compare_active = Some(doc.id);
         if let Some(left) = self.toolkit.compare.input {
             self.doc_replace(left, &doc.original);
+            self.compare_apply_language(left, doc.original_file_name.as_deref());
         }
         if let Some(right) = self.toolkit.compare.output {
             self.doc_replace(right, &doc.modified);
+            self.compare_apply_language(right, doc.modified_file_name.as_deref());
         }
         self.toolkit.compare.saved_input = doc.original;
         self.toolkit.compare.saved_output = doc.modified;
@@ -260,6 +262,9 @@ impl App {
         };
         if let Some(id) = doc_id {
             self.doc_replace(id, text);
+            if file_name.is_some() {
+                self.compare_apply_language(id, file_name);
+            }
         }
         if original {
             self.toolkit.compare.saved_input = text.to_owned();
@@ -270,6 +275,25 @@ impl App {
         self.compare_mark_synced();
         self.toolkit_compare_refresh();
         super::prefs::schedule_save(self);
+    }
+
+    /// 把剪贴板文字粘贴到当前对比文档的一侧。
+    pub(super) fn compare_paste(&mut self, original: bool) {
+        let Some(text) = self.clipboard_text().filter(|text| !text.is_empty()) else {
+            return;
+        };
+        self.compare_set_side(original, &text, None);
+        self.request_redraw();
+    }
+
+    /// 按来源文件名更新输入文档的高亮语言，对应 qraft 按文件名推断语言的行为。
+    fn compare_apply_language(&mut self, id: DocumentId, file_name: Option<&str>) {
+        let Some(name) = file_name else {
+            return;
+        };
+        if let Some(index) = self.editor.documents.iter().position(|doc| doc.id == id) {
+            self.editor.documents[index].set_language(name);
+        }
     }
 
     /// 读取当前比较选项为持久化形状。

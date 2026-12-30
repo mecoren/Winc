@@ -1830,6 +1830,38 @@ fn text_compare_ignore_options_and_swap() {
     paint(&mut app);
     let stats = app.toolkit.compare_stats.expect("应有统计");
     assert_eq!((stats.added, stats.removed), (0, 0));
+
+    // 粘贴剪贴板内容到右侧（覆盖当前文本并刷新文档状态）。
+    app.set_clipboard("pasted".into(), false);
+    press(&mut app, ToolkitHit::ComparePasteB);
+    paint(&mut app);
+    assert_eq!(text(&app, right), "pasted");
+    assert_eq!(
+        app.compare_active_doc()
+            .expect("当前文档")
+            .modified
+            .as_str(),
+        "pasted"
+    );
+
+    // 无来源文件名的新文档：补丁头回退为 original / modified。
+    press(&mut app, ToolkitHit::CompareDocNew);
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::ComparePasteA),
+        "比较头部应有粘贴 A 按钮"
+    );
+    assert!(
+        has_hit(&app, ToolkitHit::ComparePasteB),
+        "比较头部应有粘贴 B 按钮"
+    );
+    app.compare_set_side(true, "a\nb", None);
+    app.compare_set_side(false, "a\nc", None);
+    press(&mut app, ToolkitHit::ComparePatch);
+    paint(&mut app);
+    let patch = app.toolkit.compare_patch.clone().expect("应生成补丁");
+    assert!(patch.contains("--- original"), "{patch}");
+    assert!(patch.contains("+++ modified"), "{patch}");
 }
 
 #[test]

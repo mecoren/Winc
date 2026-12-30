@@ -306,14 +306,23 @@ pub(super) fn draw_compare_header(app: &mut App, frame: &mut Frame<'_>) {
         .unwrap_or_else(|| t!("tools-compare-b-title").to_owned());
     draw_header_title(app, frame, left, &left_title);
     draw_header_title(app, frame, right, &right_title);
-    let actions = |open: ToolkitHit, clear: ToolkitHit| {
+    let actions = |paste: ToolkitHit, open: ToolkitHit, clear: ToolkitHit| {
         [
+            HeaderAction::new(t!("tools-compare-paste"), icons::copy, Some(paste)),
             HeaderAction::new(t!("cmd-open-file"), icons::open_file, Some(open)),
             HeaderAction::new(t!("tools-compare-clear"), icons::trash, Some(clear)),
         ]
     };
-    let left_actions = actions(ToolkitHit::CompareOpenA, ToolkitHit::CompareClearA);
-    let right_actions = actions(ToolkitHit::CompareOpenB, ToolkitHit::CompareClearB);
+    let left_actions = actions(
+        ToolkitHit::ComparePasteA,
+        ToolkitHit::CompareOpenA,
+        ToolkitHit::CompareClearA,
+    );
+    let right_actions = actions(
+        ToolkitHit::ComparePasteB,
+        ToolkitHit::CompareOpenB,
+        ToolkitHit::CompareClearB,
+    );
     draw_header_actions_right(app, frame, left, &left_actions);
     draw_header_actions_right(app, frame, right, &right_actions);
 }

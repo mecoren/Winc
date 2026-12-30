@@ -217,6 +217,10 @@ pub(crate) enum ToolkitHit {
     CompareOpenA,
     /// 文本比较：打开文件到文本 B。
     CompareOpenB,
+    /// 文本比较：粘贴剪贴板到文本 A。
+    ComparePasteA,
+    /// 文本比较：粘贴剪贴板到文本 B。
+    ComparePasteB,
     /// 文本比较：清空文本 A。
     CompareClearA,
     /// 文本比较：清空文本 B。
@@ -1068,6 +1072,8 @@ impl App {
             }
             ToolkitHit::CompareOpenA => self.toolkit_pick_compare_file(false),
             ToolkitHit::CompareOpenB => self.toolkit_pick_compare_file(true),
+            ToolkitHit::ComparePasteA => self.compare_paste(true),
+            ToolkitHit::ComparePasteB => self.compare_paste(false),
             ToolkitHit::CompareClearA => self.compare_set_side(true, "", None),
             ToolkitHit::CompareClearB => self.compare_set_side(false, "", None),
             ToolkitHit::ErrorChip => self.toolkit_jump_to_error(),

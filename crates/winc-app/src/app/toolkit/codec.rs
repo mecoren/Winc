@@ -97,11 +97,7 @@ impl App {
             self.toolkit.base64_error_offset = None;
             self.toolkit.base64_alert = None;
             self.toolkit.message = None;
-            self.toolkit.base64_report = Base64Report {
-                input_bytes: bytes.len(),
-                output_bytes: out.len(),
-                elapsed_ms: started.elapsed().as_millis() as u64,
-            };
+            self.toolkit.base64_report = Base64Report::default();
             self.toolkit_write_output(
                 ToolId::Base64Codec,
                 t!("tools-base64-output-title"),
@@ -219,7 +215,7 @@ impl App {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.toolkit.file_bytes = Some(bytes);
-                self.toolkit.file_name = Some(name);
+                self.toolkit.file_name = Some(name.clone());
                 self.toolkit.binary = None;
                 self.toolkit.base64_image = None;
                 self.toolkit.base64_error = None;
@@ -227,10 +223,14 @@ impl App {
                 self.toolkit.base64_alert = None;
                 self.toolkit.message = None;
                 self.toolkit_base64_run();
+                self.flash(t!("tools-base64-encoded-file", name = name));
                 self.request_redraw();
             }
             Err(error) => {
-                self.toolkit.message = Some(toolkit_error(format!("{error}")));
+                let prefix = t!("tools-base64-load-failed");
+                self.flash(format!("{prefix}{error}"));
+                self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                self.request_redraw();
             }
         }
     }
