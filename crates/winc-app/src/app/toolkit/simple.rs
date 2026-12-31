@@ -97,6 +97,11 @@ pub(crate) const MAX_TOGGLES: usize = 8;
 pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_CHOICES]) -> bool {
     match tool_id {
         "html_codec" => !(index == 1 && choices[0] == 1),
+        "regex_tester" => match index {
+            0 => choices[1] == 0,
+            2 => choices[1] == 3,
+            _ => true,
+        },
         _ => true,
     }
 }
@@ -145,6 +150,7 @@ pub(crate) fn field_visible(
             _ => true,
         },
         "json_minifier" => toggles[3],
+        "regex_tester" => !(index == 2 && choices[1] != 4),
         _ => true,
     }
 }
@@ -1720,19 +1726,69 @@ const REGEX_TOGGLES: &[SimpleToggle] = &[
 ];
 
 const REGEX: SimpleSpec = SimpleSpec {
-    options: &[SimpleOption {
-        labels: &[
-            Localized {
-                zh: "匹配信息",
-                en: "Match info",
-            },
-            Localized {
-                zh: "替换结果",
-                en: "Substitution",
-            },
-        ],
-        default: 0,
-    }],
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "匹配信息",
+                    en: "Match info",
+                },
+                Localized {
+                    zh: "替换结果",
+                    en: "Substitution",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "结果",
+                    en: "Result",
+                },
+                Localized {
+                    zh: "解释",
+                    en: "Explanation",
+                },
+                Localized {
+                    zh: "调试",
+                    en: "Debugger",
+                },
+                Localized {
+                    zh: "代码生成",
+                    en: "Code generator",
+                },
+                Localized {
+                    zh: "单元测试",
+                    en: "Unit tests",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "Rust",
+                    en: "Rust",
+                },
+                Localized {
+                    zh: "JavaScript",
+                    en: "JavaScript",
+                },
+                Localized {
+                    zh: "Python",
+                    en: "Python",
+                },
+                Localized {
+                    zh: "Java",
+                    en: "Java",
+                },
+                Localized { zh: "C#", en: "C#" },
+                Localized { zh: "Go", en: "Go" },
+            ],
+            default: 0,
+        },
+    ],
     fields: &[
         SimpleField {
             label: Localized {
@@ -1745,6 +1801,13 @@ const REGEX: SimpleSpec = SimpleSpec {
             label: Localized {
                 zh: "替换模板",
                 en: "Replacement",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "测试用例 JSON",
+                en: "Test cases JSON",
             },
             default: "",
         },
@@ -2548,8 +2611,38 @@ pub(crate) fn run(
                     flags.push(*flag);
                 }
             }
-            let replacement = (choices[0] == 1).then_some(fields[1].as_str());
-            winc_toolkit::formatter_tools::regex_lab(&fields[0], &flags, input, replacement)
+            match choices[1] {
+                1 => winc_toolkit::regex_lab::explain_text(&fields[0], &flags),
+                2 => winc_toolkit::regex_lab::debug_text(&fields[0], &flags, input),
+                3 => {
+                    use winc_toolkit::regex_lab::CodegenLanguage;
+                    let language = match choices[2] {
+                        1 => CodegenLanguage::Javascript,
+                        2 => CodegenLanguage::Python,
+                        3 => CodegenLanguage::Java,
+                        4 => CodegenLanguage::Csharp,
+                        5 => CodegenLanguage::Go,
+                        _ => CodegenLanguage::Rust,
+                    };
+                    let substitution = (!fields[1].is_empty()).then_some(fields[1].as_str());
+                    Ok(winc_toolkit::regex_lab::codegen_text(
+                        language,
+                        &fields[0],
+                        &flags,
+                        substitution,
+                    ))
+                }
+                4 => {
+                    let cases = winc_toolkit::regex_lab::parse_test_cases(&fields[2])?;
+                    Ok(winc_toolkit::regex_lab::tests_text(
+                        &fields[0], &flags, &cases,
+                    ))
+                }
+                _ => {
+                    let replacement = (choices[0] == 1).then_some(fields[1].as_str());
+                    winc_toolkit::formatter_tools::regex_lab(&fields[0], &flags, input, replacement)
+                }
+            }
         }
         "lorem_ipsum" => {
             let count = fields[0].trim().parse::<usize>().unwrap_or(1);
@@ -3003,8 +3096,10 @@ impl App {
             return;
         }
         if !config_only(id) {
+            // 正则的解释 / 调试 / 代码生成 / 单元测试视图不依赖输入文档文本。
+            let input_optional = id == "regex_tester" && self.toolkit.simple.choices[1] != 0;
             let input = self.toolkit_docs_text(tool).unwrap_or_default();
-            if input.trim().is_empty() {
+            if !input_optional && input.trim().is_empty() {
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;

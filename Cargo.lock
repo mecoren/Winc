@@ -4544,6 +4544,7 @@ dependencies = [
  "qrcode",
  "rand 0.8.8",
  "regex",
+ "regex-syntax",
  "roxmltree 0.20.0",
  "rqrr",
  "serde",

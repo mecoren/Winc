@@ -1298,3 +1298,54 @@ fn gzip_file_mode_compresses_and_decompresses_through_pick() {
         "hello gzip"
     );
 }
+
+#[test]
+fn regex_tester_supports_explain_debug_codegen_and_unit_tests() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "regex_tester");
+    app.toolkit.simple.fields[0].set_text("(?P<year>\\d{4})");
+    app.run(winc_editor::Command::Insert("in 2024 and 2025".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+
+    // 解释视图：模式选项切换后基础模式行隐藏，输出逐 token 解释树。
+    press(&mut app, ToolkitHit::SimpleOption(1, 1));
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleOption(0, 0)));
+    assert!(text(&app, output).contains("Named capturing group"));
+
+    // 调试视图：逐位置回放。
+    press(&mut app, ToolkitHit::SimpleOption(1, 2));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Matches: 2"));
+
+    // 代码生成视图：语言行显隐与语言切换。
+    press(&mut app, ToolkitHit::SimpleOption(1, 3));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(2, 2)));
+    press(&mut app, ToolkitHit::SimpleOption(2, 2));
+    paint(&mut app);
+    let code = text(&app, output);
+    assert!(code.contains("re"), "{code}");
+
+    // 单元测试视图：测试用例字段显隐并输出报告。
+    press(&mut app, ToolkitHit::SimpleOption(1, 4));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleField(2)));
+    app.toolkit.simple.fields[2].set_text(
+        r#"[{"description":"year","text":"2024","shouldMatch":true,"expectedMatch":"2024"}]"#,
+    );
+    app.toolkit.simple.action = None;
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("[PASS] year"), "{report}");
+
+    // 切回结果视图恢复匹配列表。
+    press(&mut app, ToolkitHit::SimpleOption(1, 0));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(0, 0)));
+    assert!(text(&app, output).contains("in") || text(&app, output).contains("2024"));
+}

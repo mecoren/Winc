@@ -27,6 +27,7 @@ pub mod json_repair;
 pub mod json_tree;
 pub mod paths;
 pub mod prefs;
+pub mod regex_lab;
 pub mod security_tools;
 pub mod utility_tools;
 
