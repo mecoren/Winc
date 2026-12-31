@@ -229,14 +229,25 @@ pub fn xml_minify(input: &str) -> String {
     xml_tokens(input).concat()
 }
 
+/// 把 YAML 解析错误转成带行列的提示。
+fn yaml_error(error: serde_yaml::Error) -> String {
+    match error.location() {
+        Some(location) => format!(
+            "L{}:{} invalid YAML: {error}",
+            location.line(),
+            location.column()
+        ),
+        None => format!("invalid YAML: {error}"),
+    }
+}
+
 /// 格式化 YAML；解析失败时返回错误。
 ///
 /// # Errors
 ///
 /// YAML 语法非法时返回错误。
 pub fn yaml_format(input: &str) -> Result<String, String> {
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(input).map_err(|e| format!("invalid YAML: {e}"))?;
+    let value: serde_yaml::Value = serde_yaml::from_str(input).map_err(yaml_error)?;
     serde_yaml::to_string(&value).map_err(|e| format!("YAML format failed: {e}"))
 }
 
@@ -246,8 +257,7 @@ pub fn yaml_format(input: &str) -> Result<String, String> {
 ///
 /// YAML 语法非法时返回错误。
 pub fn yaml_minify(input: &str) -> Result<String, String> {
-    let value: serde_yaml::Value =
-        serde_yaml::from_str(input).map_err(|e| format!("invalid YAML: {e}"))?;
+    let value: serde_yaml::Value = serde_yaml::from_str(input).map_err(yaml_error)?;
     serde_json::to_string(&value).map_err(|e| format!("YAML minify failed: {e}"))
 }
 
@@ -804,8 +814,7 @@ pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<S
     use serde::Deserialize as _;
     let mut docs = Vec::new();
     for document in serde_yaml::Deserializer::from_str(input) {
-        let value =
-            serde_yaml::Value::deserialize(document).map_err(|e| format!("invalid YAML: {e}"))?;
+        let value = serde_yaml::Value::deserialize(document).map_err(yaml_error)?;
         let value = if sort_keys {
             sort_yaml_value(&value)
         } else {
@@ -1824,6 +1833,8 @@ mod tests {
             yaml_format_with(2, false, "a: [1, 2]").expect("flow"),
             "{a: [1, 2]}"
         );
+        let yaml_error = yaml_format_with(0, false, "a: [").expect_err("invalid yaml");
+        assert!(yaml_error.starts_with('L'), "{yaml_error}");
         let toml = toml_format_with(0, true, true, "b=1\na=22").expect("toml");
         assert!(toml.find('a').unwrap() < toml.find('b').unwrap());
         assert!(toml.contains("a  = 22") || toml.contains("a = 22"));

@@ -212,11 +212,16 @@ pub fn json_csv_with(
     deep: bool,
 ) -> Result<String, String> {
     use crate::json_csv::{Delimiter, convert_csv_to_json, convert_json_to_csv};
-    let delimiter = match delimiter.trim().to_ascii_lowercase().as_str() {
-        ";" | "semicolon" => Delimiter::Semicolon,
-        "\\t" | "tab" => Delimiter::Tab,
-        "|" | "pipe" => Delimiter::Pipe,
-        _ => Delimiter::Comma,
+    let delimiter = if delimiter == "\t" {
+        Delimiter::Tab
+    } else {
+        match delimiter.trim().to_ascii_lowercase().as_str() {
+            "" | "," | "comma" => Delimiter::Comma,
+            ";" | "semicolon" => Delimiter::Semicolon,
+            "\\t" | "tab" => Delimiter::Tab,
+            "|" | "pipe" => Delimiter::Pipe,
+            other => return Err(format!("unsupported delimiter: {other}")),
+        }
     };
     if to_csv {
         convert_json_to_csv(input, delimiter, deep)
@@ -992,6 +997,12 @@ mod tests {
         assert!(json.contains("\"a\": 1"));
         let json_no_header = json_csv_with("1,2", false, ",", false, false, false).expect("array");
         assert!(json_no_header.contains("\"1\""));
+        assert!(
+            json_csv_with(r#"[{"a":1,"b":2}]"#, true, "\t", true, false, false)
+                .expect("tab")
+                .contains('\t')
+        );
+        assert!(json_csv_with("a,b\n1,2", false, "?", true, false, false).is_err());
         let matrix = json_array_table_with(r#"[["a","b"],[1,2]]"#, 1, false, true).expect("matrix");
         assert!(matrix.contains("a\tb"));
         assert!(matrix.contains("1\t2"));

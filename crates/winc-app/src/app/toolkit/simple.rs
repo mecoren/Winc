@@ -367,7 +367,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
         "json_csv_converter" => SimpleExtras {
             toggles: JSON_CSV_TOGGLES,
             pick: None,
-            save: None,
+            save: Some("output.csv"),
         },
         "duplicate_detector" => SimpleExtras {
             toggles: DUPLICATE_TOGGLES,
@@ -2302,14 +2302,16 @@ pub(crate) fn run(
             }
         }
         "sql_formatter" => {
+            let dialect_field = fields[0].trim();
             let dialect = winc_toolkit::formatter_tools::SQL_DIALECTS
                 .iter()
-                .position(|name| name.eq_ignore_ascii_case(fields[0].trim()))
-                .unwrap_or(0);
+                .position(|name| name.eq_ignore_ascii_case(dialect_field))
+                .ok_or_else(|| format!("unsupported SQL dialect: {dialect_field}"))?;
             let indent = match fields[1].trim().to_ascii_lowercase().as_str() {
+                "" | "2" => 0,
                 "4" => 1,
                 "tab" | "\t" => 2,
-                _ => 0,
+                other => return Err(format!("unsupported indent: {other}")),
             };
             winc_toolkit::formatter_tools::sql_format_with(
                 dialect, indent, choices[0], toggles[0], input,
@@ -2437,10 +2439,18 @@ pub(crate) fn run(
             input, choices[0], toggles[0], toggles[1],
         ),
         "duplicate_detector" => {
-            let substring = (choices[0] == 1).then_some((
-                fields[0].trim().parse::<usize>().unwrap_or(0),
-                fields[1].trim().parse::<usize>().unwrap_or(1),
-            ));
+            let substring =
+                if choices[0] == 1 {
+                    let offset = fields[0].trim().parse::<usize>().map_err(|_| {
+                        "substring offset must be a non-negative integer".to_owned()
+                    })?;
+                    let length = fields[1].trim().parse::<usize>().map_err(|_| {
+                        "substring length must be a non-negative integer".to_owned()
+                    })?;
+                    Some((offset, length))
+                } else {
+                    None
+                };
             if action.unwrap_or(0) == 1 {
                 Ok(winc_toolkit::converter_tools::duplicate_dedupe(
                     input, substring, choices[1],
@@ -2691,6 +2701,25 @@ impl App {
         let action = self.toolkit.simple.action;
         match run(id, &input, &choices, &fields, &toggles, action) {
             Ok(output) => {
+                // 重复检测的去重动作写回输入文档，随后用去重后的输入刷新统计表格。
+                if id == "duplicate_detector" && action.unwrap_or(0) == 1 {
+                    if let Some(input_doc) = self.toolkit.generic.input {
+                        self.doc_replace(input_doc, &output);
+                    }
+                    self.toolkit.simple.action = Some(0);
+                    self.toolkit.simple_seen_revision = None;
+                    if record {
+                        self.toolkit_record_execution_history(
+                            tool,
+                            &input,
+                            &output,
+                            started.elapsed(),
+                        );
+                    }
+                    self.simple_run_impl(false);
+                    prefs::schedule_save(self);
+                    return;
+                }
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
                 if record {
@@ -2750,7 +2779,18 @@ impl App {
     /// 选择通用工具的分段选项。
     pub(super) fn simple_choose_option(&mut self, option: usize, value: usize) {
         if option < MAX_CHOICES {
+            let changed = self.toolkit.simple.choices[option] != value;
             self.toolkit.simple.choices[option] = value;
+            // 哈希工具文件模式下换算法立即按新口径重算，与 qraft 一致。
+            if changed
+                && option == 0
+                && self.toolkit.active == Some(ToolId::Generic("hash_calculator"))
+                && self.toolkit.simple.choices[1] == 1
+                && !self.toolkit.simple.fields[0].text().trim().is_empty()
+            {
+                self.simple_run();
+                return;
+            }
             self.simple_auto_run();
         }
     }

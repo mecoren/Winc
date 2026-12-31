@@ -729,6 +729,69 @@ fn security_fields_are_masked_and_aes_otp_auto_run() {
 }
 
 #[test]
+fn duplicate_detector_validates_and_writes_dedupe_back() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "duplicate_detector");
+    let input_doc = app.toolkit.generic.input.expect("输入文档");
+    app.run(winc_editor::Command::Insert("a\nb\na".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.toolkit.simple.fields[0].set_text("bad");
+    app.toolkit.simple.fields[1].set_text("1");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("substring offset"));
+    assert_eq!(text(&app, input_doc), "a\nb\na", "校验失败不改写输入");
+
+    app.toolkit.simple.fields[0].set_text("0");
+    app.toolkit.simple.fields[1].set_text("1");
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    assert_eq!(text(&app, input_doc), "a\nb", "去重应写回输入文档");
+    assert!(text(&app, output).contains("a\t1"));
+}
+
+#[test]
+fn sql_formatter_rejects_unknown_dialect_and_indent() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "sql_formatter");
+    app.toolkit.simple.fields[0].set_text("unknown");
+    app.run(winc_editor::Command::Insert("select 1".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("unsupported SQL dialect"));
+    app.toolkit.simple.fields[0].set_text("sql");
+    app.toolkit.simple.fields[1].set_text("weird");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(text(&app, output).contains("unsupported indent"));
+}
+
+#[test]
+fn hash_file_rehashes_when_algorithm_changes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("data.txt");
+    std::fs::write(&file, "abc").expect("写文件");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "hash_calculator");
+    press(&mut app, ToolkitHit::SimpleOption(1, 1));
+    app.toolkit.simple.fields[0].set_text(&file.to_string_lossy());
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).starts_with("ba7816bf"));
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "900150983cd24fb0d6963f7d28e17f72");
+}
+
+#[test]
 fn folder_analyzer_picker_matches_mode() {
     use crate::app::toolkit::simple::{MAX_CHOICES, picks_folder};
     let mut choices = [0_usize; MAX_CHOICES];
