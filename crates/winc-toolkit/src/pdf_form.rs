@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, decode_text_string};
+use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, decode_text_string, dictionary};
 
 /// 表单域类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,6 +180,20 @@ pub fn apply_values(
             continue;
         };
         if entry.kind == FieldKind::Signature {
+            if value.trim().is_empty() {
+                continue;
+            }
+            let stamp = chrono::Utc::now().format("D:%Y%m%d%H%M%SZ").to_string();
+            let sig_id = doc.add_object(dictionary! {
+                "Type" => "Sig",
+                "Filter" => "Adobe.PPKLite",
+                "Name" => lopdf::text_string(value),
+                "M" => lopdf::text_string(&stamp),
+            });
+            if let Ok(dict) = doc.get_object_mut(entry.id).and_then(Object::as_dict_mut) {
+                dict.set("V", Object::Reference(sig_id));
+                wrote = true;
+            }
             continue;
         }
         match apply_entry(&mut doc, &entry, value) {
@@ -302,7 +316,14 @@ fn walk_field(
     let Some(kind) = field_kind(&ft, ff) else {
         return;
     };
-    let value = dict.get(b"V").ok().map_or_else(String::new, object_value);
+    let value = if kind == FieldKind::Signature {
+        dict.get(b"V")
+            .ok()
+            .and_then(|value| signature_name(doc, value))
+            .unwrap_or_default()
+    } else {
+        dict.get(b"V").ok().map_or_else(String::new, object_value)
+    };
     let (checked, value, options, on_state) = match kind {
         FieldKind::Checkbox => {
             let options = ap_keys(doc, dict, &kids);
@@ -329,6 +350,16 @@ fn walk_field(
         options,
         on_state,
     });
+}
+
+/// 签名域的签名名称：`/V` 可能是签名字典引用，取其中 `/Name`。
+fn signature_name(doc: &Document, value: &Object) -> Option<String> {
+    let dict = match value {
+        Object::Reference(id) => doc.get_object(*id).ok()?.as_dict().ok()?,
+        Object::Dictionary(dict) => dict,
+        _ => return None,
+    };
+    dict.get(b"Name").ok().and_then(object_text)
 }
 
 const fn field_kind(ft: &[u8], ff: i64) -> Option<FieldKind> {
@@ -693,9 +724,9 @@ mod tests {
         assert_eq!(by_name("color").value, "Blue");
         assert_eq!(by_name("city").value, "Berlin");
         assert_eq!(by_name("tags").value, "b");
-        // 未修改的域保持原值；签名域不参与写回。
+        // 未修改的域保持原值；签名域写入最小 Sig 字典并通过 /Name 回读。
         assert_eq!(by_name("serial").value, "ABC");
-        assert_eq!(by_name("signature").value, "");
+        assert_eq!(by_name("signature").value, "forged");
     }
 
     #[test]

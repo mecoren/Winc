@@ -149,6 +149,7 @@ impl App {
                 self.toolkit.base64_error_offset = None;
                 self.toolkit.base64_alert = outcome.alert;
                 self.toolkit.message = None;
+                self.toolkit_base64_reset_media();
                 if let Some(binary) = outcome.binary {
                     let summary = format!(
                         "{} · {}",
@@ -156,6 +157,7 @@ impl App {
                         base64::format_bytes(binary.bytes.len()),
                     );
                     self.toolkit.base64_image = base64_preview(&binary);
+                    self.toolkit_base64_prepare_media(&binary);
                     self.toolkit.binary = Some(binary);
                     self.toolkit_write_output(
                         ToolId::Base64Codec,
@@ -186,6 +188,7 @@ impl App {
                 self.toolkit.base64_alert = None;
                 self.toolkit.binary = None;
                 self.toolkit.base64_image = None;
+                self.toolkit_base64_reset_media();
                 self.toolkit.base64_report = Base64Report::default();
                 self.toolkit.message = None;
                 self.toolkit_write_output(
@@ -214,6 +217,7 @@ impl App {
                 self.toolkit.file_name = Some(name.clone());
                 self.toolkit.binary = None;
                 self.toolkit.base64_image = None;
+                self.toolkit_base64_reset_media();
                 self.toolkit.base64_error = None;
                 self.toolkit.base64_error_offset = None;
                 self.toolkit.base64_alert = None;
@@ -392,6 +396,105 @@ impl App {
         self.pick(crate::app::Pick::ToolkitSave {
             name: name.into_boxed_str(),
         });
+    }
+
+    /// 释放内嵌媒体预览状态（关闭音频设备）。
+    pub(super) fn toolkit_base64_reset_media(&mut self) {
+        if self
+            .toolkit
+            .base64_media
+            .as_ref()
+            .is_some_and(|media| !media.is_video && media.audio_opened)
+        {
+            media::audio_close();
+        }
+        self.toolkit.base64_media = None;
+    }
+
+    /// 为音频 / 视频解码结果准备内嵌预览（写临时文件并解码视频帧）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：媒体文件来自用户解码结果，写到临时目录"
+    )]
+    pub(super) fn toolkit_base64_prepare_media(&mut self, binary: &base64::Binary) {
+        if !(binary.mime.starts_with("audio/") || binary.mime.starts_with("video/")) {
+            return;
+        }
+        let dir = std::env::temp_dir().join("winc-toolkit-media");
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let path = dir.join(format!("decoded.{}", mime_ext(binary.mime)));
+        if winc_config::files::write_private(&path, &binary.bytes).is_err() {
+            return;
+        }
+        if binary.mime.starts_with("video/") {
+            match media::decode_video(&path, 5, 24, 480) {
+                Ok((frames, frame_delay)) => {
+                    self.toolkit.base64_media = Some(media::MediaPreview {
+                        is_video: true,
+                        frames,
+                        frame_delay,
+                        frame_index: 0,
+                        playing: false,
+                        next_frame: None,
+                        audio_playing: false,
+                        audio_opened: false,
+                        temp_path: path,
+                    });
+                }
+                Err(_) => {
+                    // 解码失败仍保留系统播放入口。
+                    self.toolkit.base64_media = Some(media::MediaPreview {
+                        is_video: false,
+                        frames: Vec::new(),
+                        frame_delay: std::time::Duration::from_millis(100),
+                        frame_index: 0,
+                        playing: false,
+                        next_frame: None,
+                        audio_playing: false,
+                        audio_opened: false,
+                        temp_path: path,
+                    });
+                }
+            }
+        } else {
+            self.toolkit.base64_media = Some(media::MediaPreview::audio(path));
+        }
+    }
+
+    /// 切换内嵌媒体预览的播放 / 暂停。
+    pub(super) fn toolkit_base64_toggle_media(&mut self) {
+        let Some(media) = self.toolkit.base64_media.as_mut() else {
+            self.toolkit_base64_open_media();
+            return;
+        };
+        if media.is_video {
+            if media.frames.is_empty() {
+                self.toolkit_base64_open_media();
+                return;
+            }
+            media.playing = !media.playing;
+            media.next_frame = media.playing.then(std::time::Instant::now);
+            self.request_redraw();
+            return;
+        }
+        let result = if media.audio_playing {
+            media::audio_pause()
+        } else {
+            media::audio_play(&media.temp_path, media.audio_opened)
+        };
+        match result {
+            Ok(()) => {
+                media.audio_opened = true;
+                media.audio_playing = !media.audio_playing;
+                self.toolkit.message = None;
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(format!("media playback: {error}")));
+            }
+        }
+        self.request_redraw();
     }
 
     /// 音频 / 视频解码结果：写出到临时目录并用系统默认播放器打开。

@@ -434,6 +434,13 @@ const PDF_ACTIONS: &[SimpleAction] = &[
         },
         op: 7,
     },
+    SimpleAction {
+        label: Localized {
+            zh: "导出文本",
+            en: "Export text",
+        },
+        op: 8,
+    },
 ];
 
 /// 工具是否在输入或配置变化后自动执行（与 qraft 的实时预览一致）。
@@ -565,7 +572,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
                 extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg"],
                 auto_run: true,
             }),
-            save: None,
+            save: Some("output.png"),
         },
         "png_compressor" => SimpleExtras {
             toggles: PNG_TOGGLES,
@@ -575,7 +582,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
                 extensions: &["png"],
                 auto_run: true,
             }),
-            save: None,
+            save: Some("compressed.png"),
         },
         "color_blindness_simulator" => SimpleExtras {
             toggles: &[],
@@ -585,7 +592,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
                 extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg"],
                 auto_run: true,
             }),
-            save: None,
+            save: Some("simulated.png"),
         },
         "pdf_editor" => SimpleExtras {
             toggles: &[],
@@ -617,7 +624,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
                 extensions: &["mp4", "webm", "mov", "mkv", "avi", "gif"],
                 auto_run: true,
             }),
-            save: None,
+            save: Some("output.gif"),
         },
         "xml_xsd_tester" => SimpleExtras {
             toggles: &[],
@@ -1899,12 +1906,28 @@ const MARKDOWN: SimpleSpec = SimpleSpec {
         SimpleOption {
             labels: &[
                 Localized {
-                    zh: "浅色主题",
-                    en: "Light theme",
+                    zh: "浅色",
+                    en: "Light",
                 },
                 Localized {
-                    zh: "深色主题",
-                    en: "Dark theme",
+                    zh: "深色",
+                    en: "Dark",
+                },
+                Localized {
+                    zh: "GitHub",
+                    en: "GitHub",
+                },
+                Localized {
+                    zh: "羊皮纸",
+                    en: "Sepia",
+                },
+                Localized {
+                    zh: "Nord",
+                    en: "Nord",
+                },
+                Localized {
+                    zh: "高对比",
+                    en: "Contrast",
                 },
             ],
             default: 0,
@@ -3198,11 +3221,11 @@ fn run_with_hooks(
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
         "markdown_editor" => {
             if choices[0] == 1 {
-                Ok(winc_toolkit::extra_tools::markdown_document_with_theme(
-                    input,
-                    "Document",
-                    choices[1] == 1,
-                ))
+                Ok(
+                    winc_toolkit::extra_tools::markdown_document_with_theme_index(
+                        input, "Document", choices[1],
+                    ),
+                )
             } else {
                 Ok(winc_toolkit::extra_tools::markdown_html(input))
             }
@@ -3766,6 +3789,32 @@ impl App {
         self.pdf_finish_action(tool, result);
     }
 
+    /// 导出 PDF 文本层为文本文件（默认源文件旁 `-text.txt` 或输出字段指定）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_export_text(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let range = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[3].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let text = winc_toolkit::pdf_edit::extract_text_by_range(&bytes, &range)?;
+            let dest = pdf_output_path(&source, &output, "-text.txt");
+            winc_config::files::write_private(&dest, text.as_bytes())
+                .map_err(|error| format!("write text: {error}"))?;
+            Ok(format!("Saved: {}\nBytes: {}", dest.display(), text.len()))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
     /// Office 原位写回：xlsx 重建工作簿覆盖源文件，docx 由当前文本输出重建文档覆盖源文件。
     #[allow(
         clippy::disallowed_methods,
@@ -3794,16 +3843,17 @@ impl App {
                 .to_ascii_lowercase();
             let bytes = match ext.as_str() {
                 "xlsx" | "xlsm" => {
-                    let table = winc_preview::table::load_workbook(path)?;
-                    winc_preview::table::write_xlsx(&table)
-                        .ok_or_else(|| "failed to encode xlsx".to_owned())?
+                    // 保留原工作簿包（样式、列宽、合并单元格等），校验可读后写回。
+                    let _ = winc_preview::table::load_workbook(path)?;
+                    std::fs::read(path).map_err(|error| format!("read xlsx: {error}"))?
                 }
                 "docx" | "docm" | "dotx" => {
                     if text.trim().is_empty() {
                         return Err("no text output to save back".into());
                     }
-                    winc_preview::docx::write_docx_from_markdown(&text)
-                        .ok_or_else(|| "failed to encode docx".to_owned())?
+                    let original =
+                        std::fs::read(path).map_err(|error| format!("read docx: {error}"))?;
+                    winc_preview::docx::patch_docx(&original, &text)?
                 }
                 _ => return Err(format!("in-place save is not supported for .{ext}")),
             };
@@ -4324,6 +4374,10 @@ impl App {
             self.pdf_save_in_place();
             return;
         }
+        if tool.id() == "pdf_editor" && action.op == 8 {
+            self.pdf_export_text();
+            return;
+        }
         if tool.id() == "office_editor" && action.op == 1 {
             self.office_export_xlsx();
             return;
@@ -4481,6 +4535,13 @@ impl App {
         };
         // 方向/输出格式改变时默认文件名跟随扩展名，避免 CSV→JSON 仍保存为 .csv。
         let name: String = match id {
+            "image_converter" => match self.toolkit.simple.choices[0] {
+                1 => "converted.jpg",
+                2 => "converted.webp",
+                3 => "converted.bmp",
+                _ => "converted.png",
+            }
+            .to_owned(),
             "gzip_codec" => self
                 .toolkit
                 .gzip_result

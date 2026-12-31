@@ -14,6 +14,7 @@ mod files;
 mod history;
 mod json_docs;
 mod json_formatter;
+pub(super) mod media;
 mod prefs;
 pub(crate) mod simple;
 mod text_compare;
@@ -199,6 +200,8 @@ pub(crate) enum ToolkitHit {
     SimpleCancel,
     /// Base64 解码的音频/视频结果：用系统默认播放器打开。
     Base64MediaOpen,
+    /// Base64 内嵌媒体预览：播放 / 暂停。
+    Base64MediaToggle,
     /// 通用工具页的按钮动作（文本处理等）。
     SimpleAction(usize),
     /// JSON：保存当前输入到历史。
@@ -550,6 +553,8 @@ pub(crate) struct ToolkitState {
     pub base64_alert: Option<String>,
     /// Base64 二进制结果为图片时解码出的位图（预览面板绘制）。
     pub base64_image: Option<winc_preview::image::Pixels>,
+    /// Base64 音频/视频结果的内嵌播放状态。
+    pub base64_media: Option<media::MediaPreview>,
     /// 最近一次运行的提示。
     pub message: Option<ToolMessage>,
     /// 文本比较选项。
@@ -1073,6 +1078,7 @@ impl App {
             ToolkitHit::SimpleSave => self.simple_save_file(),
             ToolkitHit::SimpleCancel => self.simple_cancel_task(),
             ToolkitHit::Base64MediaOpen => self.toolkit_base64_open_media(),
+            ToolkitHit::Base64MediaToggle => self.toolkit_base64_toggle_media(),
             ToolkitHit::SimpleAction(index) => self.simple_action(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {

@@ -1936,3 +1936,49 @@ fn office_editor_saves_xlsx_and_docx_back_in_place() {
     let converted = winc_preview::docx::load(&docx).expect("reload docx");
     assert!(converted.markdown.contains("Title"));
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn pdf_editor_exports_text_layer() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("doc.pdf");
+    std::fs::write(&source, super::pdf_preview::minimal_pdf()).expect("write pdf");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(8)), "导出文本动作");
+    app.toolkit.simple.fields[0].set_text(source.to_str().expect("path"));
+    app.toolkit.simple.fields[1].set_text("1");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(8));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PDF 输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("Saved:"), "{report}");
+    assert!(dir.path().join("doc-text.txt").exists());
+}
+
+#[test]
+fn image_tool_save_as_copies_generated_result() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("in.png");
+    std::fs::write(
+        &source,
+        winc_toolkit::utility_tools::qrcode_png("img", 40).expect("png"),
+    )
+    .expect("write");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    paint(&mut app);
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleSave),
+        "图像工具应有另存为按钮"
+    );
+    let custom = dir.path().join("download.png");
+    app.toolkit_file_saved(&custom);
+    let bytes = std::fs::read(&custom).expect("read saved");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    assert!(dir.path().join("in-converted.png").exists());
+}

@@ -30,6 +30,34 @@ pub fn extract_pages(bytes: &[u8], pages: &[u32]) -> Result<Vec<u8>, String> {
     finish_document(out, pages_root, &kids)
 }
 
+/// 按页码范围文本导出 PDF 文本层（每页以 `## Page N` 分隔）。
+///
+/// # Errors
+///
+/// 文档损坏、加密或范围非法时返回错误。
+pub fn extract_text_by_range(bytes: &[u8], range: &str) -> Result<String, String> {
+    let doc = Document::load_mem(bytes).map_err(|error| error.to_string())?;
+    if doc.is_encrypted() {
+        return Err("encrypted".into());
+    }
+    let page_count = doc.get_pages().len();
+    let pages = parse_page_range(range, page_count)?;
+    let mut out = String::new();
+    for page in pages {
+        let text = doc
+            .extract_text(&[page])
+            .map_err(|error| format!("extract page {page}: {error}"))?;
+        use std::fmt::Write as _;
+        let _ = writeln!(out, "## Page {page}");
+        let trimmed = text.trim_end();
+        if !trimmed.is_empty() {
+            out.push_str(trimmed);
+            out.push('\n');
+        }
+    }
+    Ok(out.trim_end().to_owned())
+}
+
 /// 按页码范围文本（`1-3,5,8-`，空=全部）提取页面并返回新 PDF 字节与页数。
 ///
 /// # Errors
@@ -339,5 +367,15 @@ mod tests {
         assert!(parse_page_range("4", 3).is_err());
         assert!(parse_page_range("a", 3).is_err());
         assert!(parse_page_range(",", 3).is_err());
+    }
+    #[test]
+    fn extracts_text_layer_by_range() {
+        let bytes = fixture(2);
+        let text = extract_text_by_range(&bytes, "2").expect("text");
+        assert!(text.contains("## Page 2"), "{text}");
+        assert!(text.contains("Page 2"), "{text}");
+        assert!(!text.contains("Page 1"), "{text}");
+        let all = extract_text_by_range(&bytes, "").expect("all text");
+        assert!(all.contains("Page 1") && all.contains("Page 2"), "{all}");
     }
 }

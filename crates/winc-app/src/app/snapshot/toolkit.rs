@@ -2092,3 +2092,89 @@ fn text_compare_inline_diff_panel_updates_with_edits() {
     assert!(!app.toolkit.compare_inline);
     assert!(!has_hit(&app, ToolkitHit::CompareInlinePanel));
 }
+
+#[test]
+fn base64_media_preview_supports_embedded_audio_and_video_playback() {
+    use std::time::{Duration, Instant};
+
+    let wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00";
+    let encoded = winc_toolkit::base64::encode_bytes(wav, false, false, "audio/wav");
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Base64Codec);
+    press(&mut app, ToolkitHit::ModeMenu);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::ModePick(winc_toolkit::base64::Mode::File),
+    );
+    paint(&mut app);
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(encoded));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let binary = app.toolkit.binary.as_ref().expect("WAV 二进制结果");
+    assert_eq!(binary.mime, "audio/wav");
+    assert!(
+        app.toolkit
+            .base64_media
+            .as_ref()
+            .is_some_and(|media| !media.is_video),
+        "音频解码结果应创建内嵌播放状态"
+    );
+    assert!(has_hit(&app, ToolkitHit::Base64MediaToggle), "播放按钮");
+    assert!(
+        has_hit(&app, ToolkitHit::Base64MediaOpen),
+        "系统播放入口保留"
+    );
+
+    // 视频：注入两帧，验证播放切换与定时推进。
+    let pixel = winc_preview::image::Pixels {
+        width: 2,
+        height: 2,
+        rgba: vec![0_u8; 16],
+    };
+    app.toolkit.base64_media = Some(crate::app::toolkit::media::MediaPreview {
+        is_video: true,
+        frames: vec![pixel.clone(), pixel],
+        frame_delay: Duration::from_millis(100),
+        frame_index: 0,
+        playing: false,
+        next_frame: None,
+        audio_playing: false,
+        audio_opened: false,
+        temp_path: std::env::temp_dir().join("test.mp4"),
+    });
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::Base64MediaToggle));
+    press(&mut app, ToolkitHit::Base64MediaToggle);
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .base64_media
+            .as_ref()
+            .is_some_and(|media| media.playing),
+        "点击播放后进入播放态"
+    );
+    let now = Instant::now();
+    app.toolkit_tick(now + Duration::from_millis(150));
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit
+            .base64_media
+            .as_ref()
+            .expect("media")
+            .frame_index,
+        1,
+        "定时器推进到下一帧"
+    );
+    press(&mut app, ToolkitHit::Base64MediaToggle);
+    paint(&mut app);
+    assert!(
+        !app.toolkit
+            .base64_media
+            .as_ref()
+            .is_some_and(|media| media.playing)
+    );
+}

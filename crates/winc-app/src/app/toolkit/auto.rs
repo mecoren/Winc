@@ -8,6 +8,22 @@ impl App {
     /// 返回下一次需要唤醒的时刻；没有待办时返回 `None`。
     pub(crate) fn toolkit_tick(&mut self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
+        if let Some(media) = self.toolkit.base64_media.as_mut()
+            && media.is_video
+            && media.playing
+            && !media.frames.is_empty()
+        {
+            let due = media.next_frame.unwrap_or(now);
+            if now >= due {
+                media.frame_index = (media.frame_index + 1) % media.frames.len();
+                let next = now + media.frame_delay;
+                media.next_frame = Some(next);
+                wake = Some(wake.map_or(next, |current| current.min(next)));
+                self.request_redraw();
+            } else {
+                wake = Some(wake.map_or(due, |current| current.min(due)));
+            }
+        }
         if let Some(progress) = self.toolkit.simple_progress.clone()
             && let Ok(guard) = progress.lock()
         {

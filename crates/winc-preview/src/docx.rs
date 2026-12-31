@@ -1253,6 +1253,156 @@ fn docx_escape(text: &str) -> String {
     out
 }
 
+fn find_wt(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let mut from = 0;
+    while let Some(found) = rest[from..].find("<w:t") {
+        let pos = from + found;
+        let next = bytes.get(pos + 4).copied().unwrap_or(b' ');
+        if matches!(next, b' ' | b'>' | b'/') {
+            return Some(pos);
+        }
+        from = pos + 4;
+    }
+    None
+}
+
+fn replace_paragraph_text(block: &str, text: &str) -> String {
+    let escaped = docx_escape(text);
+    let mut out = String::new();
+    let mut rest = block;
+    let mut first = true;
+    loop {
+        let Some(tag_start) = find_wt(rest) else {
+            out.push_str(rest);
+            break;
+        };
+        let Some(open_rel) = rest[tag_start..].find('>') else {
+            out.push_str(rest);
+            break;
+        };
+        let open_end = tag_start + open_rel;
+        let self_closing = rest[..=open_end].ends_with("/>");
+        if self_closing {
+            out.push_str(&rest[..tag_start]);
+            if first {
+                out.push_str(&format!("<w:t xml:space=\"preserve\">{escaped}</w:t>"));
+                first = false;
+            }
+            rest = &rest[open_end + 1..];
+            continue;
+        }
+        let content_start = open_end + 1;
+        let Some(close_rel) = rest[content_start..].find("</w:t>") else {
+            out.push_str(rest);
+            break;
+        };
+        let close_end = content_start + close_rel + 6;
+        out.push_str(&rest[..tag_start]);
+        if first {
+            out.push_str(&format!("<w:t xml:space=\"preserve\">{escaped}</w:t>"));
+            first = false;
+        } else {
+            out.push_str("<w:t></w:t>");
+        }
+        rest = &rest[close_end..];
+    }
+    out
+}
+
+fn marked_text_line(line: &str) -> String {
+    let trimmed = line.trim();
+    let without_prefix = trimmed
+        .trim_start_matches('#')
+        .trim_start_matches('>')
+        .trim_start();
+    let without_list = without_prefix
+        .strip_prefix("- ")
+        .or_else(|| without_prefix.strip_prefix("* "))
+        .unwrap_or(without_prefix);
+    without_list.replace("**", "").replace('`', "")
+}
+
+fn patch_document_xml(original: &str, markdown: &str) -> String {
+    let lines: Vec<String> = markdown
+        .lines()
+        .map(marked_text_line)
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let mut out = String::new();
+    let mut rest = original;
+    let mut line_index = 0_usize;
+    while let Some(found) = rest.find("<w:p") {
+        let after = rest.as_bytes().get(found + 4).copied().unwrap_or(b' ');
+        if !matches!(after, b' ' | b'>' | b'/') {
+            out.push_str(&rest[..found + 4]);
+            rest = &rest[found + 4..];
+            continue;
+        }
+        let Some(end_rel) = rest[found..].find("</w:p>") else {
+            break;
+        };
+        let end = found + end_rel + 6;
+        let block = &rest[found..end];
+        out.push_str(&rest[..found]);
+        if block.contains("<w:t")
+            && line_index < lines.len()
+            && lines[line_index]
+                .trim_start()
+                .starts_with(|c: char| c != '|')
+        {
+            out.push_str(&replace_paragraph_text(block, &lines[line_index]));
+            line_index += 1;
+        } else {
+            out.push_str(block);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 在原 docx 包上就地改写正文文字，保留原有样式、主题、页眉页脚与图片等部件。
+///
+/// # Errors
+///
+/// 原文件不是有效 zip / docx 或写入失败时返回错误。
+pub fn patch_docx(original: &[u8], markdown: &str) -> Result<Vec<u8>, String> {
+    let archive =
+        crate::zip::Archive::open(original).map_err(|error| format!("open docx: {error:?}"))?;
+    let count = archive.names().count();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(count);
+    for index in 0..count {
+        let name = archive
+            .names()
+            .nth(index)
+            .ok_or_else(|| "missing zip entry".to_owned())?
+            .to_owned();
+        let bytes = archive
+            .read_at(index)
+            .ok_or_else(|| "missing zip entry".to_owned())?
+            .map_err(|error| format!("read {name}: {error:?}"))?;
+        files.push((name, bytes));
+    }
+    let mut patched = false;
+    for (name, bytes) in &mut files {
+        if name.eq_ignore_ascii_case("word/document.xml") {
+            let xml = std::str::from_utf8(bytes)
+                .map_err(|_| "word/document.xml is not UTF-8".to_owned())?;
+            *bytes = patch_document_xml(xml, markdown).into_bytes();
+            patched = true;
+        }
+    }
+    if !patched {
+        return Err("docx has no word/document.xml".to_owned());
+    }
+    let refs: Vec<(&str, &[u8], bool)> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), false))
+        .collect();
+    crate::zip::write(&refs).ok_or_else(|| "failed to write docx zip".to_owned())
+}
+
 /// 把 Markdown/纯文本写成最小可用的 docx（标题加粗、段落、简单表格行转段落），用于导出编辑结果。
 ///
 /// 超出 zip 写作上限时返回 `None`。
@@ -1370,5 +1520,41 @@ mod tests {
             Some(crate::markdown::Block::Heading(1, inl))
                 if inl.align == crate::markdown::Align::Center && inl.text == "Jordan Smith"
         ));
+    }
+    #[test]
+    fn patch_docx_preserves_extra_parts_while_updating_text() {
+        let content_types = br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+        let root_rels = br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let document = br#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Old title</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Old body</w:t></w:r><w:r><w:t> tail</w:t></w:r></w:p></w:body></w:document>"#;
+        let styles = b"<styles>preserved</styles>";
+        let original = crate::zip::build(
+            &[
+                ("[Content_Types].xml", content_types.as_slice()),
+                ("_rels/.rels", root_rels.as_slice()),
+                ("word/document.xml", document.as_slice()),
+                ("word/styles.xml", styles.as_slice()),
+            ],
+            false,
+        );
+        let patched = patch_docx(&original, "# New title\n\nNew body\n").expect("patch");
+        let archive = crate::zip::Archive::open(&patched).expect("open patched");
+        let mut names: Vec<String> = archive.names().map(str::to_owned).collect();
+        names.sort();
+        assert!(names.iter().any(|name| name == "word/styles.xml"));
+        let xml = archive
+            .read_exact("word/document.xml")
+            .expect("document")
+            .expect("read");
+        let xml = String::from_utf8(xml).expect("utf8");
+        assert!(xml.contains("New title"), "{xml}");
+        assert!(xml.contains("New body"), "{xml}");
+        assert!(!xml.contains("Old title"), "{xml}");
+        assert!(xml.contains("Heading1"), "原有样式属性保留: {xml}");
+        assert!(xml.contains("<w:b/>"), "原有运行属性保留: {xml}");
+        let styles_out = archive
+            .read_exact("word/styles.xml")
+            .expect("styles")
+            .expect("read");
+        assert_eq!(styles_out, styles);
     }
 }

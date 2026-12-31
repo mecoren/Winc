@@ -26,21 +26,45 @@ pub fn markdown_document(input: &str, title: &str) -> String {
 /// 把 Markdown 导出为独立 HTML 文档，支持浅色 / 深色主题（`dark = true` 时嵌入深色配色）。
 #[must_use]
 pub fn markdown_document_with_theme(input: &str, title: &str, dark: bool) -> String {
+    markdown_document_with_theme_index(input, title, usize::from(dark))
+}
+
+/// 导出主题数量（与 qraft 的多套排版主题对应）。
+pub const MARKDOWN_EXPORT_THEMES: usize = 6;
+
+/// 把 Markdown 导出为独立 HTML 文档，按主题下标嵌入对应排版配色。
+#[must_use]
+pub fn markdown_document_with_theme_index(input: &str, title: &str, theme: usize) -> String {
     let body = markdown_html(input);
     let escaped_title = title
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
-    let (body_class, css) = if dark {
-        (
+    let (body_class, css) = match theme {
+        1 => (
             " class=\"dark\"",
             "body{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#e6edf3;background:#0d1117}pre{background:#161b22;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #30363d;padding:.4rem .7rem}blockquote{border-left:4px solid #30363d;margin:0;padding-left:1rem;color:#8b949e}a{color:#58a6ff}",
-        )
-    } else {
-        (
+        ),
+        2 => (
+            " class=\"markdown-body github\"",
+            "body{max-width:980px;margin:2rem auto;padding:0 1.25rem;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;line-height:1.6;color:#1f2328}pre{background:#f6f8fa;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #d0d7de;padding:.4rem .7rem}blockquote{border-left:4px solid #d0d7de;margin:0;padding-left:1rem;color:#59636e}a{color:#0969da}",
+        ),
+        3 => (
+            " class=\"markdown-body sepia\"",
+            "body{max-width:860px;margin:2rem auto;padding:1.5rem 2rem;font-family:Georgia,'Times New Roman',serif;line-height:1.8;color:#433422;background:#f6f0e4}pre{background:#efe5d1;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #cbb994;padding:.4rem .7rem}blockquote{border-left:4px solid #cbb994;margin:0;padding-left:1rem;color:#7a6a52}a{color:#8b5e34}",
+        ),
+        4 => (
+            " class=\"dark nord\"",
+            "body{max-width:900px;margin:2rem auto;padding:0 1.25rem;font-family:'Segoe UI',system-ui,sans-serif;line-height:1.7;color:#d8dee9;background:#2e3440}pre{background:#3b4252;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #4c566a;padding:.4rem .7rem}blockquote{border-left:4px solid #81a1c1;margin:0;padding-left:1rem;color:#81a1c1}a{color:#88c0d0}",
+        ),
+        5 => (
+            " class=\"markdown-body contrast\"",
+            "body{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,sans-serif;line-height:1.8;color:#000;background:#fff}pre{background:#000;color:#fff;padding:1rem;overflow:auto;border-radius:0}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:2px solid #000;padding:.4rem .7rem}blockquote{border-left:6px solid #000;margin:0;padding-left:1rem;color:#000}a{color:#0000ee;text-decoration:underline}",
+        ),
+        _ => (
             "",
             "body{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#1f2328}pre{background:#f6f8fa;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #d0d7de;padding:.4rem .7rem}blockquote{border-left:4px solid #d0d7de;margin:0;padding-left:1rem;color:#59636e}",
-        )
+        ),
     };
     format!(
         "<!DOCTYPE html>
@@ -1197,5 +1221,14 @@ mod tests {
         assert!(dark.contains("class=\"dark\""), "{dark}");
         assert!(dark.contains("background:#0d1117"), "{dark}");
         assert!(dark.contains("<h1>Hi</h1>"), "{dark}");
+        assert!(markdown_document_with_theme_index("# Hi", "Doc", 2).contains("#0969da"));
+        assert!(
+            markdown_document_with_theme_index("# Hi", "Doc", 3).contains("background:#f6f0e4")
+        );
+        assert!(
+            markdown_document_with_theme_index("# Hi", "Doc", 4).contains("background:#2e3440")
+        );
+        assert!(markdown_document_with_theme_index("# Hi", "Doc", 5).contains("color:#0000ee"));
+        assert_eq!(MARKDOWN_EXPORT_THEMES, 6);
     }
 }

@@ -149,6 +149,52 @@ impl App {
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
         if let Some(ToolId::Generic(id)) = self.toolkit.active {
+            // 图像 / 视频工具：另存为复制已生成的产物文件（源文件旁的结果文件）。
+            if matches!(
+                id,
+                "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif"
+            ) {
+                let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+                let generated = match id {
+                    "image_converter" => winc_toolkit::extra_tools::image_converter_output_path(
+                        &source,
+                        self.toolkit.simple.choices[0],
+                    ),
+                    "png_compressor" => {
+                        Some(winc_toolkit::extra_tools::png_compressor_output_path(
+                            &source,
+                            self.toolkit.simple.choices[0] == 1,
+                        ))
+                    }
+                    "color_blindness_simulator" => Some(
+                        winc_toolkit::extra_tools::color_blindness_output_path(&source),
+                    ),
+                    _ => Some(winc_toolkit::extra_tools::video_gif_output_path(&source)),
+                };
+                let result = match generated {
+                    Some(generated) => std::fs::read(&generated)
+                        .map_err(|error| format!("read result: {error}"))
+                        .and_then(|bytes| {
+                            winc_config::files::write_private(path, &bytes)
+                                .map_err(|error| format!("write result: {error}"))
+                        }),
+                    None => Err("unsupported image output format".to_owned()),
+                };
+                match result {
+                    Ok(()) => {
+                        let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                        self.flash(text.clone());
+                        self.toolkit.message = Some(ToolMessage { text, error: false });
+                    }
+                    Err(error) => {
+                        let prefix = t!("tools-base64-save-failed");
+                        self.flash(format!("{prefix}{error}"));
+                        self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                    }
+                }
+                self.request_redraw();
+                return;
+            }
             // 二维码生成结果保存为 .png 时写出真实 PNG 字节；其余扩展名仍保存文本 SVG。
             let png = id == "qrcode_tool"
                 && self.toolkit.simple.choices[0] == 0

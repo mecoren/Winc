@@ -625,6 +625,87 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
             .push((rect, ToolkitHit::Base64Pane));
         return;
     };
+
+    // 内嵌视频播放：绘制当前帧与底部播放控制条。
+    let video_state = app
+        .toolkit
+        .base64_media
+        .as_ref()
+        .filter(|media| media.is_video && !media.frames.is_empty())
+        .map(|media| {
+            (
+                media.frames[media.frame_index % media.frames.len()].clone(),
+                media.frame_index,
+                media.frames.len(),
+                media.playing,
+            )
+        });
+    if let Some((pixel, index, total, playing)) = video_state {
+        let pad = 10.0;
+        let controls_h = 34.0_f32.min(rect.h);
+        let avail_h = (rect.h - controls_h - pad * 2.0).max(1.0);
+        let avail_w = (rect.w - pad * 2.0).max(1.0);
+        let scale = (avail_w / pixel.width as f32)
+            .min(avail_h / pixel.height as f32)
+            .min(1.0);
+        let w = (pixel.width as f32 * scale).max(1.0);
+        let h = (pixel.height as f32 * scale).max(1.0);
+        let dest = Rect::new(
+            rect.x + (rect.w - w) / 2.0,
+            rect.y + pad + (avail_h - h) / 2.0,
+            w,
+            h,
+        );
+        frame.pixels_scaled(dest, pixel.width, pixel.height, &pixel.rgba, rect);
+        let bar = Rect::new(rect.x, rect.bottom() - controls_h, rect.w, controls_h);
+        frame.rect_clipped(bar, 0.0, p.sidebar_bg, rect);
+        let label = if playing {
+            t!("tools-media-pause")
+        } else {
+            t!("tools-media-play")
+        };
+        let button_w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).max(72.0);
+        let button = Rect::new(bar.x + 10.0, bar.y + 5.0, button_w, 24.0);
+        frame.rect_clipped(button, RADIUS_ROW, p.accent_fill, bar);
+        let tw = frame.measure(Font::ui(app.fonts.ui_small), label);
+        ui_text_small(
+            frame,
+            app,
+            button.x + (button.w - tw) / 2.0,
+            button,
+            label,
+            p.text_on_accent,
+            bar,
+        );
+        let info = format!("{}/{} · {:.1}s", index + 1, total, 0.0);
+        let _ = info;
+        let open_label = t!("tools-base64-media-open");
+        let open_w = (frame.measure(Font::ui(app.fonts.ui_small), open_label) + 16.0).max(72.0);
+        let open_rect = Rect::new(bar.right() - open_w - 10.0, button.y, open_w, 24.0);
+        frame.rect_clipped(open_rect, RADIUS_ROW, p.sidebar_bg, bar);
+        let border = Stroke::rounded_rect(open_rect, RADIUS_ROW);
+        frame.stroke(&border, 1.0, p.border, bar);
+        ui_text_small(
+            frame,
+            app,
+            open_rect.x + 8.0,
+            open_rect,
+            open_label,
+            p.text_muted,
+            bar,
+        );
+        app.hits
+            .toolkit_overlay
+            .push((button, ToolkitHit::Base64MediaToggle));
+        app.hits
+            .toolkit_overlay
+            .push((open_rect, ToolkitHit::Base64MediaOpen));
+        app.hits
+            .toolkit_overlay
+            .push((rect, ToolkitHit::Base64Pane));
+        return;
+    }
+
     if let Some(image) = app.toolkit.base64_image.as_ref() {
         let pad = 14.0;
         let (avail_w, avail_h) = ((rect.w - pad * 2.0).max(1.0), (rect.h - pad * 2.0).max(1.0));
@@ -641,9 +722,20 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
         );
         frame.pixels_scaled(dest, image.width, image.height, &image.rgba, rect);
     } else {
-        // 非图片：文件卡片（名称 / MIME / 大小），另存为按钮在右上头部。
-        let card_w = 260.0_f32.min(rect.w - 32.0);
-        let card_h = 132.0_f32.min(rect.h - 32.0);
+        // 非图片：文件卡片（名称 / MIME / 大小），音频/视频附带内嵌播放与系统播放入口。
+        let is_media = binary.mime.starts_with("audio/") || binary.mime.starts_with("video/");
+        let audio_state = app
+            .toolkit
+            .base64_media
+            .as_ref()
+            .filter(|media| !media.is_video && is_media)
+            .map(|media| media.audio_playing);
+        let card_w = 280.0_f32.min(rect.w - 32.0);
+        let card_h = if audio_state.is_some() {
+            164.0_f32.min(rect.h - 24.0)
+        } else {
+            132.0_f32.min(rect.h - 32.0)
+        };
         let card = Rect::new(
             rect.x + (rect.w - card_w) / 2.0,
             rect.y + (rect.h - card_h) / 2.0,
@@ -654,7 +746,7 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
         let border = Stroke::rounded_rect(card, RADIUS_ROW);
         frame.stroke(&border, 1.0, p.border, rect);
         let cx = card.x + card.w / 2.0;
-        icons::download(frame, (cx, card.y + 34.0), p.accent, card);
+        icons::download(frame, (cx, card.y + 30.0), p.accent, card);
         let ext = mime_ext(binary.mime);
         let name = format!("decoded.{ext}");
         let name_w = frame.measure(Font::ui(app.fonts.ui), &name);
@@ -662,7 +754,7 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
             frame,
             app,
             cx - name_w / 2.0,
-            Rect::new(card.x, card.y + 58.0, card.w, 20.0),
+            Rect::new(card.x, card.y + 54.0, card.w, 20.0),
             &name,
             p.text,
             card,
@@ -678,35 +770,51 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
             frame,
             app,
             cx - meta_w / 2.0,
-            Rect::new(card.x, card.y + 82.0, card.w, 20.0),
+            Rect::new(card.x, card.y + 78.0, card.w, 20.0),
             &meta,
             p.text_muted,
             card,
         );
-        if binary.mime.starts_with("audio/") || binary.mime.starts_with("video/") {
-            let label = t!("tools-base64-media-open");
-            let button_w =
-                (frame.measure(Font::ui(app.fonts.ui_small), label) + 20.0).min(card.w - 16.0);
-            let button = Rect::new(
-                card.x + (card.w - button_w) / 2.0,
-                card.y + card.h - 32.0,
-                button_w,
-                24.0,
-            );
+        if let Some(playing) = audio_state {
+            let label = if playing {
+                t!("tools-media-pause")
+            } else {
+                t!("tools-media-play")
+            };
+            let button = Rect::new(card.x + 12.0, card.y + 104.0, card.w - 24.0, 26.0);
             frame.rect_clipped(button, RADIUS_ROW, p.accent_fill, card);
-            let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+            let tw = frame.measure(Font::ui(app.fonts.ui_small), label);
             ui_text_small(
                 frame,
                 app,
-                button.x + (button.w - text_w) / 2.0,
+                button.x + (button.w - tw) / 2.0,
                 button,
                 label,
                 p.text_on_accent,
                 card,
             );
+            let open_label = t!("tools-base64-media-open");
+            let open_rect = Rect::new(card.x + 12.0, card.y + 134.0, card.w - 24.0, 22.0);
+            let tw = frame.measure(Font::ui(app.fonts.ui_small), open_label);
+            ui_text_small(
+                frame,
+                app,
+                open_rect.x + (open_rect.w - tw) / 2.0,
+                open_rect,
+                open_label,
+                p.text_muted,
+                card,
+            );
             app.hits
                 .toolkit_overlay
-                .push((button, ToolkitHit::Base64MediaOpen));
+                .push((button, ToolkitHit::Base64MediaToggle));
+            app.hits
+                .toolkit_overlay
+                .push((open_rect, ToolkitHit::Base64MediaOpen));
+            app.hits
+                .toolkit_overlay
+                .push((rect, ToolkitHit::Base64Pane));
+            return;
         }
     }
     app.hits

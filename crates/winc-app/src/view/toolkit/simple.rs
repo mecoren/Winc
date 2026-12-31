@@ -55,7 +55,16 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
         icons::copy,
         Some(ToolkitHit::Copy),
     ));
-    if extras(tool).save.is_some() && (tool != "gzip_codec" || app.toolkit.gzip_result.is_some()) {
+    let has_source = !app.toolkit.simple.fields[0].text().trim().is_empty();
+    let save_ready = if matches!(
+        tool,
+        "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif"
+    ) {
+        has_source
+    } else {
+        tool != "gzip_codec" || app.toolkit.gzip_result.is_some()
+    };
+    if extras(tool).save.is_some() && save_ready {
         actions.push(HeaderAction::new(
             t!("tools-save-result"),
             icons::download,
