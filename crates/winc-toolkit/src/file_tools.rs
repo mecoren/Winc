@@ -19,6 +19,58 @@ fn le_i32(bytes: &[u8], at: usize) -> Option<i32> {
     Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
 
+fn inflate_zlib(bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    let mut out = Vec::new();
+    flate2::read::ZlibDecoder::new(bytes)
+        .read_to_end(&mut out)
+        .ok()?;
+    Some(out)
+}
+
+/// 解析 PNG 文本 chunk：`tEXt` 原文、`zTXt` zlib 压缩、`iTXt` UTF-8（可选压缩）。
+fn png_text_entry(kind: &str, data: &[u8]) -> Option<String> {
+    let nul = data.iter().position(|byte| *byte == 0)?;
+    let key = String::from_utf8_lossy(&data[..nul]);
+    let rest = &data[nul + 1..];
+    let value = match kind {
+        "tEXt" => String::from_utf8_lossy(rest).into_owned(),
+        "zTXt" => {
+            let method = *rest.first()?;
+            if method != 0 {
+                return None;
+            }
+            let bytes = inflate_zlib(rest.get(1..)?)?;
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        "iTXt" => {
+            let compressed = *rest.first()?;
+            let method = *rest.get(1)?;
+            let mut tail = rest.get(2..)?;
+            let lang_end = tail.iter().position(|byte| *byte == 0)?;
+            tail = tail.get(lang_end + 1..)?;
+            let translated_end = tail.iter().position(|byte| *byte == 0)?;
+            tail = tail.get(translated_end + 1..)?;
+            let bytes = if compressed == 1 {
+                if method != 0 {
+                    return None;
+                }
+                inflate_zlib(tail)?
+            } else {
+                tail.to_vec()
+            };
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+        _ => return None,
+    };
+    let value: String = value
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        .take(200)
+        .collect();
+    Some(format!("{key}={value}"))
+}
+
 fn png_info(bytes: &[u8]) -> Option<String> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;
@@ -55,19 +107,11 @@ fn png_info(bytes: &[u8]) -> Option<String> {
                 let ydpi = (f64::from(y) * 0.0254).round() as u32;
                 dpi = Some((xdpi, ydpi));
             }
-        } else if (kind == "tEXt" || kind == "iTXt" || kind == "zTXt")
+        } else if matches!(kind, "tEXt" | "iTXt" | "zTXt")
             && let Some(data) = bytes.get(data_start..data_start.saturating_add(len))
-            && let Some(nul) = data.iter().position(|byte| *byte == 0)
+            && let Some(entry) = png_text_entry(kind, data)
         {
-            {
-                let key = String::from_utf8_lossy(&data[..nul]);
-                let value: String = String::from_utf8_lossy(&data[nul + 1..])
-                    .chars()
-                    .filter(|ch| !ch.is_control())
-                    .take(80)
-                    .collect();
-                texts.push(format!("{key}={value}"));
-            }
+            texts.push(entry);
         }
         chunks.push(format!("{kind}({len})"));
         at = at.checked_add(12 + len)?;
@@ -221,9 +265,63 @@ fn exif_parse(tiff: &[u8]) -> Vec<String> {
     let Some(ifd_offset) = exif_read_u32(tiff, 4, little) else {
         return Vec::new();
     };
-    let ifd_offset = ifd_offset as usize;
-    let count = exif_read_u16(tiff, ifd_offset, little).unwrap_or(0) as usize;
     let mut out = Vec::new();
+    exif_read_ifd(tiff, ifd_offset as usize, little, 0, &mut out);
+    out
+}
+
+fn exif_orientation_name(value: u16) -> &'static str {
+    match value {
+        1 => "Normal",
+        2 => "Mirror horizontal",
+        3 => "Rotate 180",
+        4 => "Mirror vertical",
+        5 => "Mirror horizontal + rotate 270",
+        6 => "Rotate 90 CW",
+        7 => "Mirror horizontal + rotate 90",
+        8 => "Rotate 270 CW",
+        _ => "Unknown",
+    }
+}
+
+fn exif_label(tag: u16) -> Option<&'static str> {
+    Some(match tag {
+        0x010E => "ImageDescription",
+        0x010F => "Make",
+        0x0110 => "Model",
+        0x0112 => "Orientation",
+        0x011A => "XResolution",
+        0x011B => "YResolution",
+        0x0128 => "ResolutionUnit",
+        0x0131 => "Software",
+        0x0132 => "DateTime",
+        0x013B => "Artist",
+        0x8298 => "Copyright",
+        0x829A => "ExposureTime",
+        0x829D => "FNumber",
+        0x8827 => "ISOSpeedRatings",
+        0x9000 => "ExifVersion",
+        0x9003 => "DateTimeOriginal",
+        0x9004 => "DateTimeDigitized",
+        0x9201 => "ShutterSpeedValue",
+        0x9202 => "ApertureValue",
+        0x9204 => "ExposureBiasValue",
+        0x9207 => "MeteringMode",
+        0x9209 => "Flash",
+        0x920A => "FocalLength",
+        0xA002 => "PixelXDimension",
+        0xA003 => "PixelYDimension",
+        0xA433 => "LensMake",
+        0xA434 => "LensModel",
+        _ => return None,
+    })
+}
+
+fn exif_read_ifd(tiff: &[u8], ifd_offset: usize, little: bool, depth: u8, out: &mut Vec<String>) {
+    if depth > 2 || ifd_offset + 2 > tiff.len() {
+        return;
+    }
+    let count = exif_read_u16(tiff, ifd_offset, little).unwrap_or(0) as usize;
     for index in 0..count.min(200) {
         let entry = ifd_offset + 2 + index * 12;
         let Some(tag) = exif_read_u16(tiff, entry, little) else {
@@ -236,6 +334,13 @@ fn exif_parse(tiff: &[u8]) -> Vec<String> {
             break;
         };
         let value_at = entry + 8;
+        // ExifSubIFD(0x8769) / InteropIFD(0xA005) 指针：递归解析子目录。
+        if matches!(tag, 0x8769 | 0xA005) && kind == 4 && num == 1 {
+            if let Some(offset) = exif_read_u32(tiff, value_at, little) {
+                exif_read_ifd(tiff, offset as usize, little, depth + 1, out);
+            }
+            continue;
+        }
         let text = match kind {
             2 => {
                 let start = if num <= 4 {
@@ -251,7 +356,13 @@ fn exif_parse(tiff: &[u8]) -> Vec<String> {
                 .trim_matches('\0')
                 .to_owned()
             }
-            3 => exif_read_u16(tiff, value_at, little).map_or_else(String::new, |v| v.to_string()),
+            3 => exif_read_u16(tiff, value_at, little).map_or_else(String::new, |v| {
+                if tag == 0x0112 {
+                    format!("{v} ({})", exif_orientation_name(v))
+                } else {
+                    v.to_string()
+                }
+            }),
             4 => exif_read_u32(tiff, value_at, little).map_or_else(String::new, |v| v.to_string()),
             5 => {
                 let offset = exif_read_u32(tiff, value_at, little).unwrap_or(0) as usize;
@@ -263,27 +374,25 @@ fn exif_parse(tiff: &[u8]) -> Vec<String> {
                     format!("{:.4}", f64::from(numerator) / f64::from(denominator))
                 }
             }
+            10 => {
+                let offset = exif_read_u32(tiff, value_at, little).unwrap_or(0) as usize;
+                let numerator = exif_read_u32(tiff, offset, little).unwrap_or(0) as i32;
+                let denominator = exif_read_u32(tiff, offset + 4, little).unwrap_or(1) as i32;
+                if denominator == 0 {
+                    format!("{numerator}/0")
+                } else {
+                    format!("{:.4}", f64::from(numerator) / f64::from(denominator))
+                }
+            }
             _ => continue,
         };
-        let label = match tag {
-            0x010F => "Make",
-            0x0110 => "Model",
-            0x0112 => "Orientation",
-            0x011A => "XResolution",
-            0x011B => "YResolution",
-            0x0132 => "DateTime",
-            0x829A => "ExposureTime",
-            0x829D => "FNumber",
-            0x8827 => "ISO",
-            0x920A => "FocalLength",
-            0xA434 => "LensModel",
-            _ => continue,
+        let Some(label) = exif_label(tag) else {
+            continue;
         };
         if !text.is_empty() {
             out.push(format!("{label}={text}"));
         }
     }
-    out
 }
 
 fn jpeg_info(bytes: &[u8]) -> Option<String> {
@@ -363,7 +472,7 @@ fn webp_info(bytes: &[u8]) -> Option<String> {
     let mut width = 0_u32;
     let mut height = 0_u32;
     let mut alpha = false;
-    let mut exif = false;
+    let mut exif_fields = Vec::new();
     let mut frames = 0_usize;
     while pos + 8 <= bytes.len() {
         let fourcc = std::str::from_utf8(&bytes[pos..pos + 4]).unwrap_or("?");
@@ -392,7 +501,7 @@ fn webp_info(bytes: &[u8]) -> Option<String> {
                 height = ((bits >> 14) & 0x3fff) + 1;
                 alpha = (bits >> 28) & 1 != 0;
             }
-            "EXIF" => exif = true,
+            "EXIF" => exif_fields = exif_parse(data),
             "ANMF" => frames += 1,
             _ => {}
         }
@@ -405,11 +514,16 @@ fn webp_info(bytes: &[u8]) -> Option<String> {
     if alpha {
         out.push_str("\nAlpha: true");
     }
-    if exif {
+    if !exif_fields.is_empty() {
         out.push_str("\nEXIF: true");
     }
     if frames > 0 {
-        out.push_str(&format!("\nFrames: {frames}"));
+        use std::fmt::Write as _;
+        let _ = write!(out, "\nFrames: {frames}");
+    }
+    for field in &exif_fields {
+        use std::fmt::Write as _;
+        let _ = write!(out, "\n{field}");
     }
     Some(out)
 }
@@ -419,14 +533,26 @@ fn webp_info(bytes: &[u8]) -> Option<String> {
 /// # Errors
 ///
 /// 文件无法读取或格式无法识别时返回错误。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：图片路径来自本机文件对话框/拖放"
+)]
 pub fn image_metadata(path: &str) -> Result<String, String> {
-    let bytes = std::fs::read(path.trim()).map_err(|e| format!("read image: {e}"))?;
-    png_info(&bytes)
+    let path = Path::new(path.trim());
+    let bytes = std::fs::read(path).map_err(|e| format!("read image: {e}"))?;
+    let body = png_info(&bytes)
         .or_else(|| gif_info(&bytes))
         .or_else(|| bmp_info(&bytes))
         .or_else(|| jpeg_info(&bytes))
         .or_else(|| webp_info(&bytes))
-        .ok_or_else(|| "unsupported image format".to_owned())
+        .ok_or_else(|| "unsupported image format".to_owned())?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    Ok(format!(
+        "File: {name}\nFile size: {} bytes\n{body}",
+        bytes.len()
+    ))
 }
 
 fn is_hidden_name(name: &str) -> bool {
@@ -839,6 +965,94 @@ mod tests {
         let report = image_metadata(png.to_str().expect("path")).expect("png");
         assert!(report.contains("Format: PNG"));
         assert!(report.contains("Size: 4x3"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&[0; 4]);
+        out
+    }
+
+    fn exif_subifd_fixture() -> Vec<u8> {
+        let text = b"2024:01:02 03:04:05\0";
+        let sub_ifd = 38_usize;
+        let text_at = 56_usize;
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II");
+        tiff.extend_from_slice(&42_u16.to_le_bytes());
+        tiff.extend_from_slice(&8_u32.to_le_bytes());
+        tiff.extend_from_slice(&2_u16.to_le_bytes());
+        // Orientation = 6
+        tiff.extend_from_slice(&0x0112_u16.to_le_bytes());
+        tiff.extend_from_slice(&3_u16.to_le_bytes());
+        tiff.extend_from_slice(&1_u32.to_le_bytes());
+        tiff.extend_from_slice(&6_u16.to_le_bytes());
+        tiff.extend_from_slice(&[0; 2]);
+        // ExifSubIFD pointer
+        tiff.extend_from_slice(&0x8769_u16.to_le_bytes());
+        tiff.extend_from_slice(&4_u16.to_le_bytes());
+        tiff.extend_from_slice(&1_u32.to_le_bytes());
+        tiff.extend_from_slice(&(sub_ifd as u32).to_le_bytes());
+        tiff.extend_from_slice(&0_u32.to_le_bytes());
+        // SubIFD: DateTimeOriginal
+        tiff.extend_from_slice(&1_u16.to_le_bytes());
+        tiff.extend_from_slice(&0x9003_u16.to_le_bytes());
+        tiff.extend_from_slice(&2_u16.to_le_bytes());
+        tiff.extend_from_slice(&(text.len() as u32).to_le_bytes());
+        tiff.extend_from_slice(&(text_at as u32).to_le_bytes());
+        tiff.extend_from_slice(&0_u32.to_le_bytes());
+        tiff.extend_from_slice(text);
+        tiff
+    }
+
+    #[test]
+    fn image_metadata_decodes_compressed_text_and_exif_subifd() {
+        use std::io::Write as _;
+        let dir = test_dir("image-text");
+        let png = dir.join("text.png");
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(png_chunk(b"IHDR", &{
+            let mut data = Vec::new();
+            data.extend_from_slice(&2_u32.to_be_bytes());
+            data.extend_from_slice(&2_u32.to_be_bytes());
+            data.extend_from_slice(&[8, 2, 0, 0, 0]);
+            data
+        }));
+        bytes.extend(png_chunk(b"tEXt", b"Author\0Alice"));
+        let mut ztxt = b"Comment\0\0".to_vec();
+        let mut encoder =
+            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(b"compressed value").expect("compress");
+        ztxt.extend(encoder.finish().expect("finish"));
+        bytes.extend(png_chunk(b"zTXt", &ztxt));
+        let mut itxt = b"Title\0\0\0en\0\0".to_vec();
+        itxt.extend_from_slice("中文标题".as_bytes());
+        bytes.extend(png_chunk(b"iTXt", &itxt));
+        bytes.extend(png_chunk(b"IEND", &[]));
+        std::fs::write(&png, bytes).expect("write");
+        let report = image_metadata(png.to_str().expect("path")).expect("png");
+        assert!(report.contains("File: text.png"));
+        assert!(report.contains("Author=Alice"));
+        assert!(report.contains("Comment=compressed value"));
+        assert!(report.contains("Title=中文标题"));
+
+        let mut tiff = exif_subifd_fixture();
+        let fields = exif_parse(&tiff);
+        assert!(
+            fields
+                .iter()
+                .any(|field| field == "Orientation=6 (Rotate 90 CW)")
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|field| field == "DateTimeOriginal=2024:01:02 03:04:05")
+        );
+        tiff.clear();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

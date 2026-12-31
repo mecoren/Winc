@@ -253,7 +253,16 @@ pub fn png_compress_with(
         let levels = (colors as f64).cbrt().round().clamp(2.0, 16.0) as u32;
         quantize_rgba(&mut image, levels, dither);
     }
-    let dest = output_for(source, ".min", "png");
+    let dest = output_for(source, if lossy { ".q" } else { ".min" }, "png");
+    let colors_used = if lossy {
+        let mut seen = std::collections::HashSet::new();
+        for pixel in image.pixels() {
+            seen.insert([pixel[0], pixel[1], pixel[2]]);
+        }
+        Some(seen.len())
+    } else {
+        None
+    };
     let compression = match level {
         0 | 1 => CompressionType::Fast,
         2..=3 => CompressionType::Default,
@@ -276,12 +285,17 @@ pub fn png_compress_with(
     } else {
         (1.0 - after as f64 / before as f64) * 100.0
     };
-    Ok(format!(
-        "Saved: {}\nMode: {}\nBefore: {before} bytes\nAfter: {after} bytes\nSaving: {saving:.1}%\nDuration: {} ms",
+    use std::fmt::Write as _;
+    let mut report = format!(
+        "Saved: {}\nMode: {}\nBefore: {before} bytes\nAfter: {after} bytes\nSaving: {saving:.1}%\n",
         dest.display(),
-        if lossy { "lossy" } else { "lossless" },
-        started.elapsed().as_millis()
-    ))
+        if lossy { "lossy" } else { "lossless" }
+    );
+    if let Some(colors_used) = colors_used {
+        let _ = writeln!(report, "Colors used: {colors_used}");
+    }
+    let _ = write!(report, "Duration: {} ms", started.elapsed().as_millis());
+    Ok(report)
 }
 
 /// PNG 压缩（兼容旧入口）。
@@ -707,9 +721,12 @@ mod tests {
 
         let compressed = png_compress_with(path, true, 6, 64, true).expect("compress");
         assert!(compressed.contains("Mode: lossy"));
+        assert!(compressed.contains("Colors used:"));
         assert!(compressed.contains("Saving:"));
+        assert!(dir.join("in.q.png").exists());
         let lossless = png_compress_with(path, false, 1, 255, false).expect("lossless");
         assert!(lossless.contains("Mode: lossless"));
+        assert!(dir.join("in.min.png").exists());
 
         let simulated = color_blindness(path, 0).expect("simulate");
         assert!(simulated.contains("Preset: 0"));

@@ -729,6 +729,22 @@ fn security_fields_are_masked_and_aes_otp_auto_run() {
 }
 
 #[test]
+fn folder_analyzer_picker_matches_mode() {
+    use crate::app::toolkit::simple::{MAX_CHOICES, picks_folder};
+    let mut choices = [0_usize; MAX_CHOICES];
+    assert!(picks_folder("folder_analyzer", &choices));
+    choices[0] = 1;
+    assert!(picks_folder("folder_analyzer", &choices));
+    choices[0] = 2;
+    assert!(
+        !picks_folder("folder_analyzer", &choices),
+        "文件检查模式应选择单个文件"
+    );
+    assert!(!picks_folder("image_metadata", &choices));
+    assert!(!picks_folder("qrcode_tool", &choices));
+}
+
+#[test]
 fn image_and_folder_tools_use_new_options() {
     let dir = tempfile::tempdir().expect("临时目录");
     let source = dir.path().join("in.png");

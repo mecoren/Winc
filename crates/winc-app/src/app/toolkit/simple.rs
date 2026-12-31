@@ -2633,6 +2633,15 @@ fn office_view(path: &str) -> Result<String, String> {
     }
 }
 
+/// 返回工具当前应弹出文件夹选择器还是文件选择器。
+pub(crate) fn picks_folder(tool_id: &str, choices: &[usize; MAX_CHOICES]) -> bool {
+    if tool_id == "folder_analyzer" {
+        // 「文件检查」模式选择单个文件；扫描与搜索选择文件夹。
+        return choices[0] != 2;
+    }
+    extras(tool_id).pick.is_some_and(|pick| pick.folder)
+}
+
 impl App {
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
@@ -2786,7 +2795,7 @@ impl App {
         let Some(pick) = extras(id).pick else {
             return;
         };
-        if pick.folder {
+        if picks_folder(id, &self.toolkit.simple.choices) {
             self.pick(crate::app::Pick::ToolkitOpenFolder);
         } else {
             let extensions: Vec<String> = pick
