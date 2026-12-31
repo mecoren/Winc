@@ -135,10 +135,18 @@ const NOTIFICATIONS: &[(&str, Handler)] = &[
     ("winc/setDecorations", annotations::set_decorations),
     ("winc/setDiagnostics", diagnostics::set_diagnostics),
     ("winc/setGhostText", super::ghost::set_ghost_text),
+    (
+        "winc/setEditSuggestion",
+        super::edit_suggestion::set_edit_suggestion,
+    ),
 ];
 
 /// 读取一条插件发来的请求的参数的函数。
 type RequestHandler = fn(&Json) -> Result<Request, Reason>;
+
+/// 和页面节点一样，在进程的读取线程中解析插件图标的请求。
+type IconRequestHandler = fn(&Json, &PageIcons) -> Result<Request, Reason>;
+const ICON_REQUESTS: &[(&str, IconRequestHandler)] = &[(terminals::OPEN, terminals::open)];
 
 /// Winc 应答的请求：方法名与解析函数，在 `winc/initialize` 中告知插件。
 const REQUESTS: &[(&str, RequestHandler)] = &[
@@ -149,7 +157,6 @@ const REQUESTS: &[(&str, RequestHandler)] = &[
     ("winc/setSelection", selection::set_selection),
     ("winc/scrollEditor", selection::scroll_editor),
     ("winc/run", host::run),
-    ("winc/openTerminal", terminals::open),
     ("winc/terminalOutput", terminals::output),
     ("winc/waitTerminal", terminals::wait),
     ("winc/killTerminal", terminals::kill),
@@ -233,9 +240,9 @@ pub(super) enum Reason {
     SelectionOutside(&'static str),
     /// `winc/putImage` 的图片超过上限，值为图片的字节数和上限。
     ImageTooLarge { length: usize, limit: usize },
-    /// `winc/setGhostText` 的建议文字超过上限，值为字节数和上限。
+    /// 幽灵文本或编辑建议超过上限，值为字节数和上限。
     GhostTooLarge { length: usize, limit: usize },
-    /// `winc/setGhostText` 的建议行数超过上限，值为行数和上限。
+    /// 幽灵文本或编辑建议的行数超过上限，值为行数和上限。
     GhostTooManyLines { lines: usize, limit: usize },
 }
 
@@ -435,11 +442,11 @@ pub(super) enum Inbound {
     SetLineMarks(marks::LineMarksUpdate),
     /// 文档中各行的标注。
     SetDecorations(NotesUpdate),
-    /// 文档的幽灵文本建议。
-    SetGhostText(super::ghost::GhostUpdate),
+    /// 文档的幽灵文本或编辑建议。
+    Suggest(super::ghost::Suggestion),
     /// 各文件的问题。
     SetDiagnostics(DiagnosticsUpdate),
-    /// 方法不在 [`REQUESTS`] 中的请求。
+    /// 方法不在 [`REQUESTS`] 或 [`ICON_REQUESTS`] 中的请求。
     Request {
         /// 请求的标识。
         id: Json,
@@ -526,6 +533,10 @@ pub(super) fn decode_with_icons(
         Inbound::Update {
             node: Some(node), ..
         } => node.metadata_bytes(),
+        Inbound::Call {
+            request: Ok(Request::Terminal(terminals::TerminalRequest::Open(open))),
+            ..
+        } => open.icon_bytes(),
         _ => 0,
     };
     Parsed {
@@ -588,17 +599,24 @@ fn parse_message(body: &str, icons: &PageIcons) -> Result<Inbound, Reason> {
         None | Some(Json::Null) => {}
         Some(id @ (Json::Number(_) | Json::String(_))) => {
             let id = id.clone();
-            let Some(&(name, handler)) = REQUESTS.iter().find(|(name, _)| *name == method) else {
-                return Ok(Inbound::Request {
-                    id,
-                    method: clip(method, MAX_METHOD),
-                });
-            };
             let params = message.get("params").unwrap_or(&Json::Null);
+            let (name, request) =
+                if let Some(&(name, handler)) = REQUESTS.iter().find(|(name, _)| *name == method) {
+                    (name, handler(params))
+                } else if let Some(&(name, handler)) =
+                    ICON_REQUESTS.iter().find(|(name, _)| *name == method)
+                {
+                    (name, handler(params, icons))
+                } else {
+                    return Ok(Inbound::Request {
+                        id,
+                        method: clip(method, MAX_METHOD),
+                    });
+                };
             return Ok(Inbound::Call {
                 id,
                 method: name,
-                request: handler(params),
+                request,
             });
         }
         Some(_) => return Err(Reason::BadId),
@@ -713,11 +731,34 @@ pub(super) fn editable_line(text: &str, max: usize) -> String {
 }
 
 fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool, strip_bidi: bool) -> String {
-    let mut chars = text.chars().peekable();
     let mut kept = String::new();
-    for _ in 0..max {
+    append_text(&mut kept, text, max, multiline, tabs, strip_bidi);
+    kept
+}
+
+/// 按 [`plain`] 的规则把 `text` 接到 `kept` 后，返回实际写入的字符数和是否读完。
+pub(super) fn append_plain(
+    kept: &mut String,
+    text: &str,
+    max: usize,
+    multiline: bool,
+) -> (usize, bool) {
+    append_text(kept, text, max, multiline, false, true)
+}
+
+fn append_text(
+    kept: &mut String,
+    text: &str,
+    max: usize,
+    multiline: bool,
+    tabs: bool,
+    strip_bidi: bool,
+) -> (usize, bool) {
+    let mut chars = text.chars().peekable();
+    let mut skipped = 0;
+    for i in 0..max {
         let Some(c) = chars.next() else {
-            break;
+            return (i - skipped, true);
         };
         match c {
             '\r' if multiline => {
@@ -726,12 +767,12 @@ fn clean_text(text: &str, max: usize, multiline: bool, tabs: bool, strip_bidi: b
             }
             '\n' if multiline => kept.push('\n'),
             '\t' if tabs => kept.push('\t'),
-            c if strip_bidi && is_bidi_control(c) => {}
+            c if strip_bidi && is_bidi_control(c) => skipped += 1,
             c if c.is_control() => kept.push(' '),
             c => kept.push(c),
         }
     }
-    kept
+    (max - skipped, chars.next().is_none())
 }
 
 pub(in crate::app::plugins) fn is_bidi_control(c: char) -> bool {

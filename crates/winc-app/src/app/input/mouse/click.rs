@@ -45,6 +45,7 @@ impl App {
             || self.overlays.has_dialog()
             || self.overlays.picker.open
             || self.search_dialog.open
+            || self.bars.goto_input.is_some()
             || self.popup().is_some()
             || self.lsp_renaming()
             || self.pointer.modifiers.control_key() && cfg!(target_os = "macos")
@@ -118,8 +119,51 @@ impl App {
         }
     }
 
-    /// 收尾落在快速打开、在文件中查找的浮动对话框或名字输入框以外的按下：快速打开与浮动查找
-    /// 对话框关闭，名字照输入的提交。
+    /// 这次按下是否落在已打开的浮窗自身的触发项上；此类按下只收起浮窗，不再重新打开。
+    fn press_closes_own_trigger(&self, target: &Target) -> bool {
+        if self.overlays.picker.open {
+            let picker = &self.overlays.picker;
+            let same_picker = match target {
+                Target::Status(crate::app::StatusItem::Branch) => picker.branch_rows().is_some(),
+                Target::Status(crate::app::StatusItem::Worktree) => {
+                    picker.location_rows().is_some()
+                }
+                Target::Status(crate::app::StatusItem::Language) => {
+                    picker.language_pick()
+                        == Some(crate::app::workspace::picker::LanguagePick::Document)
+                }
+                Target::BarButton(crate::app::BarButtonId::Builtin(
+                    winc_keymap::Action::RecentNotices,
+                )) => picker.notices(),
+                Target::BarButton(crate::app::BarButtonId::Builtin(
+                    winc_keymap::Action::RemoteConnect,
+                ))
+                | Target::Status(crate::app::StatusItem::Remote) => picker.remote().is_some(),
+                Target::Panel(Hover::Commit(
+                    crate::app::CommitTarget::Branch | crate::app::CommitTarget::CurrentBranch,
+                )) => {
+                    picker.branch_rows().is_some() && picker.anchor == crate::app::GitAnchor::Branch
+                }
+                Target::Panel(Hover::Commit(crate::app::CommitTarget::Location)) => {
+                    picker.location_rows().is_some()
+                        && picker.anchor == crate::app::GitAnchor::Location
+                }
+                _ => false,
+            };
+            if same_picker {
+                return true;
+            }
+        }
+        self.bars.goto_input.is_some()
+            && matches!(
+                self.bars.prompt_kind,
+                crate::app::PromptKind::GoTo | crate::app::PromptKind::GoToOffset
+            )
+            && matches!(target, Target::Status(crate::app::StatusItem::Position))
+    }
+
+    /// 收尾落在快速打开、在文件中查找的浮动对话框、跳转条或名字输入框以外的按下：快速打开、
+    /// 浮动查找对话框与跳转条关闭，名字照输入的提交。
     ///
     /// 各浮层自己的部件、先于它们处理的提示与按钮不算在外。名字在远端主机上于后台提交，
     /// 完成时按 [`App::name_input_holds_focus`] 决定是否改动焦点。
@@ -135,6 +179,7 @@ impl App {
                 | Target::LspTip(_)
                 | Target::BlameCard
                 | Target::BlameOpen(_)
+                | Target::HistoryCard
                 | Target::Change(_)
                 | Target::Merge(_)
                 | Target::Conflict(_)
@@ -150,16 +195,36 @@ impl App {
         let keeps_picker = in_search_dialog
             || matches!(
                 target,
-                Target::None
-                    | Target::Picker
-                    | Target::Scrollbar(Scrollbar::Picker, _)
-                    | Target::SearchDock(_)
+                Target::Picker | Target::Scrollbar(Scrollbar::Picker, _) | Target::SearchDock(_)
             );
         if self.overlays.picker.open && !keeps_picker {
             self.close_picker();
         }
         if self.search_dialog.open && !in_search_dialog {
             self.close_search_dialog();
+        }
+        if self.bars.goto_input.is_some() && !matches!(target, Target::Prompt) {
+            let keep_preview = matches!(
+                target,
+                Target::Editor
+                    | Target::Gutter
+                    | Target::Minimap
+                    | Target::InlineBlame(_)
+                    | Target::Scrollbar(..)
+            );
+            let vim = self.bars.prompt_kind.is_vim();
+            let home = self.prompt_home();
+            self.bars.goto_input = None;
+            self.ime.field_preedit.clear();
+            self.end_goto_preview(keep_preview);
+            if vim {
+                self.vim_prompt_cancel();
+            }
+            if self.focus == Focus::Prompt {
+                self.set_focus(home);
+            }
+            self.relayout();
+            self.request_redraw();
         }
         let keeps_name = keeps_picker
             || matches!(
@@ -204,17 +269,22 @@ impl App {
                 return;
             }
         }
+        let control_click = cfg!(target_os = "macos")
+            && button == MouseButton::Left
+            && self.pointer.modifiers.control_key();
+        let right_click = button == MouseButton::Right || control_click;
+        let left_click = button == MouseButton::Left && !control_click;
         // 语言提示卡片上的按下先于收起卡片处理：点「快速修复」打开代码操作菜单，在卡片其余部分
         // 选择文字，不移动光标。
         match self.target_at(x, y) {
-            Target::LspFix if button == MouseButton::Left => {
+            Target::LspFix if left_click => {
                 self.clear_lsp_tip_selection();
                 if let Some(card) = self.hits.lsp_diagnostic_card {
                     self.open_lsp_quick_fix(card.doc, card.at);
                 }
                 return;
             }
-            Target::LspCopy if button == MouseButton::Left => {
+            Target::LspCopy if left_click => {
                 if let Some(card) = self.hits.lsp_diagnostic_card {
                     self.copy_lsp_diagnostics(card.slot);
                 }
@@ -225,12 +295,42 @@ impl App {
                 self.lsp_tip_mouse_down(index, button);
                 return;
             }
-            Target::BlameOpen(line) if button == MouseButton::Left => {
+            Target::BlameOpen(line) if left_click => {
                 self.dismiss_hover_card();
                 self.click_blame(line);
                 return;
             }
-            Target::BlameCard | Target::BlameOpen(_) => return,
+            target @ (Target::BlameCard | Target::BlameOpen(_) | Target::HistoryCard) => {
+                let hit = match target {
+                    Target::HistoryCard => self.hits.history_card.as_ref().map(|c| {
+                        (
+                            c.card,
+                            c.link_at(x, y).map(str::to_owned),
+                            c.message.clone(),
+                        )
+                    }),
+                    _ => self.hits.blame_card.as_ref().map(|c| {
+                        (
+                            c.card,
+                            c.link_at(x, y).map(str::to_owned),
+                            c.message.clone(),
+                        )
+                    }),
+                };
+                if let Some((card_rect, link, message)) = hit {
+                    if right_click && card_rect.contains(x, y) {
+                        let target = crate::app::input::context_menu::MenuTarget::CommitText {
+                            link,
+                            copy: Some(message),
+                        };
+                        self.open_context_menu(target, (x, y));
+                    } else if left_click && let Some(url) = link {
+                        self.dismiss_hover_card();
+                        self.open_link(&url);
+                    }
+                }
+                return;
+            }
             _ => self.clear_lsp_tip_selection(),
         }
         self.dismiss_hover_card();
@@ -275,21 +375,17 @@ impl App {
             return;
         }
 
-        let control_click = cfg!(target_os = "macos")
-            && button == MouseButton::Left
-            && self.pointer.modifiers.control_key();
         if self.picker_chooses_form_base() {
-            let left = button == MouseButton::Left && !control_click;
             match self.target_at(x, y) {
-                Target::Scrollbar(bar, grab) if left => self.grab_scrollbar(bar, grab),
-                _ if left => _ = self.click_picker(x, y),
+                Target::Scrollbar(bar, grab) if left_click => self.grab_scrollbar(bar, grab),
+                _ if left_click => _ = self.click_picker(x, y),
                 _ if !self.layout.picker.contains(x, y) => self.close_picker(),
                 _ => {}
             }
             return;
         }
 
-        if self.click_branch_suggestions(x, y, button == MouseButton::Left && !control_click) {
+        if self.click_branch_suggestions(x, y, left_click) {
             return;
         }
 
@@ -588,8 +684,13 @@ impl App {
                 return;
             }
         }
-        // 点在快速打开、在文件中查找的浮动对话框、名字输入框以外：先收尾，再按点到的部件处理。
+        // 点在快速打开、在文件中查找的浮动对话框、跳转条、名字输入框以外：先收尾，再按点到的
+        // 部件处理；再次点在当前浮窗自身的触发项上时只收起，不再重新打开。
+        let toggled = self.press_closes_own_trigger(&target);
         self.settle_outside_press(&target);
+        if toggled {
+            return;
+        }
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
@@ -620,6 +721,7 @@ impl App {
             | Target::LspTip(_)
             | Target::BlameCard
             | Target::BlameOpen(_)
+            | Target::HistoryCard
             | Target::None => {}
             Target::NoticeButton(id, crate::app::NoticeButton::Primary) => {
                 self.run_notice_action(id)
@@ -824,6 +926,16 @@ impl App {
             Target::Log(crate::app::git::log::LogTarget::RefsEdge) => {
                 let double = self.click_count(x, y) == 2;
                 self.press_log_refs_edge(x, double);
+            }
+            Target::Log(crate::app::git::log::LogTarget::CommitInfoDivider) => {
+                if self.click_count(x, y) == 2 {
+                    self.reset_log_commit_info_height();
+                } else {
+                    self.pointer.drag = Drag::LogCommitInfoDivider {
+                        start_y: y,
+                        start_height: self.log_details_split(self.log_parts().details).1.h,
+                    };
+                }
             }
             Target::Log(crate::app::git::log::LogTarget::Divider) => {
                 // 双击回到默认宽度。

@@ -4332,6 +4332,7 @@ name = "winc-backend"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "miniz_oxide 0.8.9",
  "windows-sys 0.59.0",
 ]
 
@@ -4351,6 +4352,7 @@ name = "winc-core"
 version = "0.0.0"
 dependencies = [
  "ropey",
+ "unicode-bidi",
  "unicode-segmentation",
  "unicode-width",
  "winc-emoji",

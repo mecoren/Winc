@@ -162,7 +162,7 @@ impl App {
     /// 第 `group` 栏正在显示辅助标签（而不是终端）。
     pub(crate) fn aux_tab_shown_in_group(&self, group: usize) -> bool {
         let dock = self.terminal.group_dock(group);
-        self.aux_tab_group(group) && self.shown_aux_tab_in(dock).is_some()
+        self.shown_aux_tab_in(dock).is_some() && self.aux_tab_group(group)
     }
 
     /// 面板 `dock` 改为显示终端：其中的辅助标签不再显示。面板收着时同样换下，否则面板打开后
@@ -491,9 +491,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 辅助标签离开了面板 `dock`：面板里没有终端、也没有别的辅助标签时收起。
-    fn leave_dock(&mut self, dock: Dock) {
-        if !self.terminal.dock_has_tabs(dock) && !self.has_aux_tabs_in(dock) {
+    /// 面板 `dock` 是否有可显示的实时终端内容（终端模块开启且存在已打开或正在创建的标签）。
+    pub(in crate::app) fn dock_has_terminal_content(&self, dock: Dock) -> bool {
+        self.terminal_enabled() && self.terminal.dock_has_live_tabs(dock)
+    }
+
+    /// 辅助标签离开了面板 `dock`：面板里没有可显示的终端、也没有别的辅助标签时收起。
+    pub(in crate::app) fn leave_dock(&mut self, dock: Dock) {
+        if !self.dock_has_terminal_content(dock) && !self.has_aux_tabs_in(dock) {
             self.set_dock_open(dock, false);
         }
     }

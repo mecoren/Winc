@@ -451,6 +451,7 @@ pub enum MenuCommand {
     ToggleBreakpoint,
     Format,
     FormatSelection,
+    FormatSelectionWith,
     Fix,
     /// 编辑区菜单「比较」中的一项：把整篇文档与剪贴板中的文字比较。
     CompareWithClipboard,
@@ -928,6 +929,8 @@ pub enum MenuCommand {
     MoveTerminalToPanel,
     /// 终端标签：改名字。
     RenameTerminal,
+    /// 终端标签：关闭工作区后保持运行，或者不再保持运行。
+    KeepTerminal(bool),
     CloseTerminal,
     /// 终端标签：关闭其他终端标签。
     CloseOtherTerminals,
@@ -1089,6 +1092,7 @@ impl MenuCommand {
             MenuCommand::ToggleBreakpoint => Action::ToggleBreakpoint,
             MenuCommand::Format => Action::Format,
             MenuCommand::FormatSelection => Action::FormatSelection,
+            MenuCommand::FormatSelectionWith => Action::FormatSelectionWith,
             MenuCommand::Fix => Action::Fix,
             MenuCommand::CompareWithClipboard | MenuCommand::CompareSelectionWithClipboard => {
                 Action::CompareWithClipboard

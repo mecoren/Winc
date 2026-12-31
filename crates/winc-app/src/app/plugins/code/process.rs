@@ -119,7 +119,7 @@ impl Process {
         &mut self,
         pages: &super::super::pages::PluginPages,
         grants: &[Permission],
-        roots: (Option<&Path>, Option<&Path>),
+        roots: scope::WorkspaceRoots<'_>,
         now: Instant,
     ) -> Option<Instant> {
         for _ in 0..BATCH {
@@ -858,6 +858,7 @@ impl App {
             Inbound::PageReply { id, success, body } => {
                 if !self.code_completion_reply(plugin, id, Some(&body))
                     && !self.code_format_reply(plugin, id, Some(&body))
+                    && !self.code_hover_reply(plugin, id, Some(&body))
                     && !self.view_reply(plugin, id, Some(body.clone()))
                     && !self.staged_reply(plugin, id, body, received)
                 {
@@ -879,11 +880,11 @@ impl App {
                     self.code_set_diagnostics(plugin, update);
                 }
             }
-            Inbound::SetGhostText(update) => {
+            Inbound::Suggest(update) => {
                 if (self.plugins.as_ref())
                     .is_some_and(|p| receipt.current(&p.code, self.editor.root()))
                 {
-                    self.code_set_ghost_text(plugin, update);
+                    self.code_suggest(plugin, update);
                 }
             }
             Inbound::SetColors {
@@ -930,6 +931,7 @@ impl App {
                 self.code_log(plugin, &text);
                 if self.code_completion_reply(plugin, id, None)
                     || self.code_format_reply(plugin, id, None)
+                    || self.code_hover_reply(plugin, id, None)
                     || self.view_reply(plugin, id, None)
                 {
                     return;
@@ -1075,7 +1077,7 @@ impl App {
         if !self.code_allowed(plugin, "winc/openFile", received) {
             return;
         }
-        match self.code_file_root(plugin) {
+        match self.code_file_root_for(plugin, &path) {
             Err((_, reason)) => return self.code_log(plugin, &reason),
             Ok(Some(root)) => {
                 return self.code_open_scoped(plugin, root, path, (line, column), how, bound);

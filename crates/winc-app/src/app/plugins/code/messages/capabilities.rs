@@ -189,6 +189,8 @@ fn limits() -> Json {
         ("sendKeysBytes", number(code::commands::MAX_KEYS)),
         ("ghostBytes", number(code::ghost::MAX_GHOST_BYTES)),
         ("ghostLines", number(code::ghost::MAX_GHOST_LINES)),
+        ("editSuggestionBytes", number(code::ghost::MAX_GHOST_BYTES)),
+        ("editSuggestionLines", number(code::ghost::MAX_GHOST_LINES)),
         ("completionItems", number(completion::MAX_ITEMS)),
         ("completionTransformItems", number(completion::MAX_SENT)),
         ("completionReplyBytes", number(completion::MAX_REPLY)),
@@ -205,6 +207,8 @@ fn limits() -> Json {
             "completionTriggerCharacters",
             number(winc_config::plugin::MAX_COMPLETION_TRIGGERS),
         ),
+        ("hoverBytes", number(crate::app::lsp::hover::MARKUP_BYTES)),
+        ("hoverMs", number(language::TIMEOUT_MS)),
         ("formatMs", number(formatting::TIMEOUT.as_millis() as usize)),
         (
             "formatOnSaveMs",
@@ -237,7 +241,7 @@ fn limits() -> Json {
 /// 协议版本内新增的字段按名称协商。
 pub(in crate::app::plugins::code) fn capabilities() -> Json {
     Json::object([
-        ("revision", Json::Number(48.0)),
+        ("revision", Json::Number(49.0)),
         ("documentView", code::views::capability()),
         ("canvas", code::views::canvas_capability()),
         ("fileMarkRemoval", Json::Bool(true)),
@@ -254,7 +258,15 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     .chain(NOTIFICATIONS.iter().map(|p| p.0)),
             ),
         ),
-        ("requests", names(REQUESTS.iter().map(|p| p.0))),
+        (
+            "requests",
+            names(
+                REQUESTS
+                    .iter()
+                    .map(|p| p.0)
+                    .chain(ICON_REQUESTS.iter().map(|p| p.0)),
+            ),
+        ),
         (
             "events",
             names([
@@ -299,6 +311,8 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/terminalExited",
                 "winc/ghostTextAccepted",
                 "winc/ghostTextDismissed",
+                "winc/editSuggestionAccepted",
+                "winc/editSuggestionDismissed",
                 "$/cancelRequest",
                 "winc/saveFinished",
                 "winc/releaseView",
@@ -318,6 +332,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 "winc/canvasFrame",
                 "winc/completion",
                 "winc/format",
+                "winc/hover",
             ]),
         ),
         (
@@ -374,7 +389,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "box",
-                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float",
+                    "id direction gap children style selected maxHeight anchor grow align activate backdrop click drop reveal open float scroll",
                 ),
                 (
                     "tabs",
@@ -382,7 +397,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "tree",
-                    "id selected scrollX items items.id items.text items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
+                    "id selected scrollX items items.id items.text items.spans items.detail items.icon items.file items.mark items.count items.tooltip items.expanded items.expandable items.items",
                 ),
             ]),
         ),
@@ -462,6 +477,10 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                     "winc/format",
                     "document revision language options options.tabSize options.insertSpaces range range.start range.end edits edits.start edits.end edits.text",
                 ),
+                (
+                    "winc/hover",
+                    "document revision position contents contents.kind contents.value",
+                ),
                 ("$/cancelRequest", "id"),
                 (
                     "winc/render",
@@ -493,7 +512,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/appearanceChanged",
-                    "dark colors font.family font.weight font.size font.lineHeight",
+                    "dark colors font.family font.weight font.size font.lineHeight uiFont.size page.lineHeight page.codeSize page.codeLine",
                 ),
                 ("winc/pageResized", "page tab width height"),
                 (
@@ -541,7 +560,7 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ("winc/showPick", "items.detail placeholder selected"),
                 ("winc/showInput", "value placeholder password"),
                 ("winc/run", "cwd stdin timeout"),
-                ("winc/openTerminal", "cwd env title show managed save id"),
+                (terminals::OPEN, "cwd env title icon show managed save id"),
                 (
                     "winc/terminalOutput",
                     "limit output truncated exitStatus exitStatus.code exitStatus.signal",
@@ -594,6 +613,18 @@ pub(in crate::app::plugins::code) fn capabilities() -> Json {
                 ),
                 (
                     "winc/ghostTextDismissed",
+                    "document position.line position.column reason",
+                ),
+                (
+                    "winc/setEditSuggestion",
+                    "document revision range.start range.end text",
+                ),
+                (
+                    "winc/editSuggestionAccepted",
+                    "document position.line position.column",
+                ),
+                (
+                    "winc/editSuggestionDismissed",
                     "document position.line position.column reason",
                 ),
                 ("winc/openFile", "view line column readOnly origin beside"),

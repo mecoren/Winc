@@ -818,23 +818,27 @@ fn draw_match_row(
         app.panels
             .global
             .cached_preview()
-            .map(|r| r.apply(preview, highlight.clone()))
+            .and_then(|r| r.apply(preview, highlight.clone()))
     } else {
         None
     };
 
     let x0 = row.x + PANEL_TEXT;
-    let (before, matched, after) = (
+    // 在原文中展开分组后再处理制表符，不改变高亮的字节位置。
+    let [before, matched, after] = [
         &preview[..highlight.start],
         &preview[highlight.clone()],
         &preview[highlight.end..],
-    );
+    ]
+    .map(winc_search::display_preview);
+    let (before, matched, after) = (before.as_ref(), matched.as_ref(), after.as_ref());
 
     // 匹配位置离行首太远、整段放不下时，匹配之前的文本从左侧截去并换成「…」，使匹配的文本完整露出。
     let room = right - x0;
     let before_w = frame.measure(Font::ui(app.fonts.ui), before);
     let matched_w = frame.measure(Font::ui(app.fonts.ui), matched);
     // 展开替换时，替换后的文本也要露出来，因此计入宽度。
+    let replaced = replaced.as_deref().map(winc_search::display_preview);
     let replaced_w = replaced
         .as_deref()
         .map_or(0.0, |r| frame.measure(Font::ui(app.fonts.ui), r) + 3.0);
@@ -1354,6 +1358,13 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     hit.close,
                     with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
                 ));
+            }
+            if doc.terminal
+                && let Some(text) = app
+                    .editor_terminal_tab(doc.id)
+                    .and_then(terminal_tips::tab_tip)
+            {
+                return Some((hit.tab, text));
             }
             let title = doc.name();
             let path = (doc.path.as_deref())

@@ -8,6 +8,7 @@ mod inline_diagnostics;
 mod line;
 mod notes;
 mod place;
+mod suggestion;
 
 pub(in crate::view) use gutter::{blame_ages, draw_blame_cell};
 pub(super) use line::{collect_bracket_colors, supports_bracket_colorization};
@@ -113,12 +114,16 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         app.caches.highlight_pending |= doc.update_brackets(tab_width, BRACKET_BUDGET);
     }
     let mut visible_tokens = Vec::new();
+    let large = doc.is_large();
     for range in &segments {
-        let last = range.end.saturating_sub(1);
-        app.caches.highlight_pending |= !doc.prepare_highlight(last);
+        app.caches.highlight_pending |= !doc.prepare_visible_highlight(range.end - 1);
         for line in range.clone() {
             let mut tokens = Vec::new();
-            doc.highlight_tokens(line, &mut tokens);
+            if large {
+                display_tokens(doc, line, &mut tokens);
+            } else {
+                doc.highlight_tokens(line, &mut tokens);
+            }
             visible_tokens.push(tokens);
         }
     }
@@ -350,9 +355,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         let mut visible_tokens = visible_tokens.iter();
         for range in &segments {
             text.visit_lines(range.start, read_cap, |line, line_start, content| {
-                if line >= range.end {
-                    return ControlFlow::Break(());
-                }
                 let tokens = visible_tokens.next().map_or(&[][..], Vec::as_slice);
                 let mut draw = |frame: &mut Frame<'_>| {
                     screen.draw_line(frame, &mut scratch, line, line_start, content, tokens)
@@ -367,7 +369,11 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
                         None => draw(frame),
                     }
                 });
-                ControlFlow::Continue(())
+                if line + 1 == range.end {
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(())
+                }
             });
         }
 
@@ -378,6 +384,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         app.hits.merge = merge_hits;
         app.hits.lsp_diagnostics.extend(scratch.lsp_hits);
         app.hits.inlays.extend(scratch.inlay_hits);
+        app.hits.bidi.extend(scratch.bidi_hits);
         if scratch.lsp_actions.is_some() {
             app.hits.lsp_actions = scratch.lsp_actions;
         }
@@ -416,6 +423,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     }
     // 滚动条绘制在固定行的上层，使滚动条从上到下是完整的一条。
     draw_editor_scrollbar(app, frame, index);
+    suggestion::draw_away_hint(app, frame);
 
     if let Some(mut m) = motion {
         let doc = &mut app.editor.documents[index];
@@ -572,6 +580,7 @@ struct Scratch {
     lsp_hits: Vec<crate::app::hits::DiagnosticHit>,
     /// 本帧绘制的内联提示各部分的命中范围。
     inlay_hits: Vec<crate::app::hits::InlayHit>,
+    bidi_hits: Vec<crate::app::hits::BidiHit>,
     /// 逐行复用：本行需淡化的列（相对 `Row::chars`），升序且互不重叠。
     faded: Vec<Range<usize>>,
     /// 逐行复用：本行彩虹括号的列（相对 `Row::chars`）与颜色，按列升序。
@@ -616,6 +625,7 @@ impl Scratch {
             note_hits: Vec::new(),
             lsp_hits: Vec::new(),
             inlay_hits: Vec::new(),
+            bidi_hits: Vec::new(),
             faded: Vec::new(),
             bracket_colors: Vec::new(),
             lsp_actions: None,
@@ -911,7 +921,7 @@ impl Screen<'_> {
                 continue;
             }
             if breaks.as_ref().is_none_or(|&(l, _)| l != line) {
-                let whole = (!self.doc.is_long_line(line)).then(|| self.doc.line_breaks(line));
+                let whole = (!self.doc.has_long_rows(line)).then(|| self.doc.line_breaks(line));
                 breaks = Some((line, whole));
             }
             let part = match &breaks {
@@ -996,7 +1006,15 @@ impl Screen<'_> {
             if self.doc.is_wrapping() {
                 draw_wrapped_selection(app, frame, marked, segments, origin_x, &line_y, held);
             } else {
-                draw_selection(app, frame, marked, segments, columns, origin_x, &row_y);
+                draw_selection(
+                    app,
+                    frame,
+                    marked,
+                    segments,
+                    (columns, origin_x),
+                    &row_y,
+                    held,
+                );
             }
         };
         if let Some(selection) = primary {
@@ -1033,6 +1051,10 @@ impl Screen<'_> {
                 .map_or(0..usize::MAX, WrappedLine::shown);
         }
         let axis = self.app.metrics.text_x(self.origin_x);
+        // 双向文字两端的逻辑列并不包围中间的所有可见字符。
+        if self.doc.visual_row(line, self.tab_width).is_some() {
+            return 0..usize::MAX;
+        }
         let col_at = |x: f32| self.doc.col_under(line, axis.units(x), self.tab_width);
         let start = self.doc.text().line_start(line);
         let first = col_at(self.text_rect.x).saturating_sub(1);

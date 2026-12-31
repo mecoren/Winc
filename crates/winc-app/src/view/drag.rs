@@ -11,7 +11,11 @@ pub(super) fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
         .or(app.tabs.page_into.as_ref())
         .or_else(|| app.tree_dragging().and_then(|drag| drag.open.as_ref()));
     let area = match target {
-        Some(DropZone::Terminal(group)) => app.terminal_dock_card(app.terminal.group_dock(*group)),
+        Some(DropZone::Terminal(group)) => match app.terminal.editor_at(*group) {
+            Some(doc) => app.editor_terminal_pane(doc).map(|pane| pane.editor),
+            None => app.terminal_group_cards().get(*group).copied(),
+        }
+        .unwrap_or_default(),
         Some(DropZone::Open(Some(drop))) => {
             let Some(area) = app.drop_area(drop.pane, drop.edge) else {
                 return;
@@ -83,7 +87,7 @@ pub(super) fn draw_tab_drag(app: &App, frame: &mut Frame<'_>) {
     };
     if doc.terminal {
         let (card, icon_x, cy) = draw_move_card(app, frame, &name);
-        icons::terminal(frame, (icon_x + 6.0, cy), app.palette.text_muted, card);
+        app.draw_editor_terminal_icon(frame, doc.id, (icon_x, cy), card);
     } else if crate::app::plugins::page_input::is_page(doc) {
         let (card, x, cy) = draw_drag_card(app, frame, name);
         app.draw_page_tab_icon(frame, doc, (x + 7.5, cy), app.palette.text_muted, card);

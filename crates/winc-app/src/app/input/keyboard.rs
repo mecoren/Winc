@@ -56,9 +56,11 @@ impl PendingChord {
         }
     }
 
-    /// 等待是否仍然有效：未超时，焦点仍在按下第一段时的位置。
-    fn holds(&self, focus: Focus) -> bool {
-        self.focus == focus && Instant::now() < self.until
+    /// 焦点移走、等待超时或终端程序接管输入后，按键恢复原来的含义。
+    fn holds(&self, app: &App) -> bool {
+        self.focus == app.focus
+            && Instant::now() < self.until
+            && (app.focus != Focus::Terminal || app.terminal_allows_chord(self.first))
     }
 }
 
@@ -258,6 +260,16 @@ impl App {
             return;
         }
 
+        // Vim 命令行和查找提示中的 Ctrl-W / Ctrl-R 等键优先于全局快捷键（如 Ctrl-W 关闭标签）。
+        if self.focus == Focus::Prompt
+            && self.panels.name_input.is_none()
+            && self.input.pending_chord.is_none()
+            && self.bars.prompt_kind.is_vim()
+            && self.vim_prompt_key(&event.logical_key, &base)
+        {
+            return;
+        }
+
         // 快捷键都定义在键位表中，先查表；不是快捷键的按键（打字、方向键、回车）再交给
         // 焦点所在的部件。
         if let Some(stroke) = stroke
@@ -447,7 +459,10 @@ impl App {
 
     /// 返回等待第二段的组合键中已按下的第一段；没有在等待时返回 `None`。
     pub(in crate::app) fn pending_stroke(&self) -> Option<Stroke> {
-        self.input.pending_chord.map(|chord| chord.first)
+        self.input
+            .pending_chord
+            .filter(|chord| chord.holds(self))
+            .map(|chord| chord.first)
     }
 
     /// 等待第二段时状态栏显示的提示；没有在等待时返回 `None`。
@@ -488,20 +503,11 @@ impl App {
     pub(in crate::app) fn on_shortcut(&mut self, stroke: Stroke) -> bool {
         let table = winc_keymap::current();
 
-        // 程序开始运行或输入策略改变后，旧的组合键等待不能继续截获程序输入。
-        if self.focus == Focus::Terminal
-            && self.input.pending_chord.is_some()
-            && (!self.terminal_at_prompt()
-                || self.config.terminal_application_priority == Some(true))
-        {
-            self.cancel_chord();
-        }
-
         if let Some(chord) = self.input.pending_chord.take() {
             self.request_redraw();
             // 等待已经作废：这次按键按原来的含义处理。
             let first = chord.first;
-            if !chord.holds(self.focus) {
+            if !chord.holds(self) {
                 return self.on_shortcut(stroke);
             }
             if stroke.key == winc_keymap::KeyCode::Escape {
@@ -994,12 +1000,9 @@ impl App {
     /// 处理跳转条和文件树「输入名字」行中的按键。
     fn on_key_prompt(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let name_input = self.panels.name_input.is_some();
-        // Vim 模式的命令行与查找：`Esc` 与在空的输入框中退格放弃输入，历史、补全与寄存器的
-        // 插入由 `vim_prompt_key` 处理。
+        // Vim 模式的命令行与查找：`Esc` 与在空的输入框中退格放弃输入，历史、补全、单词删除与寄存器
+        // 插入由 `vim_prompt_key`（在快捷键分发之前）处理。
         if !name_input && self.bars.prompt_kind.is_vim() {
-            if self.vim_prompt_key(&event.logical_key, base) {
-                return;
-            }
             let empty = (self.bars.goto_input.as_ref()).is_none_or(|field| field.text().is_empty());
             match &event.logical_key {
                 Key::Named(NamedKey::Escape) => {}
@@ -1306,6 +1309,7 @@ impl App {
             Key::Named(NamedKey::Delete) => self.edit_field(|f| f.delete(unit, true)),
             _ => {
                 if !cmd
+                    && !(mac && self.pointer.modifiers.control_key())
                     && let Some(text) = &event.text
                     && !text.chars().any(char::is_control)
                 {

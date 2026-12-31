@@ -117,10 +117,10 @@ const CONTEXT_ROW: f32 = 24.0;
 ///
 /// 40 为「中止」两个字加左右各 8 像素的留白。
 const BANNER_ABORT_W: f32 = 40.0;
-/// 拆分按钮右边下拉箭头那一段的宽度（逻辑像素），与 `TOGGLE_W` 同宽：两个字符宽的图标。
+/// 提交菜单按钮的宽度（逻辑像素），与 `TOGGLE_W` 同宽。
 const BUTTON_MENU_W: f32 = 26.0;
 /// 并排的「提交」「提交并推送…」和下拉箭头之间的间隔（逻辑像素）。
-const PUSH_GAP: f32 = 4.0;
+pub(crate) const PUSH_GAP: f32 = 4.0;
 
 /// 「上一次提交」那一栏里「撤销」文字两侧的留白（逻辑像素），与悬停底色的圆角相当。
 const UNDO_PAD: f32 = 6.0;
@@ -150,8 +150,10 @@ const LIST_MIN: f32 = 72.0;
 pub(crate) struct CommitLabels {
     /// 「修改上次提交」：勾选框连同后面的文字。
     pub amend: f32,
-    /// 提交按钮上的文字，连同前面的对勾。
+    /// 不按 ⌥ 时提交按钮上的文字。用它判断能否并排放下推送按钮。
     pub button: f32,
+    /// 按住 ⌥ 时的备选文字，仅在没有并排推送按钮时使用。
+    pub alternate: Option<f32>,
     /// 「上一次提交」那一栏的「撤销」。
     pub undo: f32,
     /// 「提交并推送…」按钮上的文字。
@@ -596,12 +598,11 @@ pub enum CommitTarget {
     Sync,
     /// 提交卡片底行的「生成提交信息」：用设置的模型生成；生成期间再次点击即取消。
     Generate,
-    /// 拆分按钮左边的「提交」。
+    /// 提交主按钮。
     Commit,
-    /// 拆分按钮右边的下拉箭头：弹「提交并推送」；卡片太窄、放不下勾选框时还有「修改上一次
-    /// 提交」。
+    /// 提交菜单。放不下并排按钮时在这里提供「提交并推送」。
     CommitMenu,
-    /// 提交卡片底行左边的「修改上次提交」勾选框和文字。
+    /// 提交信息上方的「修改上次提交」勾选框和文字。
     Amend,
     /// 没有更改时空状态下面的按钮：推送、拉取或发布，见 [`App::git_sync`]。
     NextStep,
@@ -669,14 +670,16 @@ pub(crate) struct CommitParts {
     pub message: Rect,
     /// 框高过渡结束后提交信息区的外框；文字按它排版，过渡途中只绘制在 `message` 之内。
     pub message_settled: Rect,
-    /// 卡片底行左边的「修改上次提交」勾选框和文字；卡片太窄时收进按钮的菜单，为 `None`。
+    /// 提交信息上方的「修改上次提交」勾选框和文字。
     pub amend: Option<Rect>,
-    /// 拆分按钮左边的「提交」。
+    /// 提交主按钮。
     pub commit: Rect,
-    /// 拆分按钮右边的下拉箭头。
+    /// 提交菜单的下拉箭头。
     pub commit_menu: Rect,
     /// 下拉箭头左侧的「生成提交信息」；未开启「AI 生成提交信息」或底行空间不足时为 `None`。
     pub generate: Option<Rect>,
+    /// 底行供 `where: "gitCommit"` 插件按钮使用的区域；没有可见插件按钮时为空。
+    pub plugin_buttons: Rect,
     /// 与提交按钮并排的「提交并推送…」按钮；底行放不下、或者这时不能推送时为 `None`，推送在
     /// 下拉菜单中。
     pub push: Option<Rect>,
@@ -728,6 +731,8 @@ enum Outcome {
     TodoChecked(usize, PathBuf),
     /// 提交前的修复和格式化做完了：改动了几个文件、几个没能整理，做了哪几步，在哪个仓库里进行的。
     Reformatted(usize, usize, Vec<winc_editor::format::Task>, PathBuf),
+    /// 提交前的 CLI 阶段完成，仍有需要交给运行中语言服务器格式化的文件。
+    ReformatLsp(Box<reformat::CommitLspBatch>),
     /// 写入其他仓库暂存区的一步操作完成，或者失败的原因。
     OtherStaged(Result<(), String>),
     /// 读到了文件在暂存区中的内容：仓库、文件、发出读取时暂存区的版本、内容（不是文本时为
@@ -868,6 +873,8 @@ pub(crate) struct CommitState {
     todo_passed: bool,
     /// 提交前的格式化已经做过，放行下一次提交。
     reformat_passed: bool,
+    /// 正在主线程顺序执行的提交前 LSP 格式化状态。
+    lsp_reformat: Option<reformat::CommitLspState>,
     /// 等待写入其他仓库暂存区的操作：仓库的根目录、暂存还是取消暂存、各个文件。
     other_stage_queue: VecDeque<(PathBuf, bool, StagePaths)>,
     /// 是否有写入其他仓库暂存区的操作正在后台执行。
@@ -995,6 +1002,7 @@ impl CommitState {
         self.targets = None;
         self.todo_passed = false;
         self.reformat_passed = false;
+        self.lsp_reformat = None;
         self.push_after = false;
         self.sync_after = false;
         self.stage_all = StageAll::Unasked;
@@ -1089,6 +1097,7 @@ impl Default for CommitState {
             history_seeded: false,
             todo_passed: false,
             reformat_passed: false,
+            lsp_reformat: None,
             other_stage_queue: VecDeque::new(),
             other_stage_running: false,
             commit_queued: false,

@@ -132,6 +132,7 @@ fn opening_a_managed_terminal_focuses_its_existing_dock() {
             cwd: dir.clone(),
             env: Vec::new(),
             title: "tool".into(),
+            icon: None,
             show: true,
             managed: Some("acme.a".into()),
         };

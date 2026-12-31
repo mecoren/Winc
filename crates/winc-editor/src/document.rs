@@ -46,8 +46,10 @@ mod defaults;
 pub use defaults::LanguageDefaults;
 pub(crate) mod diagnostics;
 pub(crate) mod disk;
+mod edit_suggestion;
 pub mod editorconfig;
 mod edits;
+pub use edit_suggestion::{EditSuggestion, SuggestedLine};
 pub mod encoding;
 mod ghost;
 pub use ghost::GhostText;
@@ -59,6 +61,7 @@ mod parked;
 pub(crate) use parked::Parked;
 pub(crate) mod large;
 mod preview;
+mod spacing;
 pub use preview::{PictureState, PreviewKind, PreviewMode, TableRows, TableState, TableView};
 pub(crate) mod progress;
 mod provisional;
@@ -415,13 +418,17 @@ pub struct Document {
     pub(crate) plugin_watch: Option<Box<crate::plugin_events::Watch>>,
     /// 语言服务器的内联提示与颜色色块，随修改移动。
     pub(crate) inlays: lsp::Inlays,
+    /// 当前文档正在后台计算的 Markdown 源码间距。每次最多保留一个任务。
+    pub(crate) spacing_pending: Option<std::sync::mpsc::Receiver<spacing::Spacing>>,
     /// 插件给出的幽灵文本建议。没有时为 `None`。
     ghost: Option<GhostText>,
+    /// 插件给出的编辑建议。没有时为 `None`。
+    suggestion: Option<Box<EditSuggestion>>,
     /// 颜色色块已扫描的行及当时的版本号。
     pub(crate) swatch_scan: swatches::SwatchScan,
     /// 运行命令得到的诊断，与语言服务器的状态分开保存。没有时为 `None`。
     pub(crate) run: Option<Box<diagnostics::RunDiagnostics>>,
-    /// 内联提示每变化一次加 1：提示改变行宽而不改变文本，按版本号缓存的行宽据此一并失效。
+    /// 行内虚拟宽度变化时加 1：行宽可能在文本未变时改变，按版本号缓存的行宽据此一并失效。
     inlay_epoch: u64,
     /// 滚动位置的首行（行，从 0 起，可以是小数，用于平滑滚动）。
     pub scroll_line: f64,
@@ -638,7 +645,9 @@ impl Document {
             lsp: None,
             plugin_watch: None,
             inlays: Default::default(),
+            spacing_pending: None,
             ghost: None,
+            suggestion: None,
             swatch_scan: Default::default(),
             run: None,
             inlay_epoch: 0,
@@ -1054,6 +1063,15 @@ impl Document {
         self.highlighter.prepare(&self.text, line)
     }
 
+    /// 预备到屏幕所需的最后一行。大文件按需分析，避免预读不可见行挤掉正文窗口。
+    pub fn prepare_visible_highlight(&mut self, last: usize) -> bool {
+        if self.is_large() {
+            self.prepare_highlight_range(0..last + 1)
+        } else {
+            self.prepare_highlight(last)
+        }
+    }
+
     /// 分析绘制范围内可以从文档开头精确推算的行，返回值同 [`Self::prepare_highlight`]。
     pub fn prepare_highlight_range(&mut self, range: Range<usize>) -> bool {
         self.highlighter.prepare_exact_range(&self.text, range)
@@ -1082,11 +1100,10 @@ impl Document {
         max: usize,
         tab_width: usize,
     ) -> (Vec<Scope>, bool) {
-        // 判断块是否在字符串中，需要 `rows` 及其下方 `SCAN_DOWN` 行（查找块末尾的范围）的高亮状态，
-        // 因此先把高亮推算到那里；编辑区绘制时只推算到第一行。高亮尚不可用时 `settled` 为
-        // `false`，下一帧重新计算。
+        // 普通文档可顺序推进到块末尾。按需读取的大文件只刷新运行时语言，
+        // 让 starts_quoted 按需分析，避免每次滚动都额外读取屏幕下方的窗口。
         let last = rows.last().copied().unwrap_or(0) + scopes::SCAN_DOWN;
-        let settled = self.prepare_highlight(last);
+        let settled = self.prepare_visible_highlight(last);
         let language = self.highlighter.language();
         let (text, highlighter) = (&self.text, &mut self.highlighter);
         let mut quoted = |line| starts_quoted(highlighter, text, line);
@@ -1292,6 +1309,7 @@ impl Document {
         self.note_edit(line, first_offset);
         self.refresh_folds();
         self.follow_ghost(inserted);
+        self.drop_suggested_rows();
         // 正在预览的 SVG 内容变化（例如文件被外部修改后重新读取）时，按新内容重新绘制。
         if self.picture.is_some() {
             self.picture = Some(PictureState::Loading);

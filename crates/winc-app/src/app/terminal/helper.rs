@@ -342,6 +342,10 @@ impl App {
             t.want_shells = wanted.iter().map(|tab| tab.shell.clone()).collect();
             // 辅助进程意外退出时没来得及保存：重开的终端另起文件名，不写回旧的输出。
             t.want_outputs.clear();
+            // 接回的终端由另一个辅助进程持有，仍然可以再次接回。
+            t.want_kept = (wanted.iter())
+                .map(|tab| tab.kept().unwrap_or_default().to_owned())
+                .collect();
             t.want_into.clear();
             t.want_editor.clear();
             t.want_groups = if t.groups.is_empty() {
@@ -412,6 +416,7 @@ impl App {
     ///
     /// 保留面板大小和检测到的 shell。后者与面板无关，设置中的「默认 Shell」菜单仍需列出。
     pub(crate) fn stop_terminal(&mut self) {
+        self.close_kept_terminals();
         self.code_terminals_lost();
         self.clear_run_problems();
         let documents: Vec<_> = self
@@ -587,6 +592,8 @@ impl App {
             self.terminal.resync = true;
             return;
         }
+        // 关闭或切走辅助标签也会露出终端，不一定重新激活原来的标签。
+        self.mark_visible_terminals_seen();
         let waiting = !self.terminal.want.is_empty() || !self.terminal.run_queue.is_empty();
         let revealing = !self.terminal.want.is_empty()
             || self.terminal.run_queue.iter().any(|start| !start.quiet);
@@ -614,7 +621,10 @@ impl App {
         } else {
             Vec::new()
         };
-        if !self.terminal.want.is_empty() && self.config.terminal_shell_integration != Some(false) {
+        if !self.terminal.want.is_empty()
+            && (self.config.terminal_shell_integration != Some(false)
+                || self.config.terminal_git_editor == Some(true))
+        {
             self.prepare_terminal_scripts();
         }
         // 待建标签的目录中有尚未询问过的 Python 环境时先询问，回答之后再建。
@@ -633,6 +643,7 @@ impl App {
         let prompt = self.config.terminal_prompt != Some(false);
         let git_editor = self.config.terminal_git_editor == Some(true);
         let outputs_dir = self.terminal_outputs_dir();
+        let endpoints_dir = self.terminal_endpoints_dir();
         let open_host = self.open_folder_host();
         let right = self.terminal_right();
         let docker_vars = self.format.formatter.shell().vars_now();
@@ -652,6 +663,7 @@ impl App {
             let editors = std::mem::take(&mut t.want_editor);
             let columns = std::mem::take(&mut t.want_groups);
             let outputs = std::mem::take(&mut t.want_outputs);
+            let kept = std::mem::take(&mut t.want_kept);
             // 等着送的输入给建好以后要看的那个标签：新建的（排在最后），或者重开时原来看的那个。
             let target = t
                 .want_active
@@ -708,7 +720,7 @@ impl App {
                     .copied()
                     .flatten()
                     .map_or(size, |(_, size)| size);
-                let launch = launch(shell, dir.clone(), cfg!(windows), integrated);
+                let launch = launch(shell, dir.clone(), cfg!(windows), integrated, git_editor);
                 let output = outputs_dir.as_deref().map(|outputs_dir| {
                     let saved = outputs.get(i).filter(|name| !name.is_empty());
                     output::start_output(outputs_dir, saved.map(String::as_str))
@@ -719,7 +731,14 @@ impl App {
                 let mut env = environment(base.clone(), prompt, &python, git_editor);
                 apply_agent(&mut env);
                 apply_docker(&mut env, host.as_ref(), docker_env);
+                let endpoint = (kept
+                    .get(i)
+                    .filter(|name| !name.is_empty() && host.is_none()))
+                .zip(endpoints_dir.as_deref());
+                let keep = endpoint.map(|(name, dir)| os_bytes(dir.join(name).as_os_str()));
                 let mut tab = TermTab::new(id, size);
+                tab.endpoint = endpoint.map(|(name, _)| name.clone());
+                tab.keep = keep.is_some();
                 tab.set_launch_target(host, open_host.as_ref(), &launch);
                 let spawn = ToHelper::Spawn {
                     tab: id,
@@ -734,6 +753,7 @@ impl App {
                     banner: Vec::new(),
                     replay,
                     record,
+                    keep,
                 };
                 channel::start(client, launch.remote, spawn);
                 let mut typed = false;
@@ -845,6 +865,7 @@ impl App {
                     banner: start.banner,
                     replay: Vec::new(),
                     record: None,
+                    keep: None,
                 };
                 channel::start(client, start.launch.remote, spawn);
                 tab.instance = instance;
@@ -1115,6 +1136,7 @@ impl App {
                     col,
                 } => self.terminal_open(id, &path, directory, line, col),
                 Event::OpenStdin(path) => self.terminal_stdin(id, &path),
+                Event::OpenWait { fifo, files } => self.terminal_open_wait(id, &fifo, &files),
                 Event::OpenUrl(url) => self.terminal_open_url(id, &url),
                 // 命令边界由辅助进程切成块再发（`Blocks`）。
                 Event::Command(_) => {}
@@ -1126,7 +1148,7 @@ impl App {
             } => self.terminal_blocks(id, blocks, early),
             FromHelper::Process { tab: id, name } => {
                 if let Some(tab) = t.by_id(id) {
-                    tab.process = name;
+                    tab.set_process(name);
                 }
             }
             FromHelper::Exited {
@@ -1139,6 +1161,7 @@ impl App {
                 let t = &mut self.terminal;
                 if let Some(tab) = t.by_id(id) {
                     tab.ended = Some(TabEnd::Exited(code));
+                    tab.end_program_status();
                     if std::mem::take(&mut tab.rerun) {
                         again.clone_from(&tab.run);
                     }
@@ -1161,11 +1184,12 @@ impl App {
             }
             FromHelper::Disconnected { tab: id } => {
                 // 面板保存、在看别的标签时看不到标签栏上的说明：提示一声，标签上留红点。
-                let seen = t.group_shown(t.group_at) && t.index_of(id) == Some(t.active);
+                let seen = self.terminal_pane_in_front(id);
                 let mut instance = None;
-                if let Some(tab) = t.by_id(id) {
+                if let Some(tab) = self.terminal.by_id(id) {
                     instance = Some(tab.instance);
                     tab.ended = Some(TabEnd::Disconnected);
+                    tab.end_program_status();
                     if !seen {
                         tab.unseen = Some(true);
                     }
@@ -1205,6 +1229,7 @@ impl App {
                 }
                 self.notify(NoticeKind::Error, message);
             }
+            FromHelper::Kept { tab: id, on } => self.terminal_kept(id, on),
             // 读线程已交给 `channel` 处理。
             FromHelper::Remote { .. } => {}
         }
@@ -1228,7 +1253,8 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
     match message {
         FromHelper::Hello { .. }
         | FromHelper::Event {
-            event: Event::Open { .. } | Event::OpenStdin(_) | Event::OpenUrl(_),
+            event:
+                Event::Open { .. } | Event::OpenStdin(_) | Event::OpenWait { .. } | Event::OpenUrl(_),
             ..
         } => None,
         FromHelper::Frame { tab, .. }
@@ -1239,6 +1265,7 @@ fn message_tab(message: &FromHelper) -> Option<u16> {
         | FromHelper::Exited { tab, .. }
         | FromHelper::Disconnected { tab }
         | FromHelper::Failed { tab, .. }
+        | FromHelper::Kept { tab, .. }
         | FromHelper::Remote { tab, .. } => Some(*tab),
     }
 }

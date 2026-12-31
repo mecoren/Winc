@@ -19,6 +19,7 @@ mod decorations;
 mod diagnostics;
 mod diffs;
 mod documents;
+mod edit_suggestion;
 mod editor;
 mod editor_keys;
 mod events;
@@ -27,6 +28,7 @@ mod folders;
 pub(in crate::app) mod format;
 mod ghost;
 mod host;
+pub(in crate::app) mod hover;
 mod language;
 mod lifetime;
 mod mailbox;
@@ -968,10 +970,11 @@ impl App {
 
     /// 测试用：登记插件 `plugin` 的进程并记下当前的工作区，与 [`App::code_activate`] 相同。
     fn code_fake_entry(&mut self, plugin: &str) -> Option<&mut Process> {
+        let folders = self.extra_folders();
         let code = &mut self.plugins.as_mut()?.code;
         if !code.running.contains_key(plugin) {
             code.begin(
-                (self.editor.root(), Vec::new()),
+                (self.editor.root(), folders),
                 plugin,
                 Process::new(Instant::now()),
             );
@@ -1005,6 +1008,7 @@ impl App {
                     patterns: Vec::new(),
                     completion: None,
                     formatting: None,
+                    hover: Vec::new(),
                     worktrees: false,
                     messages: false,
                 }),
