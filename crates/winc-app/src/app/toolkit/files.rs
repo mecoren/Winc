@@ -47,6 +47,7 @@ impl App {
                     self.request_redraw();
                 }
             },
+            Some(ToolId::Generic("gzip_codec")) => self.gzip_open_file(path),
             Some(ToolId::Generic(id)) => {
                 let Some(pick) = super::simple::extras(id).pick else {
                     return;
@@ -67,6 +68,80 @@ impl App {
         }
     }
 
+    /// `GZip` 文件模式：压缩任意文件为 `.gz`，或解压 `.gz` 为 UTF-8 文本字节。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：GZip 文件来自本机文件对话框/拖放"
+    )]
+    fn gzip_open_file(&mut self, path: &Path) {
+        let tool = ToolId::Generic("gzip_codec");
+        if self.toolkit.active != Some(tool) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_owned());
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let message = format!("read file: {error}");
+                self.toolkit.message = Some(toolkit_error(message.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &message, None);
+                self.request_redraw();
+                return;
+            }
+        };
+        let compress = self.toolkit.simple.choices[0] == 0;
+        let result: Result<(String, Vec<u8>, String), String> = if compress {
+            winc_toolkit::codec_tools::gzip_encode_bytes(&bytes).map(|out| {
+                let before = bytes.len();
+                let after = out.len();
+                let saving = if before == 0 {
+                    0.0
+                } else {
+                    (1.0 - after as f64 / before as f64) * 100.0
+                };
+                let out_name = format!("{name}.gz");
+                let report = format!(
+                    "File: {out_name}\nBefore: {before} bytes\nAfter: {after} bytes\nSaving: {saving:.1}%"
+                );
+                (out_name, out, report)
+            })
+        } else if bytes.is_empty() {
+            Err("empty file".into())
+        } else {
+            winc_toolkit::codec_tools::gzip_decode_bytes_text(&bytes).map(|text| {
+                let out_name = if name.to_ascii_lowercase().ends_with(".gz") {
+                    name[..name.len() - 3].to_owned()
+                } else {
+                    format!("{name}.out")
+                };
+                let out = text.into_bytes();
+                let report = format!(
+                    "File: {out_name}\nBefore: {} bytes\nAfter: {} bytes",
+                    bytes.len(),
+                    out.len()
+                );
+                (out_name, out, report)
+            })
+        };
+        match result {
+            Ok((out_name, out, report)) => {
+                self.toolkit.gzip_result = Some((out_name, out));
+                self.toolkit.simple.fields[0].set_text(&path.to_string_lossy());
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &report, None);
+            }
+            Err(error) => {
+                self.toolkit.gzip_result = None;
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
+        self.request_redraw();
+    }
+
     /// 另存为完成：把补丁、Base64 二进制或通用工具输出写入文件。
     #[allow(
         clippy::disallowed_methods,
@@ -80,7 +155,10 @@ impl App {
                 && path
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
-            let result = if png {
+            let result = if let Some((_, bytes)) = self.toolkit.gzip_result.as_ref() {
+                winc_config::files::write_private(path, bytes)
+                    .map_err(|error| format!("write gzip: {error}"))
+            } else if png {
                 let input = self
                     .toolkit
                     .generic

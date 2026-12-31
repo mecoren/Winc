@@ -31,19 +31,42 @@ pub fn base64_decode_loose(text: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("invalid base64: {e}"))
 }
 
+/// 压缩原始字节为 `GZip` 字节（文件模式）。
+///
+/// # Errors
+///
+/// `GZip` 写入失败时返回原因。
+pub fn gzip_encode_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(bytes)
+        .map_err(|e| format!("gzip encode failed: {e}"))?;
+    encoder
+        .finish()
+        .map_err(|e| format!("gzip finish failed: {e}"))
+}
+
+/// 解压原始 `GZip` 字节为 UTF-8 文本（非 UTF-8 按替换字符处理，与 qraft 文件模式一致）。
+///
+/// # Errors
+///
+/// `GZip` 数据损坏时返回原因。
+pub fn gzip_decode_bytes_text(bytes: &[u8]) -> Result<String, String> {
+    let mut decoder = GzDecoder::new(bytes);
+    let mut out = Vec::new();
+    decoder
+        .read_to_end(&mut out)
+        .map_err(|e| format!("gzip decode failed: {e}"))?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
 /// 压缩 UTF-8 文本为 Base64 编码的 `GZip` 数据（便于在文本工具中显示与复制）。
 ///
 /// # Errors
 ///
 /// `GZip` 写入或 Base64 编码失败时返回原因。
 pub fn gzip_encode_text(text: &str) -> Result<String, String> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder
-        .write_all(text.as_bytes())
-        .map_err(|e| format!("gzip encode failed: {e}"))?;
-    let compressed = encoder
-        .finish()
-        .map_err(|e| format!("gzip finish failed: {e}"))?;
+    let compressed = gzip_encode_bytes(text.as_bytes())?;
     Ok(base64::engine::general_purpose::STANDARD.encode(compressed))
 }
 
@@ -60,12 +83,7 @@ pub fn gzip_decode_text(text: &str) -> Result<String, String> {
         .filter(|(_, tail)| looks_like_gzip_base64(tail))
         .map_or(trimmed, |(_, tail)| tail);
     let bytes = base64_decode_loose(raw)?;
-    let mut decoder = GzDecoder::new(&bytes[..]);
-    let mut out = Vec::new();
-    decoder
-        .read_to_end(&mut out)
-        .map_err(|e| format!("gzip decode failed: {e}"))?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    gzip_decode_bytes_text(&bytes)
 }
 
 fn looks_like_gzip_base64(text: &str) -> bool {

@@ -4,8 +4,8 @@ use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::TOOL_HEADER_H;
 use crate::app::toolkit::simple::{
-    ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, actions,
-    config_h, extras, field_visible, option_visible, spec, toggle_visible,
+    ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
+    actions, config_h, extras, field_visible, option_visible, spec, toggle_visible,
 };
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
@@ -41,7 +41,7 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
         HeaderAction::new(t!("tools-execute"), icons::sparkle, Some(ToolkitHit::Run)),
         HeaderAction::new(t!("tools-copy-text"), icons::copy, Some(ToolkitHit::Copy)),
     ];
-    if extras(tool).save.is_some() {
+    if extras(tool).save.is_some() && (tool != "gzip_codec" || app.toolkit.gzip_result.is_some()) {
         actions.push(HeaderAction::new(
             t!("tools-save-result"),
             icons::download,
@@ -112,23 +112,33 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
-    // 按钮动作按每行固定列数排列。
-    let action_list = actions(tool);
-    for (row, chunk) in action_list.chunks(ACTIONS_PER_ROW).enumerate() {
-        let start = row * ACTIONS_PER_ROW;
+    // 按钮动作按每行固定列数排列（按当前模式过滤隐藏动作，命中下标保持原顺序）。
+    let visible_actions: Vec<(usize, _)> = actions(tool)
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            action_visible(
+                tool,
+                *index,
+                &app.toolkit.simple.choices,
+                &app.toolkit.simple.toggles,
+            )
+        })
+        .collect();
+    for chunk in visible_actions.chunks(ACTIONS_PER_ROW) {
         let available = (max_x - label_x).max(0.0);
         let gap = 8.0_f32;
         let button_w = ((available - gap * (chunk.len() as f32 - 1.0)) / chunk.len() as f32)
             .clamp(60.0, 150.0);
         let mut x = label_x;
-        for (column, action) in chunk.iter().enumerate() {
+        for (index, action) in chunk {
             let rect = Rect::new(x, y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0, button_w, SEGMENT_H);
             draw_simple_button(
                 app,
                 frame,
                 rect,
                 action.label.text(english),
-                ToolkitHit::SimpleAction(start + column),
+                ToolkitHit::SimpleAction(*index),
                 area,
             );
             x += button_w + gap;
@@ -141,7 +151,14 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         .toggles
         .iter()
         .enumerate()
-        .filter(|(index, _)| toggle_visible(tool, *index, &app.toolkit.simple.choices))
+        .filter(|(index, _)| {
+            toggle_visible(
+                tool,
+                *index,
+                &app.toolkit.simple.choices,
+                &app.toolkit.simple.toggles,
+            )
+        })
         .collect();
     for chunk in visible_toggles.chunks(TOGGLES_PER_ROW) {
         let mut x = label_x;

@@ -101,16 +101,36 @@ pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_
     }
 }
 
-/// 开关当前是否显示（JSON/CSV 按方向只显示相关选项）。
-pub(crate) fn toggle_visible(tool_id: &str, index: usize, choices: &[usize; MAX_CHOICES]) -> bool {
+/// 开关当前是否显示（JSON/CSV 按方向只显示相关选项，文本处理进阶区默认折叠）。
+pub(crate) fn toggle_visible(
+    tool_id: &str,
+    index: usize,
+    choices: &[usize; MAX_CHOICES],
+    toggles: &[bool; MAX_TOGGLES],
+) -> bool {
     match tool_id {
         "json_csv_converter" if choices[0] == 0 => index == 2,
         "json_csv_converter" => index != 2,
+        "json_minifier" => matches!(index, 2 | 3) || toggles[3],
         _ => true,
     }
 }
 
-/// 单行输入当前是否显示（SQL 压缩时隐藏缩进，OTP 按模式/校验开关显示计数器与校验码）。
+/// 按钮动作当前是否显示：文本处理的进阶动作随「进阶」开关折叠。
+pub(crate) fn action_visible(
+    tool_id: &str,
+    index: usize,
+    _choices: &[usize; MAX_CHOICES],
+    toggles: &[bool; MAX_TOGGLES],
+) -> bool {
+    match tool_id {
+        "json_minifier" => toggles[3] || matches!(index, 0..=15 | 31 | 32),
+        _ => true,
+    }
+}
+
+/// 单行输入当前是否显示（SQL 压缩时隐藏缩进，OTP 按模式/校验开关显示计数器与校验码，
+/// 文本处理进阶字段随「进阶」开关折叠）。
 pub(crate) fn field_visible(
     tool_id: &str,
     index: usize,
@@ -124,6 +144,7 @@ pub(crate) fn field_visible(
             2 => toggles[0],
             _ => true,
         },
+        "json_minifier" => toggles[3],
         _ => true,
     }
 }
@@ -144,11 +165,16 @@ pub(crate) fn config_rows(
         .enumerate()
         .filter(|(index, _)| option_visible(tool_id, *index, choices))
         .count();
+    let visible_actions = actions(tool_id)
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| action_visible(tool_id, *index, choices, toggles))
+        .count();
     let visible_toggles = extras
         .toggles
         .iter()
         .enumerate()
-        .filter(|(index, _)| toggle_visible(tool_id, *index, choices))
+        .filter(|(index, _)| toggle_visible(tool_id, *index, choices, toggles))
         .count();
     let visible_fields = spec
         .fields
@@ -157,7 +183,7 @@ pub(crate) fn config_rows(
         .filter(|(index, _)| field_visible(tool_id, *index, choices, toggles))
         .count();
     visible_options
-        + actions(tool_id).len().div_ceil(ACTIONS_PER_ROW)
+        + visible_actions.div_ceil(ACTIONS_PER_ROW)
         + visible_toggles.div_ceil(TOGGLES_PER_ROW)
         + usize::from(extras.pick.is_some())
         + visible_fields.div_ceil(FIELDS_PER_ROW)
@@ -171,6 +197,7 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "lorem_ipsum" => LOREM_ACTIONS,
         "cron_parser" => CRON_ACTIONS,
         "timestamp_converter" => TIMESTAMP_ACTIONS,
+        "ip_parser" => IP_ACTIONS,
         "pdf_editor" | "office_editor" | "markdown_editor" => OPEN_IN_EDITOR_ACTIONS,
         _ => &[],
     }
@@ -251,6 +278,14 @@ const TIMESTAMP_ACTIONS: &[SimpleAction] = &[SimpleAction {
     label: Localized {
         zh: "现在",
         en: "Now",
+    },
+    op: 0,
+}];
+
+const IP_ACTIONS: &[SimpleAction] = &[SimpleAction {
+    label: Localized {
+        zh: "查询归属地",
+        en: "Lookup Geo",
     },
     op: 0,
 }];
@@ -352,6 +387,16 @@ pub(crate) fn config_h(
 /// 返回工具的附加配置；没有时返回空配置。
 pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
     match tool_id {
+        "gzip_codec" => SimpleExtras {
+            toggles: &[],
+            pick: Some(SimplePick {
+                folder: false,
+                field: 0,
+                extensions: &[],
+                auto_run: false,
+            }),
+            save: Some("output.gz"),
+        },
         "folder_analyzer" => SimpleExtras {
             toggles: FOLDER_TOGGLES,
             pick: Some(SimplePick {
@@ -1600,6 +1645,13 @@ const TEXT_TOGGLES: &[SimpleToggle] = &[
         label: Localized {
             zh: "附加统计",
             en: "Append stats",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "进阶",
+            en: "More",
         },
         default: false,
     },
@@ -2877,6 +2929,10 @@ impl App {
             return;
         };
         let id = tool.id();
+        if id == "gzip_codec" {
+            // 文本模式运行后，之前的文件模式产物不再对应输出，禁止误保存旧字节。
+            self.toolkit.gzip_result = None;
+        }
         let Some(input) = self.toolkit_docs_text(tool) else {
             if record {
                 self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
@@ -2983,6 +3039,10 @@ impl App {
                 self.toolkit.simple.fields[0].set_text("");
                 self.toolkit.simple.fields[2].set_text("");
             }
+            "gzip_codec" => {
+                self.toolkit.simple.fields[0].set_text("");
+                self.toolkit.gzip_result = None;
+            }
             _ => {}
         }
         self.toolkit.message = None;
@@ -3038,6 +3098,35 @@ impl App {
             }
             self.toolkit.simple.action = None;
             self.simple_run();
+            return;
+        }
+        if tool.id() == "ip_parser" && action.op == 0 {
+            let input = self.toolkit_docs_text(tool).unwrap_or_default();
+            let offline = if input.trim().is_empty() {
+                Ok(String::new())
+            } else {
+                winc_toolkit::converter_tools::ip_parse_full(&input)
+            };
+            let result = offline.and_then(|base| {
+                winc_toolkit::ip_lookup::lookup(&input).map(|geo| {
+                    if base.is_empty() {
+                        format!("Geo Lookup:\n{geo}")
+                    } else {
+                        format!("{base}\n\nGeo Lookup:\n{geo}")
+                    }
+                })
+            });
+            match result {
+                Ok(output) => {
+                    self.toolkit.message = None;
+                    self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                }
+                Err(error) => {
+                    self.toolkit.message = Some(toolkit_error(error.clone()));
+                    self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+                }
+            }
+            self.request_redraw();
             return;
         }
         if action.op == 0
@@ -3129,14 +3218,20 @@ impl App {
             return;
         };
         // 方向/输出格式改变时默认文件名跟随扩展名，避免 CSV→JSON 仍保存为 .csv。
-        let name = match id {
-            "json_csv_converter" if self.toolkit.simple.choices[0] == 1 => "output.json",
+        let name: String = match id {
+            "gzip_codec" => self
+                .toolkit
+                .gzip_result
+                .as_ref()
+                .map_or_else(|| default_name.to_owned(), |(name, _)| name.clone()),
+            "json_csv_converter" if self.toolkit.simple.choices[0] == 1 => "output.json".to_owned(),
             "json_array_table" => match self.toolkit.simple.choices[0] {
                 0 => "table.md",
                 1 => "table.tsv",
                 _ => "table.csv",
-            },
-            _ => default_name,
+            }
+            .to_owned(),
+            _ => default_name.to_owned(),
         };
         self.pick(crate::app::Pick::ToolkitSave { name: name.into() });
     }

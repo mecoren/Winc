@@ -16,6 +16,7 @@ pub mod formatter_tools;
 pub mod fuzzy;
 pub mod generator_tools;
 pub mod history;
+pub mod ip_lookup;
 pub mod json;
 pub mod json_csv;
 pub mod json_entity;

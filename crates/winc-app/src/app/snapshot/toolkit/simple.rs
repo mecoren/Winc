@@ -204,6 +204,8 @@ fn formatter_and_regex_tools_run_through_generic_page() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     assert_eq!(text(&app, output), "b\na");
+    press(&mut app, ToolkitHit::SimpleToggle(3));
+    paint(&mut app);
     press(&mut app, ToolkitHit::SimpleAction(43));
     paint(&mut app);
     press(&mut app, ToolkitHit::SimpleAction(15));
@@ -463,6 +465,8 @@ fn aligned_formatter_converter_and_text_options() {
     open_generic(&mut app, "json_minifier");
     app.run(winc_editor::Command::Insert("a1 b22".into()));
     paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(3));
+    paint(&mut app);
     app.toolkit.simple.fields[0].set_text(r"(\d+)");
     app.toolkit.simple.fields[1].set_text("[$1]");
     press(&mut app, ToolkitHit::SimpleAction(33));
@@ -587,6 +591,10 @@ fn aligned_formatter_converter_and_text_options() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     assert!(text(&app, output).contains("CIDR: 2001:db8::/48"));
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleAction(0)),
+        "IP 解析器应提供手动归属地查询按钮"
+    );
 
     // Cron：含秒模式与数量
     let mut app = toolkit_app();
@@ -1152,6 +1160,8 @@ fn text_processor_use_output_as_input_clears_output() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("文本处理输出");
     assert_eq!(text(&app, output), "a b");
+    press(&mut app, ToolkitHit::SimpleToggle(3));
+    paint(&mut app);
     press(&mut app, ToolkitHit::SimpleAction(43));
     paint(&mut app);
     let input = app.toolkit.generic.input.expect("文本处理输入");
@@ -1212,6 +1222,24 @@ fn conditional_config_rows_follow_mode_selection() {
         has_hit(&app, ToolkitHit::SimpleField(2)),
         "校验开关才显示校验码"
     );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_minifier");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleAction(16)),
+        "进阶动作默认折叠"
+    );
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleField(0)),
+        "进阶字段默认折叠"
+    );
+    press(&mut app, ToolkitHit::SimpleToggle(3));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(16)));
+    assert!(has_hit(&app, ToolkitHit::SimpleField(0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(0)));
 }
 
 #[test]
@@ -1229,4 +1257,44 @@ fn duplicate_detector_exports_tsv_with_bom_and_header() {
     assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "导出应带 UTF-8 BOM");
     let content = String::from_utf8(bytes).expect("UTF-8");
     assert!(content.contains("Value\tCount\na\t2"), "{content:?}");
+}
+
+#[test]
+fn gzip_file_mode_compresses_and_decompresses_through_pick() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("note.txt");
+    std::fs::write(&source, "hello gzip").expect("写源文件");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "gzip_codec");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimplePick));
+    assert!(!has_hit(&app, ToolkitHit::SimpleSave));
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("GZip 输出");
+    let report = text(&app, output);
+    assert!(report.contains("File: note.txt.gz"), "{report}");
+    assert!(report.contains("Saving:"), "{report}");
+    assert!(has_hit(&app, ToolkitHit::SimpleSave));
+    let compressed_path = dir.path().join("note.txt.gz");
+    app.toolkit_file_saved(&compressed_path);
+    let compressed = std::fs::read(&compressed_path).expect("读取 .gz");
+    assert!(compressed.starts_with(&[0x1F, 0x8B]));
+    assert_eq!(
+        winc_toolkit::codec_tools::gzip_decode_bytes_text(&compressed).expect("解压"),
+        "hello gzip"
+    );
+
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.toolkit_file_opened(&compressed_path);
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("File: note.txt"), "{report}");
+    let restored_path = dir.path().join("restored.txt");
+    app.toolkit_file_saved(&restored_path);
+    assert_eq!(
+        std::fs::read_to_string(&restored_path).expect("读取解压文件"),
+        "hello gzip"
+    );
 }

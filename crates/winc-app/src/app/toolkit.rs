@@ -522,6 +522,8 @@ pub(crate) struct ToolkitState {
     pub data_url: bool,
     /// Base64 最近一次解码得到的二进制数据。
     pub binary: Option<base64::Binary>,
+    /// `GZip` 文件模式最近一次产物：建议文件名与原始字节。
+    pub gzip_result: Option<(String, Vec<u8>)>,
     /// Base64 文件类编码选中的文件内容和文件名。
     pub file_bytes: Option<Vec<u8>>,
     /// Base64 文件类编码选中的文件名。
