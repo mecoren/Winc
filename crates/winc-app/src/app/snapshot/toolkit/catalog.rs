@@ -65,6 +65,16 @@ fn recents_record_latest_first_dedupe_and_persist_in_config() {
 }
 
 #[test]
+fn standalone_tool_window_hides_sidebar_and_keeps_tool_active() {
+    let mut app = toolkit_app();
+    app.toolkit_open_external(ToolId::Base64Codec);
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), Some(ToolId::Base64Codec));
+    assert!(app.is_tool_window(ToolId::Base64Codec));
+    assert!(!app.panels.sidebar.visible, "独立工具窗口不显示侧栏");
+}
+
+#[test]
 fn collapsed_sidebar_v1_migrates_into_eight_category_slots() {
     let dir = tempfile::tempdir().expect("临时目录");
     let path = dir.path().join("tool_prefs.json");

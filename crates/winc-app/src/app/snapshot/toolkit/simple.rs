@@ -337,6 +337,10 @@ fn aligned_generator_security_and_converter_options() {
     press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     assert_eq!(text(&app, output).split(' ').count(), 4);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert_eq!(text(&app, output).split(' ').count(), 4);
 
     let mut app = toolkit_app();
     open_generic(&mut app, "uuid_generator");
@@ -789,6 +793,20 @@ fn hash_file_rehashes_when_algorithm_changes() {
     press(&mut app, ToolkitHit::SimpleOption(0, 0));
     paint(&mut app);
     assert_eq!(text(&app, output), "900150983cd24fb0d6963f7d28e17f72");
+}
+
+#[test]
+fn markdown_editor_opens_content_in_editor_preview() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert("# Hi".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    let doc = app.editor.active().expect("编辑器文档");
+    assert_eq!(doc.highlighter.language().id, "markdown");
+    assert_eq!(doc.preview_mode(), winc_editor::PreviewMode::Preview);
 }
 
 #[test]

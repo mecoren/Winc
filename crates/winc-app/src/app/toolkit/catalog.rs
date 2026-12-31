@@ -111,10 +111,12 @@ impl App {
         self.toolkit_open(tool);
     }
 
-    /// 启动新窗口时直接打开指定工具。
+    /// 启动新窗口时直接打开指定工具；独立工具窗口不显示侧栏，专注当前工具。
     pub(crate) fn toolkit_open_external(&mut self, tool: ToolId) {
         self.toolkit_open(tool);
         self.toolkit.standalone = true;
+        self.panels.sidebar.visible = false;
+        self.relayout();
     }
 
     /// 当前窗口是否是该工具的独立弹窗。

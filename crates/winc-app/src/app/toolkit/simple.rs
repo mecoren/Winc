@@ -111,9 +111,27 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
     match tool_id {
         "json_minifier" => TEXT_ACTIONS,
         "duplicate_detector" => DUPLICATE_ACTIONS,
+        "lorem_ipsum" => LOREM_ACTIONS,
+        "pdf_editor" | "office_editor" | "markdown_editor" => OPEN_IN_EDITOR_ACTIONS,
         _ => &[],
     }
 }
+
+const LOREM_ACTIONS: &[SimpleAction] = &[SimpleAction {
+    label: Localized {
+        zh: "重新生成",
+        en: "Regenerate",
+    },
+    op: 0,
+}];
+
+const OPEN_IN_EDITOR_ACTIONS: &[SimpleAction] = &[SimpleAction {
+    label: Localized {
+        zh: "在编辑器中打开",
+        en: "Open in editor",
+    },
+    op: 0,
+}];
 
 /// 工具是否在输入或配置变化后自动执行（与 qraft 的实时预览一致）。
 pub(crate) fn auto_run(tool_id: &str) -> bool {
@@ -2803,6 +2821,35 @@ impl App {
         let Some(action) = actions(tool.id()).get(index) else {
             return;
         };
+        if action.op == 0
+            && matches!(
+                tool.id(),
+                "pdf_editor" | "office_editor" | "markdown_editor"
+            )
+        {
+            if tool.id() == "markdown_editor" {
+                let text = self.toolkit_docs_text(tool).unwrap_or_default();
+                self.toolkit_dismiss(None);
+                let title = t!("tools-markdown-editor-document");
+                self.editor.open_untitled_with(title, &text);
+                if let Some(language) = self.editor.find_language("markdown") {
+                    self.editor.choose_active_language(language);
+                }
+                self.choose_preview_mode(winc_editor::PreviewMode::Preview);
+                self.set_focus(crate::app::Focus::Editor);
+                self.relayout();
+                self.request_redraw();
+                return;
+            }
+            let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+            if !path.is_empty() {
+                self.toolkit_dismiss(None);
+                self.preview_path(std::path::Path::new(&path));
+                self.relayout();
+                self.request_redraw();
+            }
+            return;
+        }
         if action.op == 110 {
             let text = self
                 .toolkit

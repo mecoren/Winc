@@ -222,6 +222,7 @@ tools-detect-reason-hash = 哈希摘要
 tools-detect-reason-url = URL 链接
 tools-detect-bar-label = 检测到剪贴板内容:
 tools-detect-bar-dismiss = 关闭提示
+tools-markdown-editor-document = Markdown 文档
 tools-history-open = 执行历史
 tools-history-clear = 清空执行历史
 tools-history-empty = 暂无执行历史

@@ -222,6 +222,7 @@ tools-detect-reason-hash = Hash digest
 tools-detect-reason-url = URL link
 tools-detect-bar-label = Detected clipboard content:
 tools-detect-bar-dismiss = Dismiss
+tools-markdown-editor-document = Markdown Document
 tools-history-open = Tool History
 tools-history-clear = Clear Tool History
 tools-history-empty = No tool history yet
