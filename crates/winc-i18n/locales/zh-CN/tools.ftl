@@ -233,3 +233,11 @@ tools-history-no-matches = 没有匹配的执行历史
 tools-save-result = 保存结果
 tools-pick-file = 选择文件
 tools-pick-folder = 选择文件夹
+
+tools-json-close-confirm-title = 确定要关闭"{ $title }"吗？
+tools-json-close-confirm-snapshot = 关闭前会自动保存一条历史快照，可随时在「历史」中恢复。
+tools-json-close-confirm-empty = 该标签页内容为空，关闭后可用「+」新建。
+tools-compare-close-confirm-title = 确定要关闭"{ $title }"吗？
+tools-compare-close-confirm-desc = 该标签页的对比内容将被删除，关闭后无法恢复。
+tools-compare-close-confirm-empty-desc = 该标签页内容为空，关闭后可用「+」新建。
+tools-compare-cancel = 取消

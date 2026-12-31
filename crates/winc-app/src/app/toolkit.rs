@@ -998,7 +998,7 @@ impl App {
             }
             ToolkitHit::Tool(tool) => self.toolkit_open(tool),
             ToolkitHit::JsonDocTab(index) => self.json_switch_doc(index),
-            ToolkitHit::JsonDocClose(index) => self.json_close_doc(index),
+            ToolkitHit::JsonDocClose(index) => self.json_request_close_doc(index),
             ToolkitHit::JsonDocNew => self.json_new_doc(""),
             ToolkitHit::JsonTabMenuRename(index) => {
                 self.toolkit.json_tab_menu = None;
@@ -1010,7 +1010,7 @@ impl App {
             }
             ToolkitHit::JsonTabMenuClose(index) => {
                 self.toolkit.json_tab_menu = None;
-                self.json_close_doc(index);
+                self.json_request_close_doc(index);
             }
             ToolkitHit::JsonTabMenuDismiss => {
                 self.toolkit.json_tab_menu = None;
@@ -1116,7 +1116,7 @@ impl App {
                 self.toolkit_send_to(target);
             }
             ToolkitHit::CompareDocTab(index) => self.compare_switch_doc(index),
-            ToolkitHit::CompareDocClose(index) => self.compare_close_doc(index),
+            ToolkitHit::CompareDocClose(index) => self.compare_request_close_doc(index),
             ToolkitHit::CompareDocNew => self.compare_new_doc(),
             ToolkitHit::CompareTabMenuRename(index) => {
                 self.toolkit.compare_tab_menu = None;
@@ -1128,7 +1128,7 @@ impl App {
             }
             ToolkitHit::CompareTabMenuClose(index) => {
                 self.toolkit.compare_tab_menu = None;
-                self.compare_close_doc(index);
+                self.compare_request_close_doc(index);
             }
             ToolkitHit::CompareTabMenuDismiss => {
                 self.toolkit.compare_tab_menu = None;

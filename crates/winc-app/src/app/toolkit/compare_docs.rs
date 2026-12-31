@@ -172,6 +172,46 @@ impl App {
         self.compare_activate_index(index);
     }
 
+    /// 请求关闭下标为 `index` 的文本比较文档：一律先弹确认框，确认后关闭。
+    pub(in crate::app) fn compare_request_close_doc(&mut self, index: usize) {
+        if index >= self.toolkit.compare_docs.len() {
+            return;
+        }
+        self.compare_sync_active_content();
+        let Some(doc) = self.toolkit.compare_docs.get(index) else {
+            return;
+        };
+        let id = doc.id.clone();
+        let title = doc.title.clone();
+        let doc_side = !doc.original.trim().is_empty() || !doc.modified.trim().is_empty();
+        let message = t!("tools-compare-close-confirm-title", title = title.as_str()).to_owned();
+        let detail = if doc_side {
+            t!("tools-compare-close-confirm-desc").to_owned()
+        } else {
+            t!("tools-compare-close-confirm-empty-desc").to_owned()
+        };
+        let buttons = vec![
+            crate::app::lifecycle::alert::AlertButton::new(t!("tools-json-tab-close")),
+            crate::app::lifecycle::alert::AlertButton::cancel(t!("tools-compare-cancel")),
+        ];
+        self.show_alert(&message, &detail, buttons, None, move |choice, _| {
+            (choice == 0).then(|| crate::app::UserEvent::ToolkitCompareClose(id.clone()))
+        });
+    }
+
+    /// 关闭确认框确认后按文档标识关闭文本比较文档。
+    pub(in crate::app) fn toolkit_compare_close_by_id(&mut self, id: &str) {
+        if let Some(index) = self
+            .toolkit
+            .compare_docs
+            .iter()
+            .position(|doc| doc.id == id)
+        {
+            self.compare_close_doc(index);
+            self.request_redraw();
+        }
+    }
+
     /// 关闭下标为 `index` 的文本比较文档：激活态跳到相邻文档；全部关闭后清空输入输出。
     pub(super) fn compare_close_doc(&mut self, index: usize) {
         if index >= self.toolkit.compare_docs.len() {

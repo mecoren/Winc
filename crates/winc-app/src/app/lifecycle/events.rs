@@ -865,6 +865,8 @@ impl App {
             UserEvent::GitQuestion => self.poll_git_questions(),
             UserEvent::RemoteQuestion => self.poll_remote_questions(),
             UserEvent::CopyError(text) => self.set_clipboard(text, false),
+            UserEvent::ToolkitJsonClose(id) => self.toolkit_json_close_by_id(&id),
+            UserEvent::ToolkitCompareClose(id) => self.toolkit_compare_close_by_id(&id),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.check_remote(Some(&target)),

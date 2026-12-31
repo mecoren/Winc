@@ -208,7 +208,13 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "cron_parser" => CRON_ACTIONS,
         "timestamp_converter" => TIMESTAMP_ACTIONS,
         "ip_parser" => IP_ACTIONS,
-        "pdf_editor" | "office_editor" | "markdown_editor" => OPEN_IN_EDITOR_ACTIONS,
+        "pdf_editor"
+        | "office_editor"
+        | "markdown_editor"
+        | "image_converter"
+        | "png_compressor"
+        | "color_blindness_simulator"
+        | "video_to_gif" => OPEN_IN_EDITOR_ACTIONS,
         _ => &[],
     }
 }
@@ -3329,7 +3335,13 @@ impl App {
         if action.op == 0
             && matches!(
                 tool.id(),
-                "pdf_editor" | "office_editor" | "markdown_editor"
+                "pdf_editor"
+                    | "office_editor"
+                    | "markdown_editor"
+                    | "image_converter"
+                    | "png_compressor"
+                    | "color_blindness_simulator"
+                    | "video_to_gif"
             )
         {
             if tool.id() == "markdown_editor" {
@@ -3346,10 +3358,25 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            let path = self.toolkit.simple.fields[0].text().trim().to_owned();
-            if !path.is_empty() {
+            let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+            let path = match tool.id() {
+                "image_converter" => winc_toolkit::extra_tools::image_converter_output_path(
+                    &source,
+                    self.toolkit.simple.choices[0],
+                ),
+                "png_compressor" => Some(winc_toolkit::extra_tools::png_compressor_output_path(
+                    &source,
+                    self.toolkit.simple.choices[0] == 1,
+                )),
+                "color_blindness_simulator" => Some(
+                    winc_toolkit::extra_tools::color_blindness_output_path(&source),
+                ),
+                "video_to_gif" => Some(winc_toolkit::extra_tools::video_gif_output_path(&source)),
+                _ => (!source.is_empty()).then(|| std::path::PathBuf::from(source)),
+            };
+            if let Some(path) = path {
                 self.toolkit_dismiss(None);
-                self.preview_path(std::path::Path::new(&path));
+                self.preview_path(&path);
                 self.relayout();
                 self.request_redraw();
             }

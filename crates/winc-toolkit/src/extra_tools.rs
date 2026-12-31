@@ -80,6 +80,41 @@ fn output_for(path: &Path, suffix: &str, extension: &str) -> std::path::PathBuf 
     path.with_file_name(name)
 }
 
+/// 图片格式转换的输出路径（与 `image_convert_with` 写入路径一致）。
+#[must_use]
+pub fn image_converter_output_path(path: &str, format: usize) -> Option<std::path::PathBuf> {
+    let ext = match format {
+        0 => "png",
+        1 => "jpg",
+        2 => "webp",
+        3 => "bmp",
+        _ => return None,
+    };
+    Some(output_for(Path::new(path.trim()), "-converted", ext))
+}
+
+/// PNG 压缩的输出路径（有损 `.q.png`、无损 `.min.png`）。
+#[must_use]
+pub fn png_compressor_output_path(path: &str, lossy: bool) -> std::path::PathBuf {
+    output_for(
+        Path::new(path.trim()),
+        if lossy { ".q" } else { ".min" },
+        "png",
+    )
+}
+
+/// 色盲模拟的输出路径（`-simulated.png`）。
+#[must_use]
+pub fn color_blindness_output_path(path: &str) -> std::path::PathBuf {
+    output_for(Path::new(path.trim()), "-simulated", "png")
+}
+
+/// 视频 / GIF 转 GIF 的输出路径（`-output.gif`）。
+#[must_use]
+pub fn video_gif_output_path(path: &str) -> std::path::PathBuf {
+    output_for(Path::new(path.trim()), "-output", "gif")
+}
+
 fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.trim().trim_start_matches('#');
     if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {

@@ -233,3 +233,11 @@ tools-history-no-matches = No matching tool history
 tools-save-result = Save Result
 tools-pick-file = Choose File
 tools-pick-folder = Choose Folder
+
+tools-json-close-confirm-title = Close "{ $title }"?
+tools-json-close-confirm-snapshot = A history snapshot is saved before closing and can be restored from History at any time.
+tools-json-close-confirm-empty = This tab is empty; use "+" to create a new one after closing.
+tools-compare-close-confirm-title = Close "{ $title }"?
+tools-compare-close-confirm-desc = The comparison content in this tab will be deleted and cannot be recovered after closing.
+tools-compare-close-confirm-empty-desc = This tab is empty; use "+" to create a new one after closing.
+tools-compare-cancel = Cancel

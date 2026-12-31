@@ -1488,3 +1488,29 @@ fn duplicate_detector_substring_table_shows_original_lines() {
     assert!(report.contains("xa12\t2"), "{report}");
     assert!(report.contains("xc34\t1"), "{report}");
 }
+
+#[test]
+fn image_tool_action_opens_converted_result_in_editor_preview() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("in.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("img", 48).expect("png");
+    std::fs::write(&source, png).expect("write png");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[1].set_text("16");
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    let path = app
+        .editor
+        .active()
+        .and_then(|doc| doc.path.clone().or_else(|| doc.opened_path.clone()))
+        .expect("预览文档路径");
+    assert_eq!(
+        path.file_name().and_then(|name| name.to_str()),
+        Some("in-converted.png")
+    );
+}

@@ -216,6 +216,41 @@ impl App {
         self.json_activate_index(index, true);
     }
 
+    /// 请求关闭下标为 `index` 的 JSON 文档：一律先弹确认框，确认后关闭并快照非空内容。
+    pub(in crate::app) fn json_request_close_doc(&mut self, index: usize) {
+        if index >= self.toolkit.json_docs.len() {
+            return;
+        }
+        self.json_sync_active_content();
+        let Some(doc) = self.toolkit.json_docs.get(index) else {
+            return;
+        };
+        let id = doc.id.clone();
+        let title = doc.title.clone();
+        let empty = doc.content.trim().is_empty();
+        let message = t!("tools-json-close-confirm-title", title = title.as_str()).to_owned();
+        let detail = if empty {
+            t!("tools-json-close-confirm-empty").to_owned()
+        } else {
+            t!("tools-json-close-confirm-snapshot").to_owned()
+        };
+        let buttons = vec![
+            crate::app::lifecycle::alert::AlertButton::new(t!("tools-json-tab-close")),
+            crate::app::lifecycle::alert::AlertButton::cancel(t!("tools-json-cancel")),
+        ];
+        self.show_alert(&message, &detail, buttons, None, move |choice, _| {
+            (choice == 0).then(|| crate::app::UserEvent::ToolkitJsonClose(id.clone()))
+        });
+    }
+
+    /// 关闭确认框确认后按文档标识关闭 JSON 文档。
+    pub(in crate::app) fn toolkit_json_close_by_id(&mut self, id: &str) {
+        if let Some(index) = self.toolkit.json_docs.iter().position(|doc| doc.id == id) {
+            self.json_close_doc(index);
+            self.request_redraw();
+        }
+    }
+
     /// 关闭下标为 `index` 的 JSON 文档：非空内容先快照进历史，激活态跳到相邻文档；
     /// 全部关闭后清空输入输出，保留工具页等待新建。
     pub(super) fn json_close_doc(&mut self, index: usize) {

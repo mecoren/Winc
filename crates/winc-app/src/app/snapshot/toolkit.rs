@@ -46,6 +46,25 @@ fn has_hit(app: &App, target: ToolkitHit) -> bool {
         .any(|(_, hit)| *hit == target)
 }
 
+/// 点击当前窗口内提示框的第 `button` 个按钮（第一个是默认按钮，最后一个是取消）。
+fn press_alert_button(app: &mut App, button: usize) {
+    paint(app);
+    let rect = app
+        .overlays
+        .alert
+        .as_ref()
+        .expect("应弹出确认提示框")
+        .parts
+        .buttons[button];
+    click(app, (rect.x + 4.0, rect.y + 4.0));
+    paint(app);
+}
+
+/// 点击当前确认框的默认（确认）按钮。
+fn confirm_alert(app: &mut App) {
+    press_alert_button(app, 0);
+}
+
 /// 点击工具箱上 `target` 的中心。
 fn press(app: &mut App, target: ToolkitHit) {
     let point = at(app, target);
@@ -392,9 +411,11 @@ fn json_document_tabs_create_switch_pin_close_and_history() {
     assert_eq!(app.toolkit.json_docs[0].title, "Custom");
     assert!(app.toolkit.json_docs[0].auto_title.is_none());
 
-    // 关闭当前（第一个）文档：非空内容快照进历史，激活态跳到相邻文档。
+    // 关闭当前（第一个）文档：先弹确认框，确认后非空内容快照进历史，激活态跳到相邻文档。
     press(&mut app, ToolkitHit::JsonDocClose(0));
     paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "关闭非空文档应先确认");
+    confirm_alert(&mut app);
     assert_eq!(app.toolkit.json_docs.len(), 1);
     assert!(
         app.toolkit
@@ -408,9 +429,9 @@ fn json_document_tabs_create_switch_pin_close_and_history() {
     );
     assert_eq!(text(&app, input), "{\"a\":1}");
 
-    // 关闭最后一个文档：清空输入输出并保留工具页等待新建。
+    // 关闭最后一个文档：确认后清空输入输出并保留工具页等待新建。
     press(&mut app, ToolkitHit::JsonDocClose(0));
-    paint(&mut app);
+    confirm_alert(&mut app);
     assert!(app.toolkit.json_docs.is_empty());
     assert!(app.toolkit.json_active.is_none());
     assert_eq!(text(&app, input), "");
@@ -1756,17 +1777,19 @@ fn text_compare_closes_documents_and_clears_after_last() {
     assert_eq!(text(&app, left), "");
     assert_eq!(text(&app, right), "");
 
-    // 关闭当前（新建的）文档：回到相邻文档并恢复内容。
+    // 关闭当前（新建的）文档：先弹确认框，确认后回到相邻文档并恢复内容。
     press(&mut app, ToolkitHit::CompareDocClose(1));
     paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "关闭比较文档应先确认");
+    confirm_alert(&mut app);
     assert_eq!(app.toolkit.compare_docs.len(), 1);
     assert_eq!(text(&app, left), "a");
     assert_eq!(text(&app, right), "b");
     assert!(app.toolkit.compare_stats.is_some());
 
-    // 关闭最后一个文档：清空输入输出与统计，保留工具页可继续新建。
+    // 关闭最后一个文档：确认后清空输入输出与统计，保留工具页可继续新建。
     press(&mut app, ToolkitHit::CompareDocClose(0));
-    paint(&mut app);
+    confirm_alert(&mut app);
     assert!(app.toolkit.compare_docs.is_empty());
     assert!(app.toolkit.compare_active.is_none());
     assert_eq!(text(&app, left), "");
@@ -2007,4 +2030,31 @@ fn flush_prefs_does_not_create_file_unless_toolkit_used() {
     paint(&mut app);
     app.toolkit_flush_prefs();
     assert!(path.is_file(), "打开并使用过工具后退出应保存偏好");
+}
+
+#[test]
+fn closing_toolkit_documents_can_be_cancelled() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::JsonDocClose(0));
+    paint(&mut app);
+    assert!(app.overlays.alert.is_some());
+    press_alert_button(&mut app, 1);
+    assert!(app.overlays.alert.is_none());
+    assert_eq!(app.toolkit.json_docs.len(), 1, "取消后文档保留");
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    app.compare_set_side(true, "a", None);
+    paint(&mut app);
+    let tab = at(&app, ToolkitHit::CompareDocTab(0));
+    right_click(&mut app, tab);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::CompareTabMenuClose(0));
+    paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "Tab 右键关闭也先确认");
+    press_alert_button(&mut app, 1);
+    assert_eq!(app.toolkit.compare_docs.len(), 1);
 }

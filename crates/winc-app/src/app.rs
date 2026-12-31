@@ -501,6 +501,10 @@ pub enum UserEvent {
     RemoteConnected,
     /// 用户在错误的详情中选择了复制原文。
     CopyError(String),
+    /// JSON 文档关闭确认框选择了关闭：文档标识。
+    ToolkitJsonClose(String),
+    /// 文本比较文档关闭确认框选择了关闭：文档标识。
+    ToolkitCompareClose(String),
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
     /// 后台为 Vim 命令行的补全列出了远端的路径。
