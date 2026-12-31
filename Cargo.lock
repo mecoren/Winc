@@ -4787,6 +4787,7 @@ dependencies = [
  "blake3",
  "chrono",
  "chrono-tz",
+ "encoding_rs",
  "flate2",
  "hmac",
  "image",

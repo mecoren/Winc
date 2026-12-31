@@ -1449,3 +1449,42 @@ fn video_to_gif_exposes_range_fields_and_validates_bounds() {
     let output = app.toolkit.generic.output.expect("输出文档");
     assert!(text(&app, output).contains("end time must be greater than start time"));
 }
+
+#[test]
+fn folder_analyzer_scan_reports_categories_and_text_metrics() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    std::fs::write(dir.path().join("note.md"), "你好世界 hello\n").expect("write");
+    std::fs::write(dir.path().join("app.rs"), "fn main() {}\n").expect("write");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "folder_analyzer");
+    app.toolkit_file_opened(dir.path());
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("Files: 2"), "{report}");
+    assert!(report.contains("Categories:"), "{report}");
+    assert!(report.contains("Code: 1"), "{report}");
+    assert!(report.contains("Document: 1"), "{report}");
+    assert!(report.contains("Text metrics:"), "{report}");
+    assert!(
+        report.contains(".md: 1 files, 1 lines, 5 words, 10 chars"),
+        "{report}"
+    );
+}
+
+#[test]
+fn duplicate_detector_substring_table_shows_original_lines() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "duplicate_detector");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.toolkit.simple.fields[0].set_text("2");
+    app.toolkit.simple.fields[1].set_text("2");
+    app.run(winc_editor::Command::Insert("xa12\nxb12\nxc34".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("xa12\t2"), "{report}");
+    assert!(report.contains("xc34\t1"), "{report}");
+}

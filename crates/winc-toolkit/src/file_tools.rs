@@ -1,6 +1,5 @@
 //! 文件夹分析（只读）与图片容器元数据解析。
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 fn le_u32(bytes: &[u8], at: usize) -> Option<u32> {
@@ -559,45 +558,370 @@ fn is_hidden_name(name: &str) -> bool {
     name.starts_with('.')
 }
 
-fn folder_scan_walk(
-    dir: &Path,
-    include_hidden: bool,
-    files: &mut u64,
-    dirs: &mut u64,
-    bytes: &mut u64,
-    by_ext: &mut BTreeMap<String, (u64, u64)>,
-    largest: &mut Vec<(u64, String)>,
-) -> Result<(), String> {
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("read {}: {e}", dir.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !include_hidden && is_hidden_name(&name) {
-            continue;
+/// 文件大类（按扩展名归类，对齐 qraft 文件夹分析器）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderCategory {
+    /// 代码 / 配置。
+    Code,
+    /// 文档。
+    Document,
+    /// 图像。
+    Image,
+    /// 视频。
+    Video,
+    /// 音频。
+    Audio,
+    /// 压缩包。
+    Archive,
+    /// 二进制。
+    Binary,
+    /// 其他。
+    Other,
+}
+
+impl FolderCategory {
+    /// 全部大类（统计输出顺序）。
+    pub const ALL: [Self; 8] = [
+        Self::Code,
+        Self::Document,
+        Self::Image,
+        Self::Video,
+        Self::Audio,
+        Self::Archive,
+        Self::Binary,
+        Self::Other,
+    ];
+
+    /// 输出用英文标签。
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Code => "Code",
+            Self::Document => "Document",
+            Self::Image => "Image",
+            Self::Video => "Video",
+            Self::Audio => "Audio",
+            Self::Archive => "Archive",
+            Self::Binary => "Binary",
+            Self::Other => "Other",
         }
-        let metadata = entry.metadata().map_err(|e| e.to_string())?;
-        if metadata.is_dir() {
-            *dirs += 1;
-            let _ = folder_scan_walk(&path, include_hidden, files, dirs, bytes, by_ext, largest);
-            continue;
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Code => 0,
+            Self::Document => 1,
+            Self::Image => 2,
+            Self::Video => 3,
+            Self::Audio => 4,
+            Self::Archive => 5,
+            Self::Binary => 6,
+            Self::Other => 7,
         }
-        *files += 1;
-        *bytes += metadata.len();
+    }
+}
+
+const CODE_EXTS: &[&str] = &[
+    "js",
+    "mjs",
+    "cjs",
+    "ts",
+    "tsx",
+    "jsx",
+    "rs",
+    "py",
+    "go",
+    "java",
+    "kt",
+    "kts",
+    "swift",
+    "c",
+    "h",
+    "cpp",
+    "hpp",
+    "cc",
+    "hh",
+    "cs",
+    "rb",
+    "php",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "ps1",
+    "bat",
+    "cmd",
+    "sql",
+    "css",
+    "scss",
+    "less",
+    "html",
+    "htm",
+    "vue",
+    "svelte",
+    "json",
+    "json5",
+    "yaml",
+    "yml",
+    "toml",
+    "xml",
+    "proto",
+    "graphql",
+    "ini",
+    "cfg",
+    "conf",
+    "env",
+    "gradle",
+    "cmake",
+    "makefile",
+    "dockerfile",
+    "lock",
+];
+const DOC_TEXT_EXTS: &[&str] = &[
+    "txt",
+    "md",
+    "markdown",
+    "rst",
+    "adoc",
+    "log",
+    "csv",
+    "tsv",
+    "tex",
+    "gitignore",
+    "editorconfig",
+];
+const DOC_BINARY_EXTS: &[&str] = &[
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "epub",
+];
+const IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico", "tiff", "avif",
+];
+const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v"];
+const AUDIO_EXTS: &[&str] = &["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma"];
+const ARCHIVE_EXTS: &[&str] = &[
+    "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "tar", "zst", "jar",
+];
+const BINARY_EXTS: &[&str] = &[
+    "exe", "dll", "so", "dylib", "bin", "o", "a", "lib", "wasm", "class", "pyc", "pdb",
+];
+
+/// 扩展名（不含点、小写）→ 文件大类。
+#[must_use]
+pub fn folder_category(ext: &str) -> FolderCategory {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if CODE_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Code
+    } else if DOC_TEXT_EXTS.contains(&ext.as_str()) || DOC_BINARY_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Document
+    } else if IMAGE_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Image
+    } else if VIDEO_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Video
+    } else if AUDIO_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Audio
+    } else if ARCHIVE_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Archive
+    } else if BINARY_EXTS.contains(&ext.as_str()) {
+        FolderCategory::Binary
+    } else {
+        FolderCategory::Other
+    }
+}
+
+fn is_text_extension(ext: &str) -> bool {
+    let ext = ext.to_ascii_lowercase();
+    CODE_EXTS.contains(&ext.as_str()) || DOC_TEXT_EXTS.contains(&ext.as_str())
+}
+
+/// 文本解码：BOM → 严格 UTF-8 → GBK → 有损兜底（对齐 qraft 口径）。
+fn decode_text_best_effort(bytes: &[u8]) -> (String, &'static str) {
+    if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
+        let label = match encoding.name() {
+            "UTF-16LE" => "UTF-16LE",
+            "UTF-16BE" => "UTF-16BE",
+            _ => "UTF-8",
+        };
+        let (text, _, _) = encoding.decode(&bytes[bom_len..]);
+        return (text.into_owned(), label);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => (text.to_owned(), "UTF-8"),
+        Err(_) => {
+            let (text, _, had_errors) = encoding_rs::GBK.decode(bytes);
+            if had_errors {
+                (String::from_utf8_lossy(bytes).into_owned(), "unknown")
+            } else {
+                (text.into_owned(), "GBK")
+            }
+        }
+    }
+}
+
+fn is_cjk(ch: char) -> bool {
+    ('\u{3400}'..='\u{4DBF}').contains(&ch)
+        || ('\u{4E00}'..='\u{9FFF}').contains(&ch)
+        || ('\u{F900}'..='\u{FAFF}').contains(&ch)
+}
+
+/// 统计行数 / 词数 / 字符数（CJK 逐字计词、连续非空白计 1 词；字符数不含换行）。
+fn text_metrics(text: &str) -> (u64, u64, u64) {
+    if text.is_empty() {
+        return (0, 0, 0);
+    }
+    let mut lines = text.matches('\n').count() as u64;
+    if !text.ends_with('\n') {
+        lines += 1;
+    }
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut chars = 0u64;
+    let mut words = 0u64;
+    for raw in body.split('\n') {
+        let mut in_word = false;
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        chars += line.chars().count() as u64;
+        for ch in line.chars() {
+            if is_cjk(ch) {
+                words += 1;
+                in_word = false;
+            } else if ch.is_whitespace() {
+                in_word = false;
+            } else if !in_word {
+                in_word = true;
+                words += 1;
+            }
+        }
+    }
+    (lines, words, chars)
+}
+
+/// 文件夹扫描累计器。
+struct FolderScanAcc {
+    files: u64,
+    dirs: u64,
+    bytes: u64,
+    symlinks: u64,
+    by_ext: std::collections::HashMap<String, (u64, u64)>,
+    by_category: [(u64, u64); 8],
+    largest: Vec<(u64, String)>,
+    text_files: u64,
+    text_skipped_large: u64,
+    text_skipped_binary: u64,
+    text_lines: u64,
+    text_words: u64,
+    text_chars: u64,
+    text_by_ext: std::collections::HashMap<String, (u64, u64, u64, u64)>,
+}
+
+const FOLDER_MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
+const FOLDER_TOP_EXTENSIONS: usize = 100;
+
+impl FolderScanAcc {
+    fn new() -> Self {
+        Self {
+            files: 0,
+            dirs: 0,
+            bytes: 0,
+            symlinks: 0,
+            by_ext: std::collections::HashMap::new(),
+            by_category: [(0, 0); 8],
+            largest: Vec::new(),
+            text_files: 0,
+            text_skipped_large: 0,
+            text_skipped_binary: 0,
+            text_lines: 0,
+            text_words: 0,
+            text_chars: 0,
+            text_by_ext: std::collections::HashMap::new(),
+        }
+    }
+
+    fn visit_file(&mut self, path: &Path, size: u64) {
+        self.files += 1;
+        self.bytes += size;
         let ext = path
             .extension()
             .and_then(|ext| ext.to_str())
-            .unwrap_or("(none)")
+            .unwrap_or("")
             .to_ascii_lowercase();
-        let entry = by_ext.entry(ext).or_insert((0, 0));
-        entry.0 += 1;
-        entry.1 += metadata.len();
-        largest.push((metadata.len(), path.display().to_string()));
+        let category = folder_category(&ext);
+        let slot = &mut self.by_category[category.index()];
+        slot.0 += 1;
+        slot.1 += size;
+        let ext_entry = self.by_ext.entry(ext.clone()).or_insert((0, 0));
+        ext_entry.0 += 1;
+        ext_entry.1 += size;
+        self.largest.push((size, path.display().to_string()));
+        if is_text_extension(&ext) {
+            if size > FOLDER_MAX_TEXT_FILE_BYTES {
+                self.text_skipped_large += 1;
+            } else if let Ok(bytes) = std::fs::read(path) {
+                if bytes.contains(&0) {
+                    self.text_skipped_binary += 1;
+                } else {
+                    let (text, _) = decode_text_best_effort(&bytes);
+                    let (lines, words, chars) = text_metrics(&text);
+                    self.text_files += 1;
+                    self.text_lines += lines;
+                    self.text_words += words;
+                    self.text_chars += chars;
+                    let entry = self.text_by_ext.entry(ext).or_insert((0, 0, 0, 0));
+                    entry.0 += 1;
+                    entry.1 += lines;
+                    entry.2 += words;
+                    entry.3 += chars;
+                }
+            } else {
+                self.text_skipped_binary += 1;
+            }
+        }
+    }
+}
+
+fn folder_scan_tree(
+    root: &Path,
+    include_hidden: bool,
+    acc: &mut FolderScanAcc,
+) -> Result<(), String> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if dir == root => {
+                return Err(format!("read {}: {error}", dir.display()));
+            }
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !include_hidden && is_hidden_name(&name) {
+                continue;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                acc.symlinks += 1;
+                continue;
+            }
+            let path = entry.path();
+            if file_type.is_dir() {
+                acc.dirs += 1;
+                stack.push(path);
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            acc.visit_file(&path, metadata.len());
+        }
     }
     Ok(())
 }
 
-/// 只读分析文件夹（可选包含隐藏文件；扩展名数量与字节统计）。
+/// 只读分析文件夹：文件/目录/字节、扩展名、分类、文本指标与最大文件（对齐 qraft）。
 ///
 /// # Errors
 ///
@@ -611,72 +935,69 @@ pub fn folder_analyze_with(
     if !root.is_dir() {
         return Err(format!("not a directory: {}", root.display()));
     }
-    let (mut files, mut dirs, mut bytes) = (0_u64, 0_u64, 0_u64);
-    let mut by_ext: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-    let mut largest: Vec<(u64, String)> = Vec::new();
-    let entries = std::fs::read_dir(root).map_err(|e| format!("read {}: {e}", root.display()))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !include_hidden && is_hidden_name(&name) {
+    let mut acc = FolderScanAcc::new();
+    folder_scan_tree(root, include_hidden, &mut acc)?;
+    let mut out = format!(
+        "Root: {}\nFiles: {}\nDirectories: {}\nBytes: {}",
+        root.display(),
+        acc.files,
+        acc.dirs,
+        acc.bytes
+    );
+    if acc.symlinks > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(out, "\nSymlinks skipped: {}", acc.symlinks);
+    }
+    out.push_str("\nExtensions:\n");
+    let mut extensions: Vec<(String, (u64, u64))> = acc.by_ext.into_iter().collect();
+    extensions.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+    extensions.truncate(FOLDER_TOP_EXTENSIONS);
+    for (ext, (count, ext_bytes)) in extensions {
+        use std::fmt::Write as _;
+        let label = if ext.is_empty() { "(none)" } else { &ext };
+        let _ = writeln!(out, "  .{label}: {count} ({ext_bytes} bytes)");
+    }
+    out.push_str("Categories:\n");
+    for (index, (count, cat_bytes)) in acc.by_category.iter().enumerate() {
+        if *count == 0 {
             continue;
         }
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
-        if metadata.is_dir() {
-            dirs += 1;
-            let mut sub_files = 0;
-            let mut sub_dirs = 0;
-            let mut sub_bytes = 0;
-            let _ = folder_scan_walk(
-                &path,
-                include_hidden,
-                &mut sub_files,
-                &mut sub_dirs,
-                &mut sub_bytes,
-                &mut by_ext,
-                &mut largest,
-            );
-            files += sub_files;
-            dirs += sub_dirs;
-            bytes += sub_bytes;
-        } else {
-            files += 1;
-            bytes += metadata.len();
-            let ext = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("(none)")
-                .to_ascii_lowercase();
-            let entry = by_ext.entry(ext).or_insert((0, 0));
-            entry.0 += 1;
-            entry.1 += metadata.len();
-            largest.push((metadata.len(), path.display().to_string()));
-        }
-    }
-    // per-extension bytes 统计（轻量近似：按扩展名重新遍历已收集信息无法得到大小，改为汇总 largest 不足；
-    // 这里仅给出数量与原文件统计，保持输出兼容）。
-    let limit = if max_entries == 0 {
-        usize::MAX
-    } else {
-        max_entries
-    };
-    largest.sort_by_key(|item| std::cmp::Reverse(item.0));
-    largest.truncate(limit.min(10));
-    let mut out = format!(
-        "Root: {}\nFiles: {files}\nDirectories: {dirs}\nBytes: {bytes}\nExtensions:\n",
-        root.display()
-    );
-    for (ext, (count, ext_bytes)) in by_ext {
         use std::fmt::Write as _;
-        let _ = writeln!(out, "  .{ext}: {count} ({ext_bytes} bytes)");
+        let _ = writeln!(
+            out,
+            "  {}: {count} ({cat_bytes} bytes)",
+            FolderCategory::ALL[index].label()
+        );
     }
-    if !largest.is_empty() {
+    use std::fmt::Write as _;
+    let _ = writeln!(
+        out,
+        "Text metrics:\n  Files analyzed: {} (skipped large: {}, binary: {})\n  Lines: {}  Words: {}  Chars: {}",
+        acc.text_files,
+        acc.text_skipped_large,
+        acc.text_skipped_binary,
+        acc.text_lines,
+        acc.text_words,
+        acc.text_chars
+    );
+    let mut text_exts: Vec<(String, (u64, u64, u64, u64))> = acc.text_by_ext.into_iter().collect();
+    text_exts.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+    for (ext, (count, lines, words, chars)) in text_exts {
+        let _ = writeln!(
+            out,
+            "  .{ext}: {count} files, {lines} lines, {words} words, {chars} chars"
+        );
+    }
+    acc.largest.sort_by_key(|item| std::cmp::Reverse(item.0));
+    let limit = if max_entries == 0 {
+        20
+    } else {
+        max_entries.min(20)
+    };
+    acc.largest.truncate(limit);
+    if !acc.largest.is_empty() {
         out.push_str("Largest files:\n");
-        for (size, path) in largest {
-            use std::fmt::Write as _;
+        for (size, path) in acc.largest {
             let _ = writeln!(out, "  {size} bytes  {path}");
         }
     }
@@ -878,19 +1199,12 @@ pub fn file_inspect(path: &str) -> Result<String, String> {
         metadata.len()
     );
     if category == "Text" || category == "Binary" {
-        let text = String::from_utf8_lossy(&bytes);
-        let lines = text.lines().count();
-        let words = text.split_whitespace().count();
-        let chars = text.chars().count();
+        let (text, encoding) = decode_text_best_effort(&bytes);
+        let (lines, words, chars) = text_metrics(&text);
         use std::fmt::Write as _;
         let _ = writeln!(
             out,
-            "Encoding: {}\nLines: {lines}\nWords: {words}\nChars: {chars}\nPreview:",
-            if std::str::from_utf8(&bytes).is_ok() {
-                "UTF-8"
-            } else {
-                "lossy UTF-8"
-            }
+            "Encoding: {encoding}\nLines: {lines}\nWords: {words}\nChars: {chars}\nPreview:"
         );
         if category == "Text" {
             for line in text.lines().take(40) {
@@ -1053,6 +1367,33 @@ mod tests {
                 .any(|field| field == "DateTimeOriginal=2024:01:02 03:04:05")
         );
         tiff.clear();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_analyze_reports_categories_and_text_metrics() {
+        let dir = test_dir("folder-metrics");
+        std::fs::create_dir_all(dir.join("src")).expect("dir");
+        std::fs::write(dir.join("src").join("lib.rs"), "fn main() {}\n").expect("write");
+        std::fs::write(dir.join("note.md"), "你好世界 hello\n").expect("write");
+        std::fs::write(dir.join("pic.png"), b"\x89PNG\r\n\x1a\n").expect("write");
+        std::fs::write(dir.join("data.bin"), [0_u8, 1, 2]).expect("write");
+        let report = folder_analyze_with(dir.to_str().expect("path"), false, 10).expect("analyze");
+        assert!(report.contains("Files: 4"), "{report}");
+        assert!(report.contains("Directories: 1"), "{report}");
+        assert!(report.contains("Code: 1"), "{report}");
+        assert!(report.contains("Document: 1"), "{report}");
+        assert!(report.contains("Image: 1"), "{report}");
+        assert!(report.contains("Binary: 1"), "{report}");
+        assert!(report.contains("Files analyzed: 2"), "{report}");
+        assert!(
+            report.contains(".rs: 1 files, 1 lines, 3 words"),
+            "{report}"
+        );
+        assert!(
+            report.contains(".md: 1 files, 1 lines, 5 words, 10 chars"),
+            "{report}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

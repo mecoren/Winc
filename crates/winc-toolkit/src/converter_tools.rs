@@ -238,28 +238,37 @@ fn duplicate_line_key(line: &str, substring: Option<(usize, usize)>) -> String {
 }
 
 /// 重复检测表格（`value\tcount`，首次出现顺序，可选 substring 模式）。
+/// 子串模式下 value 为首个匹配行的原始整行文本（对齐 qraft），行模式即整行本身。
 #[must_use]
 pub fn duplicate_table(
     input: &str,
     substring: Option<(usize, usize)>,
     include_unique: bool,
 ) -> String {
-    let mut rows: Vec<(String, usize)> = Vec::new();
+    if input.is_empty() {
+        return String::new();
+    }
+    let mut rows: Vec<(String, String, usize)> = Vec::new();
     for line in input.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let key = duplicate_line_key(line, substring);
         if substring.is_some() && key.is_empty() {
             continue;
         }
-        if let Some(row) = rows.iter_mut().find(|(value, _)| *value == key) {
-            row.1 += 1;
+        if let Some(row) = rows.iter_mut().find(|(existing, _, _)| *existing == key) {
+            row.2 += 1;
         } else {
-            rows.push((key, 1));
+            let display = if substring.is_some() {
+                line.to_owned()
+            } else {
+                key.clone()
+            };
+            rows.push((key, display, 1));
         }
     }
     rows.into_iter()
-        .filter(|(_, count)| include_unique || *count > 1)
-        .map(|(value, count)| format!("{value}\t{count}"))
+        .filter(|(_, _, count)| include_unique || *count > 1)
+        .map(|(_, value, count)| format!("{value}\t{count}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1017,8 +1026,10 @@ mod tests {
         assert_eq!(duplicate_dedupe("a\nb\na", None, 2), "b");
         assert_eq!(
             duplicate_table("xa1\nxb1\nxc2", Some((2, 1)), true),
-            "1\t2\n2\t1"
+            "xa1\t2\nxc2\t1"
         );
+        assert_eq!(duplicate_table("", None, true), "");
+        assert_eq!(duplicate_table("", None, false), "");
     }
 
     #[test]
