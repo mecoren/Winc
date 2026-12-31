@@ -278,13 +278,189 @@ fn parse_field_named(
     Ok(values)
 }
 
+/// 月内日字段：普通值列表或 `L` / `L-n` / `nW` / `LW` 扩展语法。
+#[derive(Debug, Clone)]
+enum DayOfMonth {
+    /// 普通值集合。
+    Days(Vec<u32>),
+    /// 当月最后一天（`L`）。
+    Last,
+    /// 当月倒数第 `n` 天（`L-n`）。
+    LastOffset(u32),
+    /// 最接近 `n` 日的工作日（`nW`）。
+    NearestWeekday(u32),
+    /// 当月最后一个工作日（`LW`）。
+    LastWeekday,
+}
+
+impl DayOfMonth {
+    fn matches(&self, time: chrono::DateTime<FixedOffset>) -> bool {
+        let day = time.day();
+        match self {
+            Self::Days(values) => values.contains(&day),
+            Self::Last => day == days_in_month(time.year(), time.month()),
+            Self::LastOffset(offset) => {
+                days_in_month(time.year(), time.month()).saturating_sub(*offset) == day
+            }
+            Self::NearestWeekday(target) => {
+                let last = days_in_month(time.year(), time.month());
+                nearest_weekday(time.year(), time.month(), (*target).min(last)) == day
+            }
+            Self::LastWeekday => last_weekday(time.year(), time.month()) == day,
+        }
+    }
+}
+
+/// 星期字段：普通值列表或 `n#m`（第 m 个星期 n）/ `nL`（最后一个星期 n）。
+#[derive(Debug, Clone)]
+enum DayOfWeek {
+    /// 普通值集合（0 = 周日）。
+    Days(Vec<u32>),
+    /// 每月第 `nth` 个星期 `weekday`。
+    Nth { weekday: u32, nth: u32 },
+    /// 每月最后一个星期 `weekday`。
+    Last { weekday: u32 },
+}
+
+impl DayOfWeek {
+    fn matches(&self, time: chrono::DateTime<FixedOffset>) -> bool {
+        let weekday = time.weekday().num_days_from_sunday();
+        let day = time.day();
+        match self {
+            Self::Days(values) => values.contains(&weekday),
+            Self::Nth {
+                weekday: target,
+                nth,
+            } => weekday == *target && day.saturating_sub(1) / 7 + 1 == *nth,
+            Self::Last { weekday: target } => {
+                weekday == *target && day + 7 > days_in_month(time.year(), time.month())
+            }
+        }
+    }
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let (next_year, next_month) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    chrono::NaiveDate::from_ymd_opt(next_year, next_month, 1)
+        .and_then(|date| date.pred_opt())
+        .map_or(31, |date| date.day())
+}
+
+fn nearest_weekday(year: i32, month: u32, day: u32) -> u32 {
+    let weekday = chrono::NaiveDate::from_ymd_opt(year, month, day)
+        .map_or(1, |date| date.weekday().num_days_from_monday());
+    match weekday {
+        // 周六：优先前一天周五；1 日则顺延到周一 3 日。
+        5 if day == 1 => 3,
+        5 => day - 1,
+        // 周日：优先后一天周一；月末则回退到周五。
+        6 if day >= days_in_month(year, month) => day - 2,
+        6 => day + 1,
+        _ => day,
+    }
+}
+
+fn last_weekday(year: i32, month: u32) -> u32 {
+    let mut day = days_in_month(year, month);
+    while chrono::NaiveDate::from_ymd_opt(year, month, day)
+        .is_some_and(|date| date.weekday().num_days_from_monday() >= 5)
+    {
+        day = day.saturating_sub(1).max(1);
+    }
+    day
+}
+
+fn parse_weekday_token(token: &str) -> Result<u32, String> {
+    let lower = token.trim().to_ascii_lowercase();
+    if let Some(index) = DAY_NAMES.iter().position(|name| *name == lower) {
+        return Ok(index as u32);
+    }
+    let value = lower
+        .parse::<u32>()
+        .map_err(|_| format!("invalid cron weekday: {token}"))?;
+    if value > 7 {
+        return Err("cron weekday out of range 0..=7".into());
+    }
+    Ok(value % 7)
+}
+
+fn parse_day_of_month(field: &str) -> Result<DayOfMonth, String> {
+    let upper = field.trim().to_ascii_uppercase();
+    match upper.as_str() {
+        "L" => return Ok(DayOfMonth::Last),
+        "LW" => return Ok(DayOfMonth::LastWeekday),
+        _ => {}
+    }
+    if let Some(rest) = upper.strip_prefix("L-") {
+        let offset = rest
+            .parse::<u32>()
+            .map_err(|_| format!("invalid cron day offset: {field}"))?;
+        if offset == 0 || offset > 30 {
+            return Err("cron day offset out of range 1..=30".into());
+        }
+        return Ok(DayOfMonth::LastOffset(offset));
+    }
+    if let Some(rest) = upper.strip_suffix('W') {
+        let day = rest
+            .parse::<u32>()
+            .map_err(|_| format!("invalid cron weekday day: {field}"))?;
+        if !(1..=31).contains(&day) {
+            return Err("cron day out of range 1..=31".into());
+        }
+        return Ok(DayOfMonth::NearestWeekday(day));
+    }
+    if upper.contains('L') || upper.contains('W') {
+        return Err(format!("unsupported cron day expression: {field}"));
+    }
+    Ok(DayOfMonth::Days(parse_field_named(
+        field, 1, 31, None, None,
+    )?))
+}
+
+fn parse_day_of_week(field: &str) -> Result<DayOfWeek, String> {
+    let upper = field.trim().to_ascii_uppercase();
+    if let Some((day, nth)) = upper.split_once('#') {
+        let nth = nth
+            .parse::<u32>()
+            .map_err(|_| format!("invalid cron nth weekday: {field}"))?;
+        if !(1..=5).contains(&nth) {
+            return Err("cron nth weekday out of range 1..=5".into());
+        }
+        let weekday = parse_weekday_token(day)?;
+        return Ok(DayOfWeek::Nth { weekday, nth });
+    }
+    if upper.ends_with('L') && upper.len() > 1 {
+        let day = &upper[..upper.len() - 1];
+        if !day.is_empty() && !day.contains(',') && !day.contains('-') && !day.contains('/') {
+            let weekday = parse_weekday_token(day)?;
+            return Ok(DayOfWeek::Last { weekday });
+        }
+    }
+    if upper.contains('#') || upper.contains('L') {
+        return Err(format!("unsupported cron weekday expression: {field}"));
+    }
+    Ok(DayOfWeek::Days(parse_field_named(
+        field,
+        0,
+        7,
+        Some(&DAY_NAMES),
+        Some(7),
+    )?))
+}
+
 struct CronSchedule {
     seconds: Vec<u32>,
     minutes: Vec<u32>,
     hours: Vec<u32>,
-    days: Vec<u32>,
     months: Vec<u32>,
-    weekdays: Vec<u32>,
+    days: DayOfMonth,
+    weekdays: DayOfWeek,
+    day_wildcard: bool,
+    weekday_wildcard: bool,
 }
 
 const MONTH_NAMES: [&str; 12] = [
@@ -299,25 +475,37 @@ fn parse_cron_schedule(expr: &str) -> Result<CronSchedule, String> {
         6 => (fields[0], &fields[1..]),
         _ => return Err("cron expression must have 5 or 6 fields".into()),
     };
+    let day_wildcard = matches!(rest[2], "*" | "?");
+    let weekday_wildcard = matches!(rest[4], "*" | "?");
     Ok(CronSchedule {
         seconds: parse_field_named(seconds, 0, 59, None, None)?,
         minutes: parse_field_named(rest[0], 0, 59, None, None)?,
         hours: parse_field_named(rest[1], 0, 23, None, None)?,
-        days: parse_field_named(rest[2], 1, 31, None, None)?,
+        days: parse_day_of_month(rest[2])?,
         months: parse_field_named(rest[3], 1, 12, Some(&MONTH_NAMES), None)?,
-        weekdays: parse_field_named(rest[4], 0, 7, Some(&DAY_NAMES), Some(7))?,
+        weekdays: parse_day_of_week(rest[4])?,
+        day_wildcard,
+        weekday_wildcard,
     })
 }
 
 impl CronSchedule {
     fn matches(&self, time: chrono::DateTime<FixedOffset>) -> bool {
-        let weekday = time.weekday().num_days_from_sunday();
-        self.seconds.contains(&time.second())
-            && self.minutes.contains(&time.minute())
-            && self.hours.contains(&time.hour())
-            && self.days.contains(&time.day())
-            && self.months.contains(&time.month())
-            && self.weekdays.contains(&weekday)
+        if !self.seconds.contains(&time.second())
+            || !self.minutes.contains(&time.minute())
+            || !self.hours.contains(&time.hour())
+            || !self.months.contains(&time.month())
+        {
+            return false;
+        }
+        let day_match = self.days.matches(time);
+        let weekday_match = self.weekdays.matches(time);
+        match (self.day_wildcard, self.weekday_wildcard) {
+            (true, true) => true,
+            (true, false) => weekday_match,
+            (false, true) => day_match,
+            (false, false) => day_match || weekday_match,
+        }
     }
 }
 
@@ -571,6 +759,47 @@ mod tests {
                 .expect("sunday")
                 .contains("Every Sunday at 00:00")
         );
+    }
+
+    #[test]
+    fn cron_advanced_day_syntax_matches_l_w_and_hash() {
+        use chrono::TimeZone as _;
+        let tz = chrono::FixedOffset::east_opt(0).expect("utc");
+        let at = |year, month, day, hour, minute| {
+            tz.with_ymd_and_hms(year, month, day, hour, minute, 0)
+                .single()
+                .expect("valid datetime")
+        };
+        let schedule = parse_cron_schedule("0 0 L * *").expect("L");
+        assert!(schedule.matches(at(2026, 1, 31, 0, 0)));
+        assert!(!schedule.matches(at(2026, 1, 30, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 L-2 * *").expect("L-2");
+        assert!(schedule.matches(at(2026, 1, 29, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 LW * *").expect("LW");
+        assert!(schedule.matches(at(2026, 1, 30, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 15W * *").expect("15W");
+        assert!(schedule.matches(at(2026, 2, 16, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 1W * *").expect("1W");
+        assert!(schedule.matches(at(2026, 2, 2, 0, 0)));
+        assert!(schedule.matches(at(2026, 8, 3, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 * * 5#2").expect("5#2");
+        assert!(schedule.matches(at(2026, 1, 9, 0, 0)));
+        assert!(!schedule.matches(at(2026, 1, 2, 0, 0)));
+        let schedule = parse_cron_schedule("0 0 * * 5L").expect("5L");
+        assert!(schedule.matches(at(2026, 1, 30, 0, 0)));
+        assert!(!schedule.matches(at(2026, 1, 23, 0, 0)));
+
+        // DOM 与 DOW 同时限定时按标准 Cron 取并集（1 日或周一）。
+        let schedule = parse_cron_schedule("0 0 1 * mon").expect("or semantics");
+        assert!(schedule.matches(at(2026, 1, 1, 0, 0)));
+        assert!(schedule.matches(at(2026, 1, 5, 0, 0)));
+        assert!(!schedule.matches(at(2026, 1, 6, 0, 0)));
+
+        assert!(parse_cron_schedule("0 0 32W * *").is_err());
+        assert!(parse_cron_schedule("0 0 * * 5#6").is_err());
+        assert!(parse_cron_schedule("0 0 * * 8L").is_err());
+        let next = cron_schedule("0 0 L * *", 3, "UTC").expect("last day");
+        assert!(next.contains("Next:"), "{next}");
     }
 
     #[test]
