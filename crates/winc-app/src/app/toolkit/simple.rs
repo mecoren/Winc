@@ -212,6 +212,7 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "pdf_editor" => PDF_ACTIONS,
         "markdown_editor" => MARKDOWN_ACTIONS,
         "office_editor" => OFFICE_ACTIONS,
+        "regex_tester" => REGEX_ACTIONS,
         "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif" => {
             OPEN_IN_EDITOR_ACTIONS
         }
@@ -321,6 +322,24 @@ const OPEN_IN_EDITOR_ACTIONS: &[SimpleAction] = &[SimpleAction {
     },
     op: 0,
 }];
+
+/// Regex Lab 的右侧面板入口：快速参考与常用模板。
+const REGEX_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "快速参考",
+            en: "Quick reference",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "常用模板",
+            en: "Templates",
+        },
+        op: 1,
+    },
+];
 
 const OFFICE_ACTIONS: &[SimpleAction] = &[
     SimpleAction {
@@ -4310,6 +4329,23 @@ impl App {
         let Some(action) = actions(tool.id()).get(index) else {
             return;
         };
+        if tool.id() == "regex_tester" && action.op <= 1 {
+            let panel = if action.op == 0 {
+                RegexPanel::Reference
+            } else {
+                RegexPanel::Templates
+            };
+            self.toolkit.regex_panel = if self.toolkit.regex_panel == Some(panel) {
+                None
+            } else {
+                Some(panel)
+            };
+            self.toolkit.regex_panel_scroll = 0.0;
+            self.toolkit.regex_panel_rect = None;
+            self.toolkit.simple.action = None;
+            self.request_redraw();
+            return;
+        }
         if tool.id() == "cron_parser"
             && let Some(preset) = CRON_PRESETS.get(action.op)
         {
@@ -4492,6 +4528,81 @@ impl App {
         }
         self.toolkit.simple.action = Some(action.op);
         self.simple_run();
+    }
+
+    /// Regex Lab 面板：切换快速参考 / 常用模板页签。
+    pub(super) fn regex_panel_tab(&mut self, panel: RegexPanel) {
+        if self.toolkit.regex_panel == Some(panel) {
+            return;
+        }
+        self.toolkit.regex_panel = Some(panel);
+        self.toolkit.regex_panel_scroll = 0.0;
+        self.toolkit.regex_panel_rect = None;
+        self.toolkit.regex_panel_collapsed = [false; 9];
+        self.request_redraw();
+    }
+
+    /// Regex Lab 面板：展开或折叠一个分类。
+    pub(super) fn regex_panel_toggle_category(&mut self, index: usize) {
+        if let Some(collapsed) = self.toolkit.regex_panel_collapsed.get_mut(index) {
+            *collapsed = !*collapsed;
+            self.toolkit.regex_panel_scroll = 0.0;
+            self.toolkit.regex_panel_rect = None;
+            self.request_redraw();
+        }
+    }
+
+    /// Regex Lab 面板：选择快速参考 token 或应用模板。
+    pub(super) fn regex_panel_pick(&mut self, category: usize, item: usize) {
+        let Some(panel) = self.toolkit.regex_panel else {
+            return;
+        };
+        match panel {
+            RegexPanel::Reference => {
+                let Some(token) = winc_toolkit::regex_reference::QUICK_REFERENCE
+                    .get(category)
+                    .and_then(|category| category.tokens.get(item))
+                else {
+                    return;
+                };
+                let offset = token
+                    .cursor_offset
+                    .unwrap_or_else(|| token.syntax.chars().count());
+                let field = &mut self.toolkit.simple.fields[0];
+                let current = field.text().to_owned();
+                let selection = field.selection();
+                let (next, caret) = winc_toolkit::regex_reference::insert_token(
+                    &current,
+                    selection,
+                    token.syntax,
+                    offset,
+                );
+                field.set_text(&next);
+                field.set_caret(caret, false);
+                self.simple_auto_run();
+            }
+            RegexPanel::Templates => {
+                let Some(template) = winc_toolkit::regex_reference::TEMPLATES
+                    .get(category)
+                    .and_then(|category| category.templates.get(item))
+                else {
+                    return;
+                };
+                self.toolkit.simple.fields[0].set_text(template.pattern);
+                let toggles = winc_toolkit::regex_reference::template_toggles(template.flags);
+                self.toolkit.simple.toggles = [false; MAX_TOGGLES];
+                self.toolkit.simple.toggles[..toggles.len()].copy_from_slice(&toggles);
+                if !template.sample.is_empty()
+                    && let Some(input) = self.toolkit.generic.input
+                {
+                    self.doc_replace(input, template.sample);
+                }
+                self.toolkit.simple.action = None;
+                self.toolkit.simple_seen_revision = None;
+                self.simple_run();
+            }
+        }
+        self.request_redraw();
     }
 
     /// 切换通用工具的开关。

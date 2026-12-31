@@ -1982,3 +1982,71 @@ fn image_tool_save_as_copies_generated_result() {
     assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
     assert!(dir.path().join("in-converted.png").exists());
 }
+
+#[test]
+fn regex_tester_reference_and_templates_panel_insert_and_apply() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "regex_tester");
+    app.toolkit.simple.fields[0].set_text("ab");
+    app.toolkit.simple.fields[0].set_caret(1, false);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+
+    // 打开快速参考，点击 token 在光标处插入。
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit.regex_panel,
+        Some(crate::app::toolkit::RegexPanel::Reference)
+    );
+    assert!(has_hit(
+        &app,
+        ToolkitHit::RegexPanelTab(crate::app::toolkit::RegexPanel::Reference)
+    ));
+    assert!(has_hit(&app, ToolkitHit::RegexPanelPick(0, 0)));
+    press(&mut app, ToolkitHit::RegexPanelPick(0, 0));
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.fields[0].text(), "a^b");
+
+    // 分类折叠后条目隐藏，再展开恢复。
+    press(&mut app, ToolkitHit::RegexPanelCategory(0));
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::RegexPanelPick(0, 0)));
+    press(&mut app, ToolkitHit::RegexPanelCategory(0));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::RegexPanelPick(0, 0)));
+
+    // 切到模板页签并应用邮箱模板：写入 pattern、flags 开关与样例文本并执行。
+    press(
+        &mut app,
+        ToolkitHit::RegexPanelTab(crate::app::toolkit::RegexPanel::Templates),
+    );
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::RegexPanelPick(0, 1)));
+    press(&mut app, ToolkitHit::RegexPanelPick(0, 1));
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit.simple.fields[0].text(),
+        r"[\w.+-]+@[\w-]+\.[\w.]+"
+    );
+    assert!(app.toolkit.simple.toggles[0], "模板 i 标志写入开关");
+    let input = app.toolkit.generic.input.expect("输入文档");
+    assert!(text(&app, input).contains("alice@example.com"));
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("alice@example.com"), "{report}");
+
+    // 点击面板外区域或关闭按钮收起面板。
+    press(&mut app, ToolkitHit::RegexPanelClose);
+    paint(&mut app);
+    assert_eq!(app.toolkit.regex_panel, None);
+    app.toolkit.simple.fields[0].set_text("x");
+    app.toolkit.simple.action = None;
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert!(app.toolkit.regex_panel.is_some());
+    app.toolkit_click(ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(app.toolkit.regex_panel, None);
+}

@@ -31,6 +31,7 @@ pub mod pdf_form;
 pub mod pdf_overlay;
 pub mod prefs;
 pub mod regex_lab;
+pub mod regex_reference;
 pub mod security_tools;
 pub mod utility_tools;
 

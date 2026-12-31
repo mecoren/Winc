@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::app::Focus;
-use crate::app::toolkit::TOOL_HEADER_H;
 use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
     actions, config_h, extras, field_visible, option_visible, spec, toggle_visible,
 };
+use crate::app::toolkit::{RegexPanel, TOOL_HEADER_H};
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
 
@@ -309,4 +309,331 @@ fn draw_simple_button(
         clip,
     );
     app.hits.toolkit.push((rect, hit));
+}
+
+/// Regex Lab 右侧面板的宽度（逻辑像素）。
+const REGEX_PANEL_W: f32 = 360.0;
+/// 分类标题行高度。
+const REGEX_CATEGORY_H: f32 = 24.0;
+/// 条目行高度（两行文字：语法/表达式 + 说明）。
+const REGEX_ITEM_H: f32 = 34.0;
+
+/// 绘制 Regex Lab 的快速参考 / 常用模板面板。
+pub(super) fn draw_regex_panel(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(panel) = app.toolkit.regex_panel else {
+        return;
+    };
+    let l = app.layout;
+    let window = l.window;
+    let config = config_h(
+        "regex_tester",
+        &app.toolkit.simple.choices,
+        &app.toolkit.simple.toggles,
+    );
+    let top = l.top_bar.y + config + TOOL_HEADER_H + 4.0;
+    let width = REGEX_PANEL_W.min((window.w - 16.0).max(240.0));
+    let x = (window.right() - width - 8.0).max(window.x + 8.0);
+    let height = (l.status.y - top - 8.0).max(160.0);
+    let rect = Rect::new(x, top, width, height);
+    let clip = window;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let english = winc_i18n::locale() == Locale::EnUs;
+
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, clip);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, clip);
+
+    // 顶部页签：快速参考 / 常用模板，右侧关闭按钮。
+    let tabs = [
+        (RegexPanel::Reference, t!("tools-regex-reference")),
+        (RegexPanel::Templates, t!("tools-regex-templates")),
+    ];
+    let mut tab_x = rect.x + 8.0;
+    for (kind, label) in tabs {
+        let tab_w = frame.measure(Font::ui(app.fonts.ui_small), label) + 20.0;
+        let tab = Rect::new(tab_x, rect.y + 4.0, tab_w, 26.0);
+        let selected = kind == panel;
+        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::RegexPanelTab(kind));
+        if selected {
+            frame.rect_clipped(
+                Rect::new(tab.x + 8.0, tab.bottom() - 2.0, tab.w - 16.0, 2.0),
+                1.0,
+                p.accent,
+                clip,
+            );
+        }
+        ui_text_small(
+            frame,
+            app,
+            tab.x + 10.0,
+            tab,
+            label,
+            if selected || hovered {
+                p.text
+            } else {
+                p.text_muted
+            },
+            clip,
+        );
+        app.hits
+            .toolkit_overlay
+            .push((tab, ToolkitHit::RegexPanelTab(kind)));
+        tab_x += tab_w + 4.0;
+    }
+    let close_rect = Rect::new(rect.right() - 30.0, rect.y + 6.0, 22.0, 22.0);
+    {
+        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::RegexPanelClose);
+        if hovered {
+            frame.rect_clipped(close_rect, RADIUS_ROW, p.hover, clip);
+        }
+        icons::close(
+            frame,
+            center(close_rect),
+            5.5,
+            if hovered { p.text } else { p.text_muted },
+            clip,
+        );
+        app.hits
+            .toolkit_overlay
+            .push((close_rect, ToolkitHit::RegexPanelClose));
+    }
+    frame.rect(
+        Rect::new(rect.x + 8.0, rect.y + 34.0, rect.w - 16.0, 1.0),
+        p.border,
+    );
+
+    let list_top = rect.y + 38.0;
+    let list_h = (rect.bottom() - list_top).max(0.0);
+    let list_clip = Rect::new(rect.x, list_top, rect.w, list_h);
+    let collapsed = app.toolkit.regex_panel_collapsed;
+    let total = regex_panel_content_height(panel, &collapsed);
+    let max_scroll = (total - list_h).max(0.0);
+    app.toolkit.regex_panel_max_scroll = max_scroll;
+    let scroll = app.toolkit.regex_panel_scroll.clamp(0.0, max_scroll);
+    app.toolkit.regex_panel_scroll = scroll;
+    app.toolkit.regex_panel_rect = Some(rect);
+
+    let mut y = list_top + 4.0 - scroll;
+    match panel {
+        RegexPanel::Reference => {
+            for (category_index, category) in winc_toolkit::regex_reference::QUICK_REFERENCE
+                .iter()
+                .enumerate()
+            {
+                let is_collapsed = collapsed.get(category_index).copied().unwrap_or(false);
+                draw_regex_category(
+                    app,
+                    frame,
+                    rect,
+                    &mut y,
+                    list_clip,
+                    p,
+                    category.zh,
+                    category.en,
+                    english,
+                    is_collapsed,
+                    category_index,
+                );
+                if is_collapsed {
+                    continue;
+                }
+                for (item_index, token) in category.tokens.iter().enumerate() {
+                    let row = Rect::new(rect.x + 6.0, y, rect.w - 12.0, REGEX_ITEM_H - 2.0);
+                    if row.bottom() > list_top && row.y < rect.bottom() {
+                        let hit = ToolkitHit::RegexPanelPick(category_index, item_index);
+                        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+                        if hovered {
+                            frame.rect_clipped(row, RADIUS_ROW, p.hover, list_clip);
+                        }
+                        let syntax =
+                            ellipsize(frame, token.syntax, app.fonts.ui_small, row.w - 16.0);
+                        ui_text_small(
+                            frame,
+                            app,
+                            row.x + 8.0,
+                            Rect::new(row.x + 8.0, row.y, row.w - 16.0, 16.0),
+                            &syntax,
+                            if hovered { p.text } else { p.text_muted },
+                            list_clip,
+                        );
+                        let desc = ellipsize(
+                            frame,
+                            if english { token.en } else { token.zh },
+                            app.fonts.ui_small,
+                            row.w - 16.0,
+                        );
+                        ui_text_small(
+                            frame,
+                            app,
+                            row.x + 8.0,
+                            Rect::new(row.x + 8.0, row.y + 15.0, row.w - 16.0, 16.0),
+                            &desc,
+                            p.text_dim,
+                            list_clip,
+                        );
+                        let hit_rect = row.intersect(list_clip);
+                        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                            app.hits.toolkit_overlay.push((hit_rect, hit));
+                        }
+                    }
+                    y += REGEX_ITEM_H;
+                }
+            }
+        }
+        RegexPanel::Templates => {
+            for (category_index, category) in
+                winc_toolkit::regex_reference::TEMPLATES.iter().enumerate()
+            {
+                let is_collapsed = collapsed.get(category_index).copied().unwrap_or(false);
+                draw_regex_category(
+                    app,
+                    frame,
+                    rect,
+                    &mut y,
+                    list_clip,
+                    p,
+                    category.zh,
+                    category.en,
+                    english,
+                    is_collapsed,
+                    category_index,
+                );
+                if is_collapsed {
+                    continue;
+                }
+                for (item_index, template) in category.templates.iter().enumerate() {
+                    let row = Rect::new(rect.x + 6.0, y, rect.w - 12.0, REGEX_ITEM_H - 2.0);
+                    if row.bottom() > list_top && row.y < rect.bottom() {
+                        let hit = ToolkitHit::RegexPanelPick(category_index, item_index);
+                        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+                        if hovered {
+                            frame.rect_clipped(row, RADIUS_ROW, p.hover, list_clip);
+                        }
+                        let header = format!("/{}/{}", template.pattern, template.flags);
+                        let header = ellipsize(frame, &header, app.fonts.ui_small, row.w - 16.0);
+                        ui_text_small(
+                            frame,
+                            app,
+                            row.x + 8.0,
+                            Rect::new(row.x + 8.0, row.y, row.w - 16.0, 16.0),
+                            &header,
+                            if hovered { p.text } else { p.text_muted },
+                            list_clip,
+                        );
+                        let desc = ellipsize(
+                            frame,
+                            if english { template.en } else { template.zh },
+                            app.fonts.ui_small,
+                            row.w - 16.0,
+                        );
+                        ui_text_small(
+                            frame,
+                            app,
+                            row.x + 8.0,
+                            Rect::new(row.x + 8.0, row.y + 15.0, row.w - 16.0, 16.0),
+                            &desc,
+                            p.text_dim,
+                            list_clip,
+                        );
+                        let hit_rect = row.intersect(list_clip);
+                        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                            app.hits.toolkit_overlay.push((hit_rect, hit));
+                        }
+                    }
+                    y += REGEX_ITEM_H;
+                }
+            }
+        }
+    }
+
+    // 空白区域拦截点击，避免落到下方的编辑器。
+    app.hits
+        .toolkit_overlay
+        .push((window, ToolkitHit::RegexPanelBlock));
+}
+
+/// 绘制 Regex Lab 面板的分类标题，返回后 `y` 前进一行。
+#[allow(clippy::too_many_arguments)]
+fn draw_regex_category(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    panel: Rect,
+    y: &mut f32,
+    list_clip: Rect,
+    p: &winc_theme::Palette,
+    zh: &str,
+    en: &str,
+    english: bool,
+    collapsed: bool,
+    index: usize,
+) {
+    let row = Rect::new(panel.x + 6.0, *y, panel.w - 12.0, REGEX_CATEGORY_H - 2.0);
+    if row.bottom() > list_clip.y && row.y < list_clip.bottom() {
+        let hit = ToolkitHit::RegexPanelCategory(index);
+        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+        if hovered {
+            frame.rect_clipped(row, RADIUS_ROW, p.hover, list_clip);
+        }
+        let direction = if collapsed {
+            icons::Direction::Right
+        } else {
+            icons::Direction::Down
+        };
+        icons::chevron(
+            frame,
+            (row.x + 10.0, row.y + row.h / 2.0),
+            5.0,
+            direction,
+            p.text_muted,
+            list_clip,
+        );
+        let label = ellipsize(
+            frame,
+            if english { en } else { zh },
+            app.fonts.ui_small,
+            row.w - 28.0,
+        );
+        ui_text_small(
+            frame,
+            app,
+            row.x + 22.0,
+            row,
+            &label,
+            p.text_muted,
+            list_clip,
+        );
+        let hit_rect = row.intersect(list_clip);
+        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+            app.hits.toolkit_overlay.push((hit_rect, hit));
+        }
+    }
+    *y += REGEX_CATEGORY_H;
+}
+
+/// 面板内容总高度（用于滚动上限）。
+fn regex_panel_content_height(panel: RegexPanel, collapsed: &[bool; 9]) -> f32 {
+    let mut height = 8.0;
+    match panel {
+        RegexPanel::Reference => {
+            for (index, category) in winc_toolkit::regex_reference::QUICK_REFERENCE
+                .iter()
+                .enumerate()
+            {
+                height += REGEX_CATEGORY_H;
+                if !collapsed.get(index).copied().unwrap_or(false) {
+                    height += category.tokens.len() as f32 * REGEX_ITEM_H;
+                }
+            }
+        }
+        RegexPanel::Templates => {
+            for (index, category) in winc_toolkit::regex_reference::TEMPLATES.iter().enumerate() {
+                height += REGEX_CATEGORY_H;
+                if !collapsed.get(index).copied().unwrap_or(false) {
+                    height += category.templates.len() as f32 * REGEX_ITEM_H;
+                }
+            }
+        }
+    }
+    height
 }

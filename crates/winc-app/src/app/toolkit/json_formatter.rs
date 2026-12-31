@@ -806,6 +806,19 @@ impl App {
         y: f32,
         delta: MouseScrollDelta,
     ) -> bool {
+        if self.toolkit.regex_panel.is_some()
+            && self
+                .toolkit
+                .regex_panel_rect
+                .is_some_and(|rect| rect.contains(x, y))
+        {
+            let (_, dy) = self.wheel_distance(delta, false);
+            let max = self.toolkit.regex_panel_max_scroll.max(0.0);
+            self.toolkit.regex_panel_scroll =
+                (self.toolkit.regex_panel_scroll - dy).clamp(0.0, max);
+            self.request_redraw();
+            return true;
+        }
         // 「更多」菜单打开且指针在菜单上：滚动菜单。
         if self.toolkit.json_menu.is_some()
             && self

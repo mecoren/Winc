@@ -93,6 +93,15 @@ pub(crate) enum JsonView {
     JsonPath,
 }
 
+/// Regex Lab 右侧面板的类型：快速参考或常用模板。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RegexPanel {
+    /// 快速参考：按分类列出 token，点击插入 pattern。
+    Reference,
+    /// 常用模板：按分类列出模板，点击应用 pattern / flags / 样例。
+    Templates,
+}
+
 /// 「发送到」菜单的目标工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendTarget {
@@ -204,6 +213,16 @@ pub(crate) enum ToolkitHit {
     Base64MediaToggle,
     /// 通用工具页的按钮动作（文本处理等）。
     SimpleAction(usize),
+    /// Regex Lab 右侧面板：切换页签（快速参考 / 常用模板）。
+    RegexPanelTab(RegexPanel),
+    /// Regex Lab 快速参考 / 模板面板：展开或折叠分类。
+    RegexPanelCategory(usize),
+    /// Regex Lab 快速参考 / 模板面板：选择分类下的一条。
+    RegexPanelPick(usize, usize),
+    /// Regex Lab 右侧面板：关闭。
+    RegexPanelClose,
+    /// Regex Lab 右侧面板空白区域：遮挡下方内容，不触发动作。
+    RegexPanelBlock,
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -513,6 +532,16 @@ pub(crate) struct ToolkitState {
     pub send_open: bool,
     /// 「发送到」菜单锚点（触发按钮的矩形）。
     pub send_anchor: Option<Rect>,
+    /// Regex Lab 右侧面板（快速参考 / 常用模板）；`None` 时收起。
+    pub regex_panel: Option<RegexPanel>,
+    /// Regex Lab 面板中各分类的折叠状态。
+    pub regex_panel_collapsed: [bool; 9],
+    /// Regex Lab 面板的滚动位置（逻辑像素）。
+    pub regex_panel_scroll: f32,
+    /// Regex Lab 面板的最大滚动量（绘制时更新）。
+    pub regex_panel_max_scroll: f32,
+    /// Regex Lab 面板的矩形（绘制时更新，滚轮命中用）。
+    pub regex_panel_rect: Option<Rect>,
     /// 文本比较打开文件的目标侧：`true` 为文本 B。
     pub compare_open_side: Option<bool>,
     /// Base64 的转换方向。
@@ -977,6 +1006,19 @@ impl App {
         {
             self.toolkit.send_open = false;
         }
+        if self.toolkit.regex_panel.is_some()
+            && !matches!(
+                hit,
+                ToolkitHit::RegexPanelTab(_)
+                    | ToolkitHit::RegexPanelCategory(_)
+                    | ToolkitHit::RegexPanelPick(..)
+                    | ToolkitHit::RegexPanelClose
+                    | ToolkitHit::RegexPanelBlock
+                    | ToolkitHit::SimpleAction(_)
+            )
+        {
+            self.toolkit.regex_panel = None;
+        }
         match hit {
             ToolkitHit::MenuOpenWindow => {
                 if let Some(menu) = self.toolkit.menu.take() {
@@ -1080,6 +1122,13 @@ impl App {
             ToolkitHit::Base64MediaOpen => self.toolkit_base64_open_media(),
             ToolkitHit::Base64MediaToggle => self.toolkit_base64_toggle_media(),
             ToolkitHit::SimpleAction(index) => self.simple_action(index),
+            ToolkitHit::RegexPanelTab(panel) => self.regex_panel_tab(panel),
+            ToolkitHit::RegexPanelCategory(index) => self.regex_panel_toggle_category(index),
+            ToolkitHit::RegexPanelPick(category, item) => self.regex_panel_pick(category, item),
+            ToolkitHit::RegexPanelClose => {
+                self.toolkit.regex_panel = None;
+            }
+            ToolkitHit::RegexPanelBlock => {}
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1289,6 +1338,9 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
+        self.toolkit.regex_panel = None;
+        self.toolkit.regex_panel_scroll = 0.0;
+        self.toolkit.regex_panel_rect = None;
         self.toolkit.json_view = JsonView::Text;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
@@ -1494,6 +1546,9 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
+        self.toolkit.regex_panel = None;
+        self.toolkit.regex_panel_scroll = 0.0;
+        self.toolkit.regex_panel_rect = None;
         if self.focus == Focus::Toolkit {
             self.set_focus(Focus::Editor);
         }
