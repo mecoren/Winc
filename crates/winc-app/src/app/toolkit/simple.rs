@@ -102,6 +102,10 @@ pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_
             2 => choices[1] == 3,
             _ => true,
         },
+        "qrcode_tool" => match index {
+            1 | 2 => choices[0] == 0,
+            _ => true,
+        },
         _ => true,
     }
 }
@@ -722,6 +726,20 @@ const VIDEO: SimpleSpec = SimpleSpec {
             label: Localized {
                 zh: "FPS (可选)",
                 en: "FPS (optional)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "开始 (秒)",
+                en: "Start (s)",
+            },
+            default: "0",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "结束 (秒，可选)",
+                en: "End (s, optional)",
             },
             default: "",
         },
@@ -2225,19 +2243,71 @@ const COLOR: SimpleSpec = SimpleSpec {
 };
 
 const QRCODE: SimpleSpec = SimpleSpec {
-    options: &[SimpleOption {
-        labels: &[
-            Localized {
-                zh: "生成",
-                en: "Generate",
-            },
-            Localized {
-                zh: "扫描",
-                en: "Scan",
-            },
-        ],
-        default: 1,
-    }],
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "生成",
+                    en: "Generate",
+                },
+                Localized {
+                    zh: "扫描",
+                    en: "Scan",
+                },
+            ],
+            default: 1,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "L 级 (7%)",
+                    en: "Level L (7%)",
+                },
+                Localized {
+                    zh: "M 级 (15%)",
+                    en: "Level M (15%)",
+                },
+                Localized {
+                    zh: "Q 级 (25%)",
+                    en: "Level Q (25%)",
+                },
+                Localized {
+                    zh: "H 级 (30%)",
+                    en: "Level H (30%)",
+                },
+            ],
+            default: 1,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "4 像素",
+                    en: "4 px",
+                },
+                Localized {
+                    zh: "6 像素",
+                    en: "6 px",
+                },
+                Localized {
+                    zh: "8 像素",
+                    en: "8 px",
+                },
+                Localized {
+                    zh: "10 像素",
+                    en: "10 px",
+                },
+                Localized {
+                    zh: "12 像素",
+                    en: "12 px",
+                },
+                Localized {
+                    zh: "16 像素",
+                    en: "16 px",
+                },
+            ],
+            default: 2,
+        },
+    ],
     fields: &[SimpleField {
         label: Localized {
             zh: "二维码图片路径",
@@ -2789,7 +2859,10 @@ pub(crate) fn run(
             if choices[0] == 1 {
                 winc_toolkit::utility_tools::qrcode_scan(&fields[0])
             } else {
-                winc_toolkit::utility_tools::qrcode_svg(input)
+                const SCALES: [u32; 6] = [4, 6, 8, 10, 12, 16];
+                let ec = winc_toolkit::utility_tools::QrEcLevel::from_index(choices[1]);
+                let scale = SCALES[choices[2].min(SCALES.len() - 1)];
+                winc_toolkit::utility_tools::qrcode_svg_with(input, ec, scale)
             }
         }
         "cron_parser" => {
@@ -2874,7 +2947,21 @@ pub(crate) fn run(
         "video_to_gif" => {
             let width = fields[1].trim().parse::<u32>().ok();
             let fps = fields[2].trim().parse::<u32>().ok();
-            winc_toolkit::extra_tools::video_to_gif_with(&fields[0], width, fps)
+            let parse_seconds = |value: &str, name: &str| -> Result<Option<f64>, String> {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    return Ok(None);
+                }
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                    .map(Some)
+                    .ok_or_else(|| format!("{name} must be a non-negative number of seconds"))
+            };
+            let start = parse_seconds(&fields[3], "start time")?;
+            let end = parse_seconds(&fields[4], "end time")?;
+            winc_toolkit::extra_tools::video_to_gif_range(&fields[0], width, fps, start, end)
         }
         "xml_xsd_tester" => {
             #[allow(

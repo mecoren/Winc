@@ -1386,3 +1386,66 @@ fn xml_xsd_tester_validates_with_line_numbers_and_limits() {
     let report = text(&app, output);
     assert!(report.contains("XML format error at L1:C"), "{report}");
 }
+
+#[test]
+fn qrcode_generate_options_control_ec_and_scale_visibility() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleOption(1, 0)),
+        "扫描模式隐藏纠错等级"
+    );
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(1, 0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(2, 2)));
+    assert_eq!(app.toolkit.simple.choices[1], 1, "默认 M 级");
+    assert_eq!(app.toolkit.simple.choices[2], 2, "默认 8px 模块");
+    press(&mut app, ToolkitHit::SimpleOption(1, 3));
+    press(&mut app, ToolkitHit::SimpleOption(2, 0));
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("ec h scale 4".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    let output = app.toolkit.generic.output.expect("二维码输出");
+    assert!(text(&app, output).contains("<svg"));
+
+    let path = dir.path().join("qr-h.png");
+    app.toolkit_file_saved(&path);
+    let bytes = std::fs::read(&path).expect("读取 PNG");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+    let decoded =
+        winc_toolkit::utility_tools::qrcode_scan(path.to_str().expect("路径")).expect("扫描 PNG");
+    assert_eq!(decoded, "ec h scale 4");
+
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleOption(1, 0)));
+    assert!(!has_hit(&app, ToolkitHit::SimpleOption(2, 2)));
+}
+
+#[test]
+fn video_to_gif_exposes_range_fields_and_validates_bounds() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "video_to_gif");
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleField(3)),
+        "开始时间字段可见"
+    );
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleField(4)),
+        "结束时间字段可见"
+    );
+    app.toolkit.simple.fields[0].set_text("missing.gif");
+    app.toolkit.simple.fields[3].set_text("2");
+    app.toolkit.simple.fields[4].set_text("1");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("end time must be greater than start time"));
+}

@@ -499,18 +499,45 @@ fn xml_error_line(error: &xsd_schema::validation::ValidationError, xml: &str) ->
     Some(xml[..offset].matches('\n').count() + 1)
 }
 
-/// 动画 GIF 重采样（对齐 qraft 选项：宽度、FPS 抽帧；真实视频容器仍给出本地提示）。
+/// 动画 GIF 重采样（对齐 qraft 选项：宽度、FPS 抽帧、片段起止范围；真实视频容器仍给出本地提示）。
 ///
 /// # Errors
 ///
-/// 文件无法读取、不是 GIF 或编码失败时返回错误。
+/// 文件无法读取、不是 GIF、范围非法或编码失败时返回错误。
 pub fn video_to_gif_with(
     path: &str,
     width: Option<u32>,
     fps: Option<u32>,
 ) -> Result<String, String> {
+    video_to_gif_range(path, width, fps, None, None)
+}
+
+/// 动画 GIF 重采样并裁剪片段范围（秒，含起点不含终点）；真实视频仍给出本地提示。
+///
+/// # Errors
+///
+/// 文件无法读取、不是 GIF、范围非法或编码失败时返回错误。
+pub fn video_to_gif_range(
+    path: &str,
+    width: Option<u32>,
+    fps: Option<u32>,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+) -> Result<String, String> {
     use image::AnimationDecoder;
     use image::codecs::gif::{GifDecoder, GifEncoder};
+    let start_ms = start_sec
+        .filter(|value| value.is_finite())
+        .map(|value| (value.max(0.0) * 1000.0).round() as u64)
+        .unwrap_or(0);
+    let end_ms = end_sec
+        .filter(|value| value.is_finite())
+        .map(|value| (value.max(0.0) * 1000.0).round() as u64);
+    if let Some(end_ms) = end_ms
+        && end_ms <= start_ms
+    {
+        return Err("end time must be greater than start time".into());
+    }
     let source = Path::new(path.trim());
     let file = std::fs::File::open(source).map_err(|e| format!("open: {e}"))?;
     let decoder = GifDecoder::new(std::io::BufReader::new(file)).map_err(|_| {
@@ -537,14 +564,24 @@ pub fn video_to_gif_with(
     for frame in frames {
         let (num, den) = frame.delay().numer_denom_ms();
         let delay_ms = u64::from(num.max(10)) / u64::from(den.max(1));
-        if min_interval > 0 && elapsed_ms + delay_ms < next_sample {
-            elapsed_ms += delay_ms;
+        let frame_start = elapsed_ms;
+        let frame_end = frame_start + delay_ms;
+        elapsed_ms = frame_end;
+        if let Some(end_ms) = end_ms
+            && frame_start >= end_ms
+        {
+            break;
+        }
+        // 完全落在起点之前（不越过起点帧）的帧跳过。
+        if frame_end <= start_ms {
+            continue;
+        }
+        if min_interval > 0 && frame_start < next_sample {
             continue;
         }
         if min_interval > 0 {
-            next_sample = elapsed_ms + min_interval;
+            next_sample = frame_start + min_interval;
         }
-        elapsed_ms += delay_ms;
         let mut image = image::DynamicImage::ImageRgba8(frame.into_buffer());
         if let Some(width) = width {
             let height = (u64::from(image.height()) * u64::from(width)
@@ -559,11 +596,27 @@ pub fn video_to_gif_with(
             .map_err(|e| format!("encode: {e}"))?;
         count += 1;
     }
-    Ok(format!(
+    if count == 0 {
+        return Err("no frames in selected range".into());
+    }
+    let mut report = format!(
         "Saved: {}\nFrames: {count}\nFPS: {}",
         dest.display(),
         fps.unwrap_or(0)
-    ))
+    );
+    if start_sec.is_some() || end_sec.is_some() {
+        use std::fmt::Write as _;
+        let _ = write!(
+            report,
+            "\nRange: {:.1}s - {}",
+            start_ms as f64 / 1000.0,
+            end_ms.map_or_else(
+                || "end".to_owned(),
+                |ms| format!("{:.1}s", ms as f64 / 1000.0)
+            )
+        );
+    }
+    Ok(report)
 }
 
 /// 将动画 GIF 重新采样为 GIF（兼容旧入口）。
@@ -830,6 +883,44 @@ mod tests {
 
         let simulated = color_blindness(path, 0).expect("simulate");
         assert!(simulated.contains("Preset: 0"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn video_to_gif_trims_range_and_validates_seconds() {
+        use image::codecs::gif::GifEncoder;
+        let dir = std::env::temp_dir().join(format!("winc-gif-range-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("in.gif");
+        let mut encoder = GifEncoder::new(std::io::BufWriter::new(
+            std::fs::File::create(&source).expect("create"),
+        ));
+        for color in [
+            [255_u8, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+        ] {
+            let image = image::RgbaImage::from_pixel(4, 2, image::Rgba(color));
+            let frame =
+                image::Frame::from_parts(image, 0, 0, image::Delay::from_numer_denom_ms(100, 1));
+            encoder.encode_frame(frame).expect("frame");
+        }
+        drop(encoder);
+        let path = source.to_str().expect("path");
+        let report =
+            video_to_gif_range(path, Some(2), None, Some(0.1), Some(0.25)).expect("trimmed gif");
+        assert!(report.contains("Frames: 2"), "{report}");
+        assert!(
+            report.contains("Range: 0.1s - 0.2s") || report.contains("Range: 0.1s - 0.3s"),
+            "{report}"
+        );
+        let err =
+            video_to_gif_range(path, None, None, Some(1.0), Some(1.0)).expect_err("invalid range");
+        assert!(err.contains("end time"), "{err}");
+        let err = video_to_gif_range(path, None, None, Some(10.0), Some(11.0))
+            .expect_err("no frames in range");
+        assert!(err.contains("no frames in selected range"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -165,7 +165,10 @@ impl App {
                     .input
                     .and_then(|id| self.doc_text(id))
                     .unwrap_or_default();
-                winc_toolkit::utility_tools::qrcode_png(&input, 1024).and_then(|bytes| {
+                let ec = winc_toolkit::utility_tools::QrEcLevel::from_index(
+                    self.toolkit.simple.choices[1],
+                );
+                winc_toolkit::utility_tools::qrcode_png_with(&input, ec, 1024).and_then(|bytes| {
                     winc_config::files::write_private(path, &bytes)
                         .map_err(|error| format!("write image: {error}"))
                 })

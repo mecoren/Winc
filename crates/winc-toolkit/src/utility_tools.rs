@@ -2,29 +2,84 @@
 
 use chrono::{Datelike, FixedOffset, Local, Timelike, Utc};
 
-/// 把文本编码为 SVG 二维码。
+/// 二维码纠错等级，与 qraft 的 L/M/Q/H 选项一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QrEcLevel {
+    /// 7% 容错。
+    L,
+    /// 15% 容错。
+    M,
+    /// 25% 容错。
+    Q,
+    /// 30% 容错。
+    H,
+}
+
+impl QrEcLevel {
+    /// 按下拉下标（0..=3）取纠错等级，越界回退到 M。
+    #[must_use]
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::L,
+            2 => Self::Q,
+            3 => Self::H,
+            _ => Self::M,
+        }
+    }
+
+    const fn to_qrcode(self) -> qrcode::EcLevel {
+        match self {
+            Self::L => qrcode::EcLevel::L,
+            Self::M => qrcode::EcLevel::M,
+            Self::Q => qrcode::EcLevel::Q,
+            Self::H => qrcode::EcLevel::H,
+        }
+    }
+}
+
+/// 把文本编码为 SVG 二维码（默认 M 级、模块尺寸 8）。
 ///
 /// # Errors
 ///
 /// 文本过长或二维码生成失败时返回错误。
 pub fn qrcode_svg(input: &str) -> Result<String, String> {
+    qrcode_svg_with(input, QrEcLevel::M, 8)
+}
+
+/// 把文本编码为 SVG 二维码，支持纠错等级与模块尺寸（4..=16）。
+///
+/// # Errors
+///
+/// 文本过长或二维码生成失败时返回错误。
+pub fn qrcode_svg_with(input: &str, ec: QrEcLevel, scale: u32) -> Result<String, String> {
     if input.is_empty() {
         return Err("input is empty".into());
     }
-    let code = qrcode::QrCode::new(input.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
+    let scale = scale.clamp(4, 16);
+    let code = qrcode::QrCode::with_error_correction_level(input.as_bytes(), ec.to_qrcode())
+        .map_err(|e| format!("qr encode: {e}"))?;
     Ok(code
         .render::<qrcode::render::svg::Color>()
-        .min_dimensions(200, 200)
+        .module_dimensions(scale, scale)
         .quiet_zone(true)
         .build())
 }
 
-/// 把文本编码为 PNG 二维码（`size` 最小边长，默认 1024）。
+/// 把文本编码为 PNG 二维码（`size` 最小边长，默认 1024；默认 M 级）。
 ///
 /// # Errors
 ///
 /// 文本过长、尺寸非法或 PNG 编码失败时返回错误。
 pub fn qrcode_png(input: &str, size: u32) -> Result<Vec<u8>, String> {
+    qrcode_png_with(input, QrEcLevel::M, size)
+}
+
+/// 把文本编码为 PNG 二维码，支持纠错等级与目标边长。
+///
+/// # Errors
+///
+/// 文本过长、尺寸非法或 PNG 编码失败时返回错误。
+pub fn qrcode_png_with(input: &str, ec: QrEcLevel, size: u32) -> Result<Vec<u8>, String> {
     if input.is_empty() {
         return Err("input is empty".into());
     }
@@ -33,7 +88,8 @@ pub fn qrcode_png(input: &str, size: u32) -> Result<Vec<u8>, String> {
     } else {
         size.clamp(64, 4096)
     };
-    let code = qrcode::QrCode::new(input.as_bytes()).map_err(|e| format!("qr encode: {e}"))?;
+    let code = qrcode::QrCode::with_error_correction_level(input.as_bytes(), ec.to_qrcode())
+        .map_err(|e| format!("qr encode: {e}"))?;
     let image = code
         .render::<image::Luma<u8>>()
         .min_dimensions(size, size)
@@ -403,6 +459,37 @@ pub fn cron_schedule(expr: &str, count: usize, timezone: &str) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qrcode_supports_error_correction_levels_and_scale() {
+        let width = |svg: &str| {
+            svg.split("width=\"")
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let small = qrcode_svg_with("hello", QrEcLevel::L, 4).expect("small");
+        let large = qrcode_svg_with("hello", QrEcLevel::L, 12).expect("large");
+        assert_ne!(width(&small), width(&large), "{small} vs {large}");
+
+        // 高纠错级别容量更小：1500 字节在 L 级可编码，在 H 级超限。
+        let long = "a".repeat(1500);
+        assert!(qrcode_svg_with(&long, QrEcLevel::L, 4).is_ok());
+        assert!(qrcode_svg_with(&long, QrEcLevel::H, 4).is_err());
+
+        // PNG 导出沿用纠错等级且可被扫描还原。
+        let png = qrcode_png_with("hello ec", QrEcLevel::H, 128).expect("png");
+        let dir = std::env::temp_dir().join(format!("winc-qr-ec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("qr.png");
+        std::fs::write(&path, png).expect("write");
+        assert_eq!(
+            qrcode_scan(path.to_str().expect("path")).expect("scan"),
+            "hello ec"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn qrcode_svg_contains_svg_root() {
