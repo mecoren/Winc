@@ -386,50 +386,117 @@ pub fn color_blindness(path: &str, preset: usize) -> Result<String, String> {
     ))
 }
 
-/// 用 XSD 校验 XML，返回校验结果。
+/// 单侧 XML/XSD 输入的大小上限（字节），与 qraft 一致。
+const XML_XSD_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+fn xml_well_formed_error(text: &str, side: &str) -> Result<(), String> {
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..roxmltree::ParsingOptions::default()
+    };
+    roxmltree::Document::parse_with_options(text, options)
+        .map(|_| ())
+        .map_err(|error| {
+            let pos = error.pos();
+            format!("{side} format error at L{}:C{}: {error}", pos.row, pos.col)
+        })
+}
+
+/// 用 XSD 校验 XML，返回带行号的完整问题列表（对齐 qraft：良构性预检、XSD 1.1、2MB 上限）。
 ///
 /// # Errors
 ///
-/// XSD 无法编译、XML 解析失败或校验器出错时返回错误。
+/// XML / XSD 不是良构文档、XSD 无法编译或校验器出错时返回错误。
 pub fn xml_xsd_validate(xml: &str, schema: &str) -> Result<String, String> {
     use xsd_schema::SchemaSetBuilder;
     use xsd_schema::validation::{
         CollectingValidationSink, SchemaValidator, SchemaValidity, ValidationFlags, drive_quick_xml,
     };
-    let schema_set = SchemaSetBuilder::new()
+    if xml.trim().is_empty() && schema.trim().is_empty() {
+        return Ok(String::new());
+    }
+    if xml.len() > XML_XSD_MAX_BYTES {
+        return Ok(format!(
+            "XML input exceeds {} MB limit; validation skipped",
+            XML_XSD_MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    if schema.len() > XML_XSD_MAX_BYTES {
+        return Ok(format!(
+            "XSD input exceeds {} MB limit; validation skipped",
+            XML_XSD_MAX_BYTES / (1024 * 1024)
+        ));
+    }
+    // 单侧为空时只检查另一侧的良构性，与 qraft 一致。
+    if xml.trim().is_empty() {
+        xml_well_formed_error(schema, "XSD")?;
+        return Ok(String::new());
+    }
+    xml_well_formed_error(xml, "XML")?;
+    if schema.trim().is_empty() {
+        return Ok(String::new());
+    }
+    xml_well_formed_error(schema, "XSD")?;
+
+    // XSD 1.1 语义：xs:assert / type alternatives 参与校验（XSD 1.0 模式是其子集）。
+    let schema_set = SchemaSetBuilder::xsd11()
         .add_source(schema, "schema.xsd")
-        .map_err(|e| format!("schema source: {e}"))?
-        .compile()
-        .map_err(|e| format!("schema compile: {e}"))?
+        .and_then(SchemaSetBuilder::compile)
+        .map_err(|e| format!("XSD format error: {e}"))?
         .into_schema_set();
-    let validator = SchemaValidator::new(&schema_set, ValidationFlags::default());
+    let validator = SchemaValidator::new(
+        &schema_set,
+        ValidationFlags::default() | ValidationFlags::PROCESS_ASSERTIONS,
+    );
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
     let mut runtime = validator.start_run(CollectingValidationSink {
         errors: &mut errors,
         warnings: &mut warnings,
     });
     let outcome = drive_quick_xml(xml.as_bytes(), &mut runtime, &schema_set)
-        .map_err(|e| format!("xml parse/validation: {e}"))?;
+        .map_err(|e| format!("XML parse/validation failed: {e}"))?;
     drop(runtime);
+    // 模式组件解析错误（未知类型 / 非法组合）属于 XSD 侧失败。
+    if let Some(issue) = errors.iter().find(|issue| {
+        issue.to_string().starts_with("[src-resolve]") || issue.to_string().starts_with("[s4s-")
+    }) {
+        return Err(format!("XSD format error: {issue}"));
+    }
     if outcome.root_validity == Some(SchemaValidity::Valid) && errors.is_empty() {
         let mut out = String::from("XML is valid");
         if !warnings.is_empty() {
-            out.push_str(&format!(
-                "
-Warnings: {}",
-                warnings.len()
-            ));
+            out.push_str(&format!("\nWarnings: {}", warnings.len()));
         }
         return Ok(out);
     }
+    if errors.is_empty() {
+        return Ok("XML is invalid (document is not valid against the XSD)".into());
+    }
     let mut out = format!("XML is invalid ({} error(s))", errors.len());
-    for error in errors.iter().take(20) {
-        out.push_str(&format!(
-            "
-- {error}"
-        ));
+    for error in &errors {
+        let line = xml_error_line(error, xml);
+        match line {
+            Some(line) => out.push_str(&format!("\n- L{line}: {error}")),
+            None => out.push_str(&format!("\n- {error}")),
+        }
     }
     Ok(out)
+}
+
+/// 优先取结构化行号；缺失时按 PSVI 实例路径在 XML 原文中定位首个同名元素行。
+fn xml_error_line(error: &xsd_schema::validation::ValidationError, xml: &str) -> Option<usize> {
+    if let Some(location) = error.location.as_ref() {
+        return Some(location.line);
+    }
+    let path = error.instance_path()?.to_string();
+    let segment = path.rsplit('/').next()?.split('[').next()?;
+    let name = segment.rsplit('}').next().unwrap_or(segment);
+    if name.is_empty() {
+        return None;
+    }
+    let needle = format!("<{name}");
+    let offset = xml.find(&needle)?;
+    Some(xml[..offset].matches('\n').count() + 1)
 }
 
 /// 动画 GIF 重采样（对齐 qraft 选项：宽度、FPS 抽帧；真实视频容器仍给出本地提示）。
@@ -636,6 +703,39 @@ mod tests {
         let invalid = xml_xsd_validate("<qty>0</qty>", schema).expect("invalid");
         assert!(invalid.contains("is invalid"));
         assert!(xml_xsd_validate("<qty>", schema).is_err());
+    }
+
+    #[test]
+    fn xml_xsd_reports_positions_limits_and_all_errors() {
+        let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="qty" type="xs:positiveInteger"/></xs:schema>"#;
+        // 良构性预检带行列。
+        let xml_error = xml_xsd_validate("<qty>", schema).expect_err("malformed xml");
+        assert!(
+            xml_error.starts_with("XML format error at L1:C"),
+            "{xml_error}"
+        );
+        let xsd_error = xml_xsd_validate("<qty>5</qty>", "<xs:schema").expect_err("malformed xsd");
+        assert!(
+            xsd_error.starts_with("XSD format error at L1:C"),
+            "{xsd_error}"
+        );
+
+        // 校验错误带 1 基行号，且不截断到 20 条。
+        let list_schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="root"><xs:complexType><xs:sequence><xs:element name="n" type="xs:positiveInteger" maxOccurs="40"/></xs:sequence></xs:complexType></xs:element></xs:schema>"#;
+        let mut xml = String::from("<root>\n");
+        for _ in 0..30 {
+            xml.push_str("  <n>0</n>\n");
+        }
+        xml.push_str("</root>");
+        let report = xml_xsd_validate(&xml, list_schema).expect("invalid list");
+        assert!(report.contains("(30 error(s))"), "{report}");
+        assert!(report.contains("L2:"), "{report}");
+        assert_eq!(report.lines().count(), 31, "全部 30 条均应列出: {report}");
+
+        // 2MB 上限：超过后跳过校验并给出提示。
+        let huge = "x".repeat(2 * 1024 * 1024 + 1);
+        let skipped = xml_xsd_validate(&huge, schema).expect("skipped");
+        assert!(skipped.contains("exceeds 2 MB"), "{skipped}");
     }
 
     #[test]

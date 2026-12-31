@@ -892,16 +892,187 @@ fn indent_yaml_four_spaces(text: &str) -> String {
     out.join("\n")
 }
 
-/// 格式化 YAML（对齐 qraft：2/4 缩进或流式精简、递归键排序、多文档保留、行列错误）。
+/// 按顶层 `---` 行切分 YAML 文档（容忍行首/行尾空白）。
+fn split_yaml_documents(text: &str) -> Vec<&str> {
+    let mut documents = Vec::new();
+    let mut start = 0usize;
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.trim() == "---" {
+            documents.push(&text[start..offset]);
+            start = offset + line.len();
+        }
+        offset += line.len();
+    }
+    documents.push(&text[start..]);
+    documents
+}
+
+#[derive(Debug, Default)]
+struct YamlCommentEntry {
+    /// 行前的整行注释（已去掉行首空白）。
+    lines: Vec<String>,
+    /// 行尾注释（含 `#`）。
+    inline: Option<String>,
+}
+
+#[derive(Debug)]
+struct YamlCommentAnchor {
+    key: Option<String>,
+    entry: YamlCommentEntry,
+}
+
+/// 从 YAML 行提取用于对齐的键：映射键或序列项文本；纯注释/空行返回 `None`。
+fn yaml_line_key(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let body = trimmed.strip_prefix("- ").unwrap_or(trimmed).trim_start();
+    if body.starts_with('#') {
+        return None;
+    }
+    if let Some((key, _)) = body.split_once(':') {
+        let key = key.trim();
+        if !key.is_empty() && !key.contains('#') {
+            return Some(format!("key:{key}"));
+        }
+    }
+    let (content, _) = split_yaml_inline_comment(body);
+    let content = content.trim();
+    if content.is_empty() {
+        None
+    } else {
+        Some(format!("item:{content}"))
+    }
+}
+
+/// 拆分行尾注释；引号内的 `#` 不算注释。
+fn split_yaml_inline_comment(line: &str) -> (&str, Option<String>) {
+    let mut single = false;
+    let mut double = false;
+    for (index, ch) in line.char_indices() {
+        match ch {
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '#' if !single && !double => {
+                let before = &line[..index];
+                if before.ends_with(char::is_whitespace) || before.trim().is_empty() {
+                    return (before.trim_end(), Some(line[index..].trim_end().to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    (line.trim_end(), None)
+}
+
+fn collect_yaml_comments(document: &str) -> Vec<YamlCommentAnchor> {
+    let mut anchors = Vec::new();
+    let mut pending = Vec::new();
+    for line in document.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            pending.push(trimmed.to_owned());
+            continue;
+        }
+        let (content, inline) = split_yaml_inline_comment(line);
+        let key = yaml_line_key(content);
+        anchors.push(YamlCommentAnchor {
+            key,
+            entry: YamlCommentEntry {
+                lines: std::mem::take(&mut pending),
+                inline,
+            },
+        });
+    }
+    if !pending.is_empty() {
+        anchors.push(YamlCommentAnchor {
+            key: None,
+            entry: YamlCommentEntry {
+                lines: pending,
+                inline: None,
+            },
+        });
+    }
+    anchors
+}
+
+/// 把原始文档的注释按「键名 + 出现顺序」重挂到格式化输出上。
+fn reattach_yaml_comments(document: &str, formatted: &str) -> String {
+    let anchors = collect_yaml_comments(document);
+    let mut used = vec![false; anchors.len()];
+    let mut output = String::new();
+    let mut emitted = 0usize;
+    for line in formatted.lines() {
+        let key = yaml_line_key(line);
+        let (content, _) = split_yaml_inline_comment(line);
+        let indent = line.len() - line.trim_start().len();
+        let mut matched = None;
+        if emitted < anchors.len()
+            && let Some(key_name) = key.as_ref()
+        {
+            for (index, anchor) in anchors.iter().enumerate().skip(emitted) {
+                if used[index] {
+                    continue;
+                }
+                if anchor.key.as_ref() == Some(key_name) {
+                    matched = Some(index);
+                    break;
+                }
+            }
+        }
+        if let Some(index) = matched {
+            used[index] = true;
+            let anchor = &anchors[index];
+            for comment in &anchor.entry.lines {
+                output.push_str(&" ".repeat(indent));
+                output.push_str(comment);
+                output.push('\n');
+            }
+            output.push_str(content);
+            if let Some(inline) = anchor.entry.inline.as_ref() {
+                output.push(' ');
+                output.push_str(inline);
+            }
+            output.push('\n');
+            while emitted < used.len() && used[emitted] {
+                emitted += 1;
+            }
+        } else {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    let mut trailing = Vec::new();
+    for (index, anchor) in anchors.iter().enumerate() {
+        if !used[index] {
+            trailing.extend(anchor.entry.lines.iter().cloned());
+        }
+    }
+    for comment in trailing {
+        output.push_str(&comment);
+        output.push('\n');
+    }
+    output
+}
+
+/// 格式化 YAML（对齐 qraft：2/4 缩进或流式精简、递归键排序、多文档保留、注释重挂、行列错误）。
 ///
 /// # Errors
 ///
 /// YAML 语法非法时返回错误。
 pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<String, String> {
-    use serde::Deserialize as _;
     let mut docs = Vec::new();
-    for document in serde_yaml::Deserializer::from_str(input) {
-        let value = serde_yaml::Value::deserialize(document).map_err(yaml_error)?;
+    for document in split_yaml_documents(input) {
+        if document.trim().is_empty() {
+            continue;
+        }
+        let value: serde_yaml::Value = serde_yaml::from_str(document).map_err(yaml_error)?;
         let value = if sort_keys {
             sort_yaml_value(&value)
         } else {
@@ -916,7 +1087,12 @@ pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<S
             if indent == 1 {
                 text = indent_yaml_four_spaces(&text);
             }
-            docs.push(text.trim_end().to_owned());
+            let formatted = text.trim_end();
+            docs.push(
+                reattach_yaml_comments(document, formatted)
+                    .trim_end()
+                    .to_owned(),
+            );
         }
     }
     if docs.is_empty() {
@@ -2045,5 +2221,37 @@ mod tests {
         assert!(insensitive.contains("Matches: 2"));
         assert!(regex_lab("x", "z", "x", None).is_err());
         assert!(regex_lab("(", "g", "x", None).is_err());
+    }
+
+    #[test]
+    fn yaml_formatter_reattaches_comments_and_multidoc_boundaries() {
+        let source = "# header\na: 1 # inline\n# before b\nb:\n  c: 2 # c-inline\n";
+        let output = yaml_format_with(0, false, source).expect("yaml comments");
+        assert!(output.contains("# header"), "missing header: {output}");
+        assert!(output.contains("# inline"), "missing inline: {output}");
+        assert!(output.contains("# before b"), "missing before b: {output}");
+        assert!(output.contains("# c-inline"), "missing c-inline: {output}");
+        assert!(
+            output.contains("a: 1 # inline"),
+            "inline not kept: {output}"
+        );
+
+        let sorted =
+            yaml_format_with(0, true, "# about b\nb: 2\n# about a\na: 1\n").expect("sorted yaml");
+        assert!(
+            sorted.find("# about a").expect("a comment") < sorted.find("a:").expect("a key"),
+            "sorted comments follow keys: {sorted}"
+        );
+
+        let docs = yaml_format_with(0, false, "# doc one\na: 1\n---\n# doc two\nb: 2\n")
+            .expect("multi doc comments");
+        assert!(docs.contains("---"), "{docs}");
+        assert!(docs.contains("# doc one"), "{docs}");
+        assert!(docs.contains("# doc two"), "{docs}");
+
+        // 引号内的 # 不是注释，不应被拆走。
+        let quoted = yaml_format_with(0, false, "a: \"x # y\"\n").expect("quoted hash");
+        assert!(quoted.contains("x # y"), "{quoted}");
+        assert_eq!(quoted.lines().count(), 1, "{quoted}");
     }
 }

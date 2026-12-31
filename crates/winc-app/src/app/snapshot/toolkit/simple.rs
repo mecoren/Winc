@@ -1349,3 +1349,40 @@ fn regex_tester_supports_explain_debug_codegen_and_unit_tests() {
     assert!(has_hit(&app, ToolkitHit::SimpleOption(0, 0)));
     assert!(text(&app, output).contains("in") || text(&app, output).contains("2024"));
 }
+
+#[test]
+fn xml_xsd_tester_validates_with_line_numbers_and_limits() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let schema = dir.path().join("qty.xsd");
+    std::fs::write(
+        &schema,
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="qty" type="xs:positiveInteger"/></xs:schema>"#,
+    )
+    .expect("写 XSD");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "xml_xsd_tester");
+    app.toolkit.simple.fields[0].set_text(schema.to_str().expect("路径"));
+    app.run(winc_editor::Command::Insert("<qty>5</qty>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("XSD 输出");
+    assert!(text(&app, output).contains("XML is valid"));
+
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("<qty>0</qty>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("is invalid"), "{report}");
+    assert!(report.contains("L1:"), "{report}");
+
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("<qty>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("XML format error at L1:C"), "{report}");
+}
