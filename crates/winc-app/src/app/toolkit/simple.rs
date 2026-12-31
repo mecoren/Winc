@@ -487,7 +487,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
                 ],
                 auto_run: true,
             }),
-            save: None,
+            save: Some("output.txt"),
         },
         "video_to_gif" => SimpleExtras {
             toggles: &[],
@@ -3057,7 +3057,22 @@ fn office_view(path: &str) -> Result<String, String> {
             }
             Ok(out)
         }
-        "pptx" | "pptm" => Ok("PPTX preview is available through the editor preview pane".into()),
+        "pptx" | "pptm" => {
+            let slides = winc_preview::pptx::read_text(path)?;
+            let mut out = String::new();
+            for (index, lines) in slides.iter().enumerate() {
+                use std::fmt::Write as _;
+                let _ = writeln!(out, "## Slide {}", index + 1);
+                if lines.is_empty() {
+                    let _ = writeln!(out, "(no text)");
+                } else {
+                    for line in lines {
+                        let _ = writeln!(out, "{line}");
+                    }
+                }
+            }
+            Ok(out)
+        }
         "doc" | "xls" | "ppt" => {
             Ok("Legacy Office format: convert to docx/xlsx/pptx before opening".into())
         }

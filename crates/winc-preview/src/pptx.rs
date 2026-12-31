@@ -99,6 +99,79 @@ pub fn is_pptx(path: &Path) -> bool {
     })
 }
 
+/// 读取 PPTX 每页的文本行（按放映顺序），只读提取供开发者工具箱 Office 工具使用。
+///
+/// # Errors
+///
+/// 文件无法读取、超过大小上限、不是有效 PPTX 或 XML 损坏时返回给用户看的原因。
+pub fn read_text(path: &Path) -> Result<Vec<Vec<String>>, String> {
+    let metadata = winc_backend::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(t!("preview-pptx-invalid").to_owned());
+    }
+    if metadata.len > MAX_FILE {
+        return Err(t!("preview-pptx-too-large").to_owned());
+    }
+    let bytes = winc_backend::fs::read(path).map_err(|e| e.to_string())?;
+    read_text_bytes(&bytes)
+}
+
+/// 从内存字节读取 PPTX 每页文本行。
+///
+/// # Errors
+///
+/// 不是有效 PPTX、缺少主演示文稿或幻灯片 XML 损坏时返回给用户看的原因。
+pub fn read_text_bytes(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
+    let archive = open_archive(bytes)?;
+    let main = package_target(&archive).unwrap_or_else(|| DEFAULT_PRESENTATION.to_owned());
+    let main_bytes = part(&archive, &main)?.ok_or(t!("preview-pptx-invalid"))?;
+    let presentation = parse(&main_bytes, &main)?;
+    let pres_rels = relations(&archive, &main)?;
+    let mut slide_paths = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(list) = child(presentation.root_element(), "sldIdLst") {
+        for sld_id in list.children().filter(|n| n.tag_name().name() == "sldId") {
+            if slide_paths.len() >= MAX_SLIDES {
+                break;
+            }
+            if let Some(id) = rel_attr(sld_id, "id")
+                && let Some((_, target)) = pres_rels.get(id)
+                && seen.insert(target.clone())
+                && archive
+                    .names()
+                    .any(|name| name.eq_ignore_ascii_case(target))
+            {
+                slide_paths.push(target.clone());
+            }
+        }
+    }
+    if slide_paths.is_empty() {
+        return Err(t!("preview-pptx-no-slides").to_owned());
+    }
+    let mut slides = Vec::with_capacity(slide_paths.len());
+    for slide_path in &slide_paths {
+        let slide_bytes = part(&archive, slide_path)?.ok_or(t!("preview-pptx-invalid"))?;
+        let doc = parse(&slide_bytes, slide_path)?;
+        let mut lines = Vec::new();
+        for paragraph in doc
+            .descendants()
+            .filter(|node| node.tag_name().name() == "p")
+        {
+            let text: String = paragraph
+                .descendants()
+                .filter(|node| node.tag_name().name() == "t")
+                .filter_map(|node| node.text())
+                .collect();
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                lines.push(trimmed.to_owned());
+            }
+        }
+        slides.push(lines);
+    }
+    Ok(slides)
+}
+
 /// 打开的 PPTX 演示文稿；按页懒渲染为指定分辨率的位图，供分页预览视图使用。
 pub struct Deck {
     /// 整个 pptx 文件的原始字节（零拷贝给 `Archive::open` 按需解压各页部件）。
@@ -651,5 +724,49 @@ mod tests {
         // 越界与损坏输入防护。
         assert!(deck.render(2, 480, 270).is_err());
         assert!(Deck::from_bytes(b"not a zip".to_vec(), glyphs).is_err());
+    }
+    #[test]
+    fn read_text_extracts_slide_paragraphs_in_order() {
+        let rels_root = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+</Relationships>"#;
+        let presentation = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>
+</p:presentation>"#;
+        let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+</Relationships>"#;
+        let slide1 = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+       xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree><p:sp><p:txBody>
+    <a:p><a:r><a:t>Title text</a:t></a:r></a:p>
+    <a:p><a:r><a:t>Body </a:t></a:r><a:r><a:t>line</a:t></a:r></a:p>
+    <a:p><a:endParaRPr/></a:p>
+  </p:txBody></p:sp></p:spTree></p:cSld>
+</p:sld>"#;
+        let slide2 = br#"<?xml version="1.0" encoding="UTF-8"?>
+<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <p:cSld><p:spTree><p:sp><p:txBody><a:p/></p:txBody></p:sp></p:spTree></p:cSld>
+</p:sld>"#;
+        let zip = crate::zip::build(
+            &[
+                ("_rels/.rels", rels_root),
+                ("ppt/presentation.xml", presentation),
+                ("ppt/_rels/presentation.xml.rels", pres_rels),
+                ("ppt/slides/slide1.xml", slide1),
+                ("ppt/slides/slide2.xml", slide2),
+            ],
+            false,
+        );
+        let slides = read_text_bytes(&zip).expect("text");
+        assert_eq!(slides.len(), 2);
+        assert_eq!(slides[0], vec!["Title text", "Body line"]);
+        assert!(slides[1].is_empty());
     }
 }
