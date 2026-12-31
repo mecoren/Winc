@@ -667,6 +667,68 @@ fn generic_tools_isolate_and_restore_their_state() {
 }
 
 #[test]
+fn qrcode_defaults_to_scan_auto_generates_and_saves_png() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    assert_eq!(app.toolkit.simple.choices[0], 1, "二维码默认进入扫描模式");
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("hello qr".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    let output = app.toolkit.generic.output.expect("二维码输出");
+    assert!(text(&app, output).contains("<svg"));
+
+    let png = dir.path().join("qr.png");
+    app.toolkit_file_saved(&png);
+    let bytes = std::fs::read(&png).expect("读取二维码 PNG");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    let svg = dir.path().join("qr.svg");
+    app.toolkit_file_saved(&svg);
+    let svg_text = std::fs::read_to_string(&svg).expect("读取二维码 SVG");
+    assert!(svg_text.contains("<svg"));
+}
+
+#[test]
+fn security_fields_are_masked_and_aes_otp_auto_run() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "aes_crypto");
+    assert!(app.toolkit.simple.fields[0].is_masked());
+    app.toolkit.simple.fields[0].set_text("pw");
+    app.run(winc_editor::Command::Insert("secret".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    let output = app.toolkit.generic.output.expect("AES 输出");
+    assert!(!text(&app, output).is_empty());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "basic_auth_generator");
+    assert!(app.toolkit.simple.fields[1].is_masked());
+    let mut app = toolkit_app();
+    open_generic(&mut app, "hmac_generator");
+    assert!(app.toolkit.simple.fields[0].is_masked());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "otp_generator");
+    app.toolkit.simple.fields[0].set_text("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    app.simple_field_edited();
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("OTP 输出");
+    let totp = text(&app, output);
+    assert!(totp.contains("Remaining:"));
+    let now = Instant::now();
+    app.toolkit_tick(now + Duration::from_secs(1));
+    let updated = text(&app, output);
+    assert!(updated.contains("Remaining:"));
+}
+
+#[test]
 fn image_and_folder_tools_use_new_options() {
     let dir = tempfile::tempdir().expect("临时目录");
     let source = dir.path().join("in.png");

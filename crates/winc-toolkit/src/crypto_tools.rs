@@ -192,7 +192,7 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
     } else {
         "valid"
     };
-    let days_left = (not_after - now).div_euclid(86_400);
+    let days_left = certificate_days_left(not_after, now);
     let version = match cert.version() {
         X509Version::V1 => "v1",
         X509Version::V2 => "v2",
@@ -319,15 +319,83 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
     Ok(out.trim_end().to_owned())
 }
 
+/// 证书剩余天数：已过期或有效期已结束时显示 0，不再出现负数。
+fn certificate_days_left(not_after: i64, now: i64) -> i64 {
+    (not_after - now).div_euclid(86_400).max(0)
+}
+
+/// 读取一个 DER TLV 的标签与值；长度不足或非法时返回 `None`。
+fn der_tlv(input: &[u8]) -> Option<(u8, &[u8])> {
+    let tag = *input.first()?;
+    let first = *input.get(1)?;
+    let (len, header) = if first & 0x80 == 0 {
+        (usize::from(first), 2)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > std::mem::size_of::<usize>() || input.len() < 2 + count {
+            return None;
+        }
+        let mut len = 0_usize;
+        for byte in &input[2..2 + count] {
+            len = (len << 8) | usize::from(*byte);
+        }
+        (len, 2 + count)
+    };
+    let end = header.checked_add(len)?;
+    let value = input.get(header..end)?;
+    Some((tag, value))
+}
+
+/// 计算 RSA 私钥模数的位数：解析 PKCS#1 `RSAPrivateKey` 的第二个 INTEGER。
+fn rsa_modulus_bits(der: &[u8]) -> Option<usize> {
+    let (tag, sequence) = der_tlv(der)?;
+    if tag != 0x30 {
+        return None;
+    }
+    let (version_tag, version) = der_tlv(sequence)?;
+    if version_tag != 0x02 {
+        return None;
+    }
+    // version INTEGER 的标签与长度各占 1 字节（version 为 0/1）。
+    let rest = sequence.get(2 + version.len()..)?;
+    let (modulus_tag, modulus) = der_tlv(rest)?;
+    if modulus_tag != 0x02 {
+        return None;
+    }
+    let trimmed = modulus.strip_prefix(&[0]).unwrap_or(modulus);
+    let first_byte = *trimmed.first()?;
+    Some((trimmed.len() - 1) * 8 + (8 - first_byte.leading_zeros() as usize))
+}
+
+/// 在 DER 中查找已知曲线 OID，返回对应的私钥位数。
+fn ec_curve_bits(der: &[u8]) -> Option<usize> {
+    const CURVES: [(&[u8], usize); 4] = [
+        (
+            &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07],
+            256,
+        ),
+        (&[0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x22], 384),
+        (&[0x06, 0x05, 0x2B, 0x81, 0x04, 0x00, 0x23], 521),
+        (&[0x06, 0x03, 0x2B, 0x65, 0x70], 253),
+    ];
+    CURVES
+        .iter()
+        .find(|(oid, _)| der.windows(oid.len()).any(|window| window == *oid))
+        .map(|(_, bits)| *bits)
+}
+
 /// 解析公钥/私钥（对齐 qraft：PEM 或裸 Base64 DER；SPKI、PKCS#8、RSA/EC/Ed25519 结构）。
 ///
 /// # Errors
 ///
 /// 输入编码非法或密钥结构无法解析时返回错误。
 pub fn decode_public_key(input: &str) -> Result<String, String> {
+    use pkcs8::der::Decode as _;
     let (tag, der) = decode_der_input(input)?;
     let tag = tag.unwrap_or_else(|| {
-        if der.len() > 32 {
+        if SubjectPublicKeyInfo::from_der(&der).is_ok() {
+            "PUBLIC KEY"
+        } else if pkcs8::PrivateKeyInfo::from_der(&der).is_ok() || der.len() > 32 {
             "PRIVATE KEY"
         } else {
             "PUBLIC KEY"
@@ -398,7 +466,6 @@ pub fn decode_public_key(input: &str) -> Result<String, String> {
         } else if tag == "EC PRIVATE KEY" {
             "1.2.840.10045.2.1".to_owned()
         } else {
-            use pkcs8::der::Decode as _;
             pkcs8::PrivateKeyInfo::from_der(&der)
                 .ok()
                 .map(|info| info.algorithm.oid)
@@ -408,8 +475,18 @@ pub fn decode_public_key(input: &str) -> Result<String, String> {
         let key_size = match oid.as_str() {
             "1.3.101.112" => 253,
             "1.3.101.111" => 456,
-            "1.2.840.113549.1.1.1" => 2048,
-            _ => der.len() * 8 / 2,
+            "1.2.840.113549.1.1.1" => {
+                let bits = if tag == "RSA PRIVATE KEY" {
+                    rsa_modulus_bits(&der)
+                } else {
+                    pkcs8::PrivateKeyInfo::from_der(&der)
+                        .ok()
+                        .and_then(|info| rsa_modulus_bits(info.private_key))
+                };
+                bits.unwrap_or(2048)
+            }
+            "1.2.840.10045.2.1" => ec_curve_bits(&der).unwrap_or(der.len() * 8 / 2),
+            _ => ec_curve_bits(&der).unwrap_or(der.len() * 8 / 2),
         };
         out.push_str(&format!("Algorithm: {friendly}\n"));
         out.push_str(&format!("Algorithm OID: {oid}\n"));
@@ -808,6 +885,10 @@ mod tests {
                 .collect::<String>()
         };
         assert!(decode_certificate(&base64_body(CERT)).is_ok());
-        assert!(decode_public_key(&base64_body(PUB)).is_ok());
+        let bare_public = decode_public_key(&base64_body(PUB)).expect("bare public key");
+        assert!(bare_public.contains("Type: PUBLIC KEY"));
+        assert!(bare_public.contains("Has Public Key Material: true"));
+        assert_eq!(certificate_days_left(100, 200), 0);
+        assert_eq!(certificate_days_left(200 + 86_400 * 3 + 10, 200), 3);
     }
 }

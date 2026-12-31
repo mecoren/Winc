@@ -110,6 +110,27 @@ impl App {
                 }
             }
         }
+        if self.tools_enabled()
+            && self.toolkit.active == Some(ToolId::Generic("otp_generator"))
+            && self.toolkit.simple.choices[0] == 0
+            && !self.toolkit.simple.fields[0].text().trim().is_empty()
+        {
+            if let Some(due) = self.toolkit.otp_due {
+                if now >= due {
+                    self.toolkit.otp_due = Some(now + std::time::Duration::from_secs(1));
+                    self.simple_run_impl(false);
+                } else {
+                    wake = Some(wake.map_or(due, |current| current.min(due)));
+                }
+            } else {
+                self.toolkit.otp_due = Some(now + std::time::Duration::from_secs(1));
+                wake = Some(
+                    wake.map_or(now + std::time::Duration::from_secs(1), |current| {
+                        current.min(now + std::time::Duration::from_secs(1))
+                    }),
+                );
+            }
+        }
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);

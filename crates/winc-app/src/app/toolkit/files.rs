@@ -69,11 +69,32 @@ impl App {
         reason = "只访问本机：工具箱的保存路径来自本机文件对话框"
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
-        if let Some(ToolId::Generic(_)) = self.toolkit.active {
-            let Some(text) = self.toolkit.generic.output.and_then(|id| self.doc_text(id)) else {
-                return;
+        if let Some(ToolId::Generic(id)) = self.toolkit.active {
+            // 二维码生成结果保存为 .png 时写出真实 PNG 字节；其余扩展名仍保存文本 SVG。
+            let png = id == "qrcode_tool"
+                && self.toolkit.simple.choices[0] == 0
+                && path
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("png"));
+            let result = if png {
+                let input = self
+                    .toolkit
+                    .generic
+                    .input
+                    .and_then(|id| self.doc_text(id))
+                    .unwrap_or_default();
+                winc_toolkit::utility_tools::qrcode_png(&input, 1024).and_then(|bytes| {
+                    winc_config::files::write_private(path, &bytes)
+                        .map_err(|error| format!("write image: {error}"))
+                })
+            } else {
+                let Some(text) = self.toolkit.generic.output.and_then(|id| self.doc_text(id))
+                else {
+                    return;
+                };
+                winc_config::files::write_private(path, text).map_err(|error| error.to_string())
             };
-            match winc_config::files::write_private(path, text) {
+            match result {
                 Ok(()) => {
                     let text = t!("tools-base64-saved-to", path = path.display().to_string());
                     self.flash(text.clone());

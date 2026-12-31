@@ -126,6 +126,8 @@ pub(crate) fn auto_run(tool_id: &str) -> bool {
             | "public_key_decoder"
             | "basic_auth_generator"
             | "hmac_generator"
+            | "aes_crypto"
+            | "qrcode_tool"
             | "sql_formatter"
             | "xml_formatter"
             | "yaml_formatter"
@@ -419,6 +421,12 @@ impl SimpleToolState {
                 self.choices[index] = option.default;
             }
             for (index, field) in spec.fields.iter().take(MAX_FIELDS).enumerate() {
+                if matches!(
+                    (tool, index),
+                    ("aes_crypto", 0) | ("basic_auth_generator", 1) | ("hmac_generator", 0)
+                ) {
+                    self.fields[index] = TextField::masked();
+                }
                 self.fields[index].set_text(field.default);
             }
         }
@@ -1953,7 +1961,7 @@ const QRCODE: SimpleSpec = SimpleSpec {
                 en: "Scan",
             },
         ],
-        default: 0,
+        default: 1,
     }],
     fields: &[SimpleField {
         label: Localized {
@@ -2547,16 +2555,26 @@ pub(crate) fn run(
                     .map_err(|_| "HOTP counter must be a non-negative integer".to_owned())?;
                 winc_toolkit::crypto_tools::hotp_with(secret, 0, counter, digits)?
             };
+            let mut out = code.clone();
+            if choices[0] == 0 {
+                use std::fmt::Write as _;
+                let _ = write!(
+                    out,
+                    "\nRemaining: {}s",
+                    winc_toolkit::crypto_tools::totp_remaining()
+                );
+            }
             if toggles[0] && !fields[2].trim().is_empty() {
                 let matched =
                     winc_toolkit::crypto_tools::constant_time_equal(fields[2].trim(), &code);
-                Ok(format!(
-                    "{code}\n\nVerify: {}",
+                use std::fmt::Write as _;
+                let _ = write!(
+                    out,
+                    "\n\nVerify: {}",
                     if matched { "passed" } else { "failed" }
-                ))
-            } else {
-                Ok(code)
+                );
             }
+            Ok(out)
         }
         _ => Err(format!("tool {tool_id} is not implemented")),
     }
@@ -2645,7 +2663,7 @@ impl App {
     }
 
     /// 执行通用工具；`record` 为 `false` 时不写入执行历史（用于实时自动执行）。
-    fn simple_run_impl(&mut self, record: bool) {
+    pub(super) fn simple_run_impl(&mut self, record: bool) {
         let Some(tool) = self.toolkit.active else {
             return;
         };
@@ -2688,6 +2706,10 @@ impl App {
         };
         let id = tool.id();
         if !auto_run(id) {
+            return;
+        }
+        // 二维码扫描模式以图片路径字段为输入，不随空白文本编辑器自动扫描。
+        if id == "qrcode_tool" && self.toolkit.simple.choices[0] == 1 {
             return;
         }
         if !config_only(id) {

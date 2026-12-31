@@ -564,6 +564,8 @@ pub(crate) struct ToolkitState {
     pub detect_text: String,
     /// 当前提示是否已被用户关闭；下一次窗口聚焦或打开工具时重置。
     pub detect_dismissed: bool,
+    /// TOTP 倒计时刷新时间。
+    pub otp_due: Option<Instant>,
     /// 通用纯文本工具页的当前状态。
     pub simple: SimpleToolState,
     /// 通用工具输入变化后等待自动执行的时刻（400ms 防抖）。
