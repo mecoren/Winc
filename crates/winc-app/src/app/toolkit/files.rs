@@ -96,7 +96,13 @@ impl App {
                 else {
                     return;
                 };
-                winc_config::files::write_private(path, text).map_err(|error| error.to_string())
+                // 重复检测导出与 qraft 一致：UTF-8 BOM + `Value\tCount` 表头，便于表格软件直接打开。
+                let content = if id == "duplicate_detector" && !text.is_empty() {
+                    format!("\u{feff}Value\tCount\n{text}")
+                } else {
+                    text
+                };
+                winc_config::files::write_private(path, &content).map_err(|error| error.to_string())
             };
             match result {
                 Ok(()) => {

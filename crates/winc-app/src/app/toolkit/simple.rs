@@ -93,17 +93,74 @@ pub(crate) const MAX_FIELDS: usize = 6;
 /// 开关选项的最大数量。
 pub(crate) const MAX_TOGGLES: usize = 8;
 
+/// 分段选项当前是否显示（部分工具在特定模式下隐藏无关配置行）。
+pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_CHOICES]) -> bool {
+    match tool_id {
+        "html_codec" => !(index == 1 && choices[0] == 1),
+        _ => true,
+    }
+}
+
+/// 开关当前是否显示（JSON/CSV 按方向只显示相关选项）。
+pub(crate) fn toggle_visible(tool_id: &str, index: usize, choices: &[usize; MAX_CHOICES]) -> bool {
+    match tool_id {
+        "json_csv_converter" if choices[0] == 0 => index == 2,
+        "json_csv_converter" => index != 2,
+        _ => true,
+    }
+}
+
+/// 单行输入当前是否显示（SQL 压缩时隐藏缩进，OTP 按模式/校验开关显示计数器与校验码）。
+pub(crate) fn field_visible(
+    tool_id: &str,
+    index: usize,
+    choices: &[usize; MAX_CHOICES],
+    toggles: &[bool; MAX_TOGGLES],
+) -> bool {
+    match tool_id {
+        "sql_formatter" => !(index == 1 && toggles[0]),
+        "otp_generator" => match index {
+            1 => choices[0] == 1,
+            2 => toggles[0],
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// 返回工具配置面板的行数：每个分段选项一行，开关按三个一行，文件选择一行，输入框按两个一行。
-pub(crate) fn config_rows(tool_id: &str) -> usize {
+pub(crate) fn config_rows(
+    tool_id: &str,
+    choices: &[usize; MAX_CHOICES],
+    toggles: &[bool; MAX_TOGGLES],
+) -> usize {
     let Some(spec) = spec(tool_id) else {
         return 0;
     };
     let extras = extras(tool_id);
-    spec.options.len()
+    let visible_options = spec
+        .options
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| option_visible(tool_id, *index, choices))
+        .count();
+    let visible_toggles = extras
+        .toggles
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| toggle_visible(tool_id, *index, choices))
+        .count();
+    let visible_fields = spec
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| field_visible(tool_id, *index, choices, toggles))
+        .count();
+    visible_options
         + actions(tool_id).len().div_ceil(ACTIONS_PER_ROW)
-        + extras.toggles.len().div_ceil(TOGGLES_PER_ROW)
+        + visible_toggles.div_ceil(TOGGLES_PER_ROW)
         + usize::from(extras.pick.is_some())
-        + spec.fields.len().div_ceil(FIELDS_PER_ROW)
+        + visible_fields.div_ceil(FIELDS_PER_ROW)
 }
 
 /// 返回工具的按钮动作列表；没有时返回空切片。
@@ -279,8 +336,12 @@ pub(crate) fn config_only(tool_id: &str) -> bool {
 }
 
 /// 返回工具配置面板的高度（逻辑像素）；没有配置控件时为 `0`。
-pub(crate) fn config_h(tool_id: &str) -> f32 {
-    let rows = config_rows(tool_id);
+pub(crate) fn config_h(
+    tool_id: &str,
+    choices: &[usize; MAX_CHOICES],
+    toggles: &[bool; MAX_TOGGLES],
+) -> f32 {
+    let rows = config_rows(tool_id, choices, toggles);
     if rows == 0 {
         0.0
     } else {
@@ -2933,6 +2994,7 @@ impl App {
         if option < MAX_CHOICES {
             let changed = self.toolkit.simple.choices[option] != value;
             self.toolkit.simple.choices[option] = value;
+            self.relayout();
             // 哈希工具文件模式下换算法立即按新口径重算，与 qraft 一致。
             if changed
                 && option == 0
@@ -3031,6 +3093,7 @@ impl App {
     pub(super) fn simple_toggle(&mut self, index: usize) {
         if index < MAX_TOGGLES {
             self.toolkit.simple.toggles[index] = !self.toolkit.simple.toggles[index];
+            self.relayout();
             self.simple_auto_run();
         }
     }

@@ -1158,3 +1158,75 @@ fn text_processor_use_output_as_input_clears_output() {
     assert_eq!(text(&app, input), "a b");
     assert!(text(&app, output).is_empty(), "回填输入后应清空输出");
 }
+
+#[test]
+fn conditional_config_rows_follow_mode_selection() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(1, 0)));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleOption(1, 0)),
+        "解码模式不显示转义级别"
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_csv_converter");
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleToggle(0)));
+    assert!(!has_hit(&app, ToolkitHit::SimpleToggle(1)));
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(2)));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(1)));
+    assert!(!has_hit(&app, ToolkitHit::SimpleToggle(2)));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "sql_formatter");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleField(1)));
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleField(1)),
+        "压缩模式隐藏缩进输入"
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "otp_generator");
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleField(1)));
+    assert!(!has_hit(&app, ToolkitHit::SimpleField(2)));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleField(1)),
+        "HOTP 才显示计数器"
+    );
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleField(2)),
+        "校验开关才显示校验码"
+    );
+}
+
+#[test]
+fn duplicate_detector_exports_tsv_with_bom_and_header() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("duplicates.tsv");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "duplicate_detector");
+    app.run(winc_editor::Command::Insert("a\nb\na".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    app.toolkit_file_saved(&path);
+    let bytes = std::fs::read(&path).expect("读取导出 TSV");
+    assert!(bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "导出应带 UTF-8 BOM");
+    let content = String::from_utf8(bytes).expect("UTF-8");
+    assert!(content.contains("Value\tCount\na\t2"), "{content:?}");
+}

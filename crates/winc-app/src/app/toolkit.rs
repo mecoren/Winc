@@ -674,7 +674,11 @@ impl App {
             ToolId::TextCompare => Some(l.top_bar.bottom()),
             ToolId::Base64Codec => Some(l.top_bar.y + BASE64_CONFIG_H),
             ToolId::Generic(id) => {
-                let config = simple::config_h(id);
+                let config = simple::config_h(
+                    id,
+                    &self.toolkit.simple.choices,
+                    &self.toolkit.simple.toggles,
+                );
                 if config > 0.0 {
                     Some(l.top_bar.y + config)
                 } else {
@@ -707,7 +711,11 @@ impl App {
                 (BASE64_CONFIG_H + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
             }
             Some(ToolId::Generic(id)) => {
-                let config = simple::config_h(id);
+                let config = simple::config_h(
+                    id,
+                    &self.toolkit.simple.choices,
+                    &self.toolkit.simple.toggles,
+                );
                 if config > 0.0 {
                     (config + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
                 } else {

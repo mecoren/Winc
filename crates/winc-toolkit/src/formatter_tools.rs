@@ -698,6 +698,17 @@ fn serialize_xml_node(
 ///
 /// XML 标签未闭合或闭合标签不匹配时返回错误。
 pub fn xml_format_with(indent: usize, attr_newline: bool, input: &str) -> Result<String, String> {
+    if input.trim().is_empty() {
+        return Ok(String::new());
+    }
+    // 与 qraft 一致：先做完整 XML 良构性校验（重复属性、非法实体、多根、嵌套错误等），
+    // 再走保留声明/DOCTYPE/注释/CDATA 的自定义格式化。
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..roxmltree::ParsingOptions::default()
+    };
+    roxmltree::Document::parse_with_options(input, options)
+        .map_err(|e| format!("invalid XML: {e}"))?;
     let nodes = parse_xml(input)?;
     let minify = indent == 3;
     let indent_str = match indent {
@@ -805,6 +816,82 @@ fn yaml_flow(value: &serde_yaml::Value) -> String {
     }
 }
 
+/// 把 `serde_yaml` 输出中贴合父键的序列项缩进一层（qraft/YAML 库风格 `b:\n  - x`）。
+fn indent_yaml_sequences(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let is_sequence = trimmed.starts_with("- ") || trimmed == "-";
+        if is_sequence && !trimmed.starts_with("---") {
+            let parent_is_mapping = out.last().is_some_and(|previous| {
+                let prev_trimmed = previous.trim_start();
+                let prev_indent = previous.len() - prev_trimmed.len();
+                prev_indent == indent && prev_trimmed.ends_with(':')
+            });
+            if parent_is_mapping {
+                out.push(format!("  {line}"));
+                index += 1;
+                while index < lines.len() {
+                    let line = lines[index];
+                    let trimmed = line.trim_start();
+                    let indent_now = line.len() - trimmed.len();
+                    if trimmed.is_empty() {
+                        out.push(line.to_owned());
+                        index += 1;
+                        continue;
+                    }
+                    let is_sequence_now = trimmed.starts_with("- ") || trimmed == "-";
+                    if indent_now < indent || (indent_now == indent && !is_sequence_now) {
+                        break;
+                    }
+                    out.push(format!("  {line}"));
+                    index += 1;
+                }
+                continue;
+            }
+        }
+        out.push(line.to_owned());
+        index += 1;
+    }
+    out.join("\n")
+}
+
+fn is_yaml_block_scalar_header(trimmed: &str) -> bool {
+    let code = trimmed.split(" #").next().unwrap_or(trimmed).trim_end();
+    let mut chars = code.chars().rev();
+    match chars.next() {
+        Some('|' | '>') => true,
+        Some('+' | '-' | '0'..='9') => matches!(chars.next(), Some('|' | '>')),
+        _ => false,
+    }
+}
+
+/// 4 空格模式：结构行缩进翻倍，块标量（`|` / `>`）内容保持原样。
+fn indent_yaml_four_spaces(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut block_parent: Option<usize> = None;
+    for line in text.split('\n') {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some(parent) = block_parent {
+            if trimmed.is_empty() || indent > parent {
+                out.push(line.to_owned());
+                continue;
+            }
+            block_parent = None;
+        }
+        if is_yaml_block_scalar_header(trimmed) {
+            block_parent = Some(indent);
+        }
+        out.push(format!("{}{}", " ".repeat(indent * 2), trimmed));
+    }
+    out.join("\n")
+}
+
 /// 格式化 YAML（对齐 qraft：2/4 缩进或流式精简、递归键排序、多文档保留、行列错误）。
 ///
 /// # Errors
@@ -825,15 +912,9 @@ pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<S
         } else {
             let mut text =
                 serde_yaml::to_string(&value).map_err(|e| format!("YAML format failed: {e}"))?;
+            text = indent_yaml_sequences(&text);
             if indent == 1 {
-                text = text
-                    .split('\n')
-                    .map(|line| {
-                        let spaces = line.chars().take_while(|ch| *ch == ' ').count();
-                        format!("{}{}", " ".repeat(spaces * 2), line.trim_start())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                text = indent_yaml_four_spaces(&text);
             }
             docs.push(text.trim_end().to_owned());
         }
@@ -841,7 +922,7 @@ pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<S
     if docs.is_empty() {
         return Ok(String::new());
     }
-    Ok(docs.join("\n---\n"))
+    Ok(format!("{}\n", docs.join("\n---\n")))
 }
 
 fn sort_toml_table(table: &mut toml_edit::Table) {
@@ -909,6 +990,64 @@ fn align_toml_entries(text: &str) -> String {
     out.join("\n")
 }
 
+fn update_toml_multiline_state(line: &str, state: &mut Option<u8>) {
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index + 2 < bytes.len() {
+        let quote = bytes[index];
+        if quote != b'"' && quote != b'\'' {
+            index += 1;
+            continue;
+        }
+        if bytes[index + 1] != quote || bytes[index + 2] != quote {
+            index += 1;
+            continue;
+        }
+        match *state {
+            Some(active) if active == quote => {
+                *state = None;
+                index += 3;
+            }
+            None => {
+                if quote == b'"' {
+                    let mut backslashes = 0;
+                    let mut probe = index;
+                    while probe > 0 && bytes[probe - 1] == b'\\' {
+                        backslashes += 1;
+                        probe -= 1;
+                    }
+                    if backslashes % 2 == 1 {
+                        index += 1;
+                        continue;
+                    }
+                }
+                *state = Some(quote);
+                index += 3;
+            }
+            Some(_) => index += 1,
+        }
+    }
+}
+
+/// 4 空格缩进只作用于结构行；多行字符串（`"""` / `'''`）内部保持原样，避免破坏内容。
+fn indent_toml_four_spaces(output: &str) -> String {
+    let mut multiline = None;
+    output
+        .split('\n')
+        .map(|line| {
+            let result = if multiline.is_none() {
+                let spaces = line.chars().take_while(|ch| *ch == ' ').count();
+                format!("{}{}", " ".repeat(spaces * 2), line.trim_start())
+            } else {
+                line.to_owned()
+            };
+            update_toml_multiline_state(line, &mut multiline);
+            result
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// 格式化 TOML（对齐 qraft：保留注释/布局、2/4 缩进、表项对齐、键排序、结构化行列错误）。
 ///
 /// # Errors
@@ -923,16 +1062,16 @@ pub fn toml_format_with(
     let mut document = input.parse::<toml_edit::DocumentMut>().map_err(|e| {
         let span = e.span();
         let offset = span.as_ref().map_or(0, |range| range.start);
-        let (line, column) = input.char_indices().take(offset).fold(
-            (1_usize, 1_usize),
-            |(line, column), (_, ch)| {
+        let (line, column) = input
+            .char_indices()
+            .take_while(|(index, _)| *index < offset)
+            .fold((1_usize, 1_usize), |(line, column), (_, ch)| {
                 if ch == '\n' {
                     (line + 1, 1)
                 } else {
                     (line, column + 1)
                 }
-            },
-        );
+            });
         format!("[offset={offset}] L{line}:C{column} {}", e.message())
     })?;
     if reorder {
@@ -941,14 +1080,7 @@ pub fn toml_format_with(
     document.as_table_mut().fmt();
     let mut output = document.to_string();
     if indent == 1 {
-        output = output
-            .split('\n')
-            .map(|line| {
-                let spaces = line.chars().take_while(|ch| *ch == ' ').count();
-                format!("{}{}", " ".repeat(spaces * 2), line.trim_start())
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        output = indent_toml_four_spaces(&output);
     }
     if align {
         output = align_toml_entries(&output);
@@ -1849,11 +1981,33 @@ mod tests {
                 .contains("<a><b/></a>")
         );
         assert!(xml_format_with(0, false, "<a><b></a>").is_err());
+        // 完整良构性校验：重复属性、多根、未定义实体都必须报错，而不是被静默规整。
+        assert!(xml_format_with(0, false, r#"<a x="1" x="2"/>"#).is_err());
+        assert!(xml_format_with(0, false, "<a/><b/>").is_err());
+        assert!(xml_format_with(0, false, "<a>&bogus;</a>").is_err());
+        let xml_doc = xml_format_with(
+            0,
+            false,
+            "<?xml version=\"1.0\"?><!DOCTYPE root><root><!-- c --><x><![CDATA[1<2]]></x></root>",
+        )
+        .expect("preserve declarations");
+        assert!(xml_doc.contains("<?xml version=\"1.0\"?>"));
+        assert!(xml_doc.contains("<!DOCTYPE root>"));
+        assert!(xml_doc.contains("<!-- c -->"));
+        assert!(xml_doc.contains("<![CDATA[1<2]]>"));
         let yaml = yaml_format_with(0, true, "b: 1\na: 2").expect("yaml");
         assert!(yaml.find("a:").unwrap() < yaml.find("b:").unwrap());
         assert_eq!(
             yaml_format_with(2, false, "a: [1, 2]").expect("flow"),
-            "{a: [1, 2]}"
+            "{a: [1, 2]}\n"
+        );
+        let yaml_block = yaml_format_with(0, false, "b:\n  - x\n  - y\n").expect("block seq");
+        assert_eq!(yaml_block, "b:\n  - x\n  - y\n");
+        let yaml_indent4 = yaml_format_with(1, false, "b:\n  - x\n").expect("yaml 4 spaces");
+        assert_eq!(yaml_indent4, "b:\n    - x\n");
+        assert_eq!(
+            yaml_format_with(0, false, "a: 1\n---\nb: 2\n").expect("multi doc"),
+            "a: 1\n---\nb: 2\n"
         );
         let yaml_error = yaml_format_with(0, false, "a: [").expect_err("invalid yaml");
         assert!(yaml_error.starts_with('L'), "{yaml_error}");
@@ -1861,6 +2015,23 @@ mod tests {
         assert!(toml.find('a').unwrap() < toml.find('b').unwrap());
         assert!(toml.contains("a  = 22") || toml.contains("a = 22"));
         assert!(toml_format_with(0, false, false, "bad = [").is_err());
+        let toml_multiline = toml_format_with(
+            1,
+            false,
+            false,
+            "text = \"\"\"\n  keep\n  lines\n\"\"\"\n[key]\n  value = 1\n",
+        )
+        .expect("toml multiline");
+        assert!(
+            toml_multiline.contains("\n  keep\n  lines\n"),
+            "多行字符串内部缩进保持原样: {toml_multiline:?}"
+        );
+        let toml_error =
+            toml_format_with(0, false, false, "key = \"值\"\nbad = [").expect_err("toml error");
+        assert!(
+            toml_error.contains("L2:C8"),
+            "多字节字符后的列号应按字符计: {toml_error}"
+        );
     }
 
     #[test]

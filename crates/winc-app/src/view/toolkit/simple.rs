@@ -5,7 +5,7 @@ use crate::app::Focus;
 use crate::app::toolkit::TOOL_HEADER_H;
 use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, actions,
-    config_h, extras, spec,
+    config_h, extras, field_visible, option_visible, spec, toggle_visible,
 };
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
@@ -14,7 +14,11 @@ use winc_theme::RADIUS_ROW;
 pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     let l = app.layout;
     let tool = app.toolkit_page().map_or("", ToolId::id);
-    let config = config_h(tool);
+    let config = config_h(
+        tool,
+        &app.toolkit.simple.choices,
+        &app.toolkit.simple.toggles,
+    );
     let strip = if config > 0.0 {
         draw_simple_config(app, frame, tool, config);
         Rect::new(
@@ -79,8 +83,11 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
     };
     let extras = extras(tool);
 
-    // 每个分段选项一行。
+    // 每个分段选项一行（特定模式下隐藏无关选项，如 HTML 解码时的转义级别）。
     for (option_index, option) in spec.options.iter().enumerate() {
+        if !option_visible(tool, option_index, &app.toolkit.simple.choices) {
+            continue;
+        }
         let selected = app.toolkit.simple.choices[option_index];
         let labels: Vec<(&str, bool, ToolkitHit)> = option
             .labels
@@ -129,19 +136,24 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
-    // 开关按每行三个排列。
-    for (row, chunk) in extras.toggles.chunks(TOGGLES_PER_ROW).enumerate() {
+    // 开关按每行三个排列（按当前模式过滤无关开关）。
+    let visible_toggles: Vec<(usize, _)> = extras
+        .toggles
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| toggle_visible(tool, *index, &app.toolkit.simple.choices))
+        .collect();
+    for chunk in visible_toggles.chunks(TOGGLES_PER_ROW) {
         let mut x = label_x;
-        for (column, toggle) in chunk.iter().enumerate() {
-            let index = row * TOGGLES_PER_ROW + column;
+        for (index, toggle) in chunk {
             let label = toggle.label.text(english);
             let used = draw_switch_option(
                 app,
                 frame,
                 (x, y + (SIMPLE_ROW_H - 26.0) / 2.0),
                 label,
-                app.toolkit.simple.toggles[index],
-                ToolkitHit::SimpleToggle(index),
+                app.toolkit.simple.toggles[*index],
+                ToolkitHit::SimpleToggle(*index),
                 area,
             );
             x += used + 12.0;
@@ -170,9 +182,21 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
-    // 单行文本输入按每行两个排列。
-    for (row, chunk) in spec.fields.chunks(FIELDS_PER_ROW).enumerate() {
-        let start = row * FIELDS_PER_ROW;
+    // 单行文本输入按每行两个排列（按当前模式过滤无关字段）。
+    let visible_fields: Vec<(usize, _)> = spec
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            field_visible(
+                tool,
+                *index,
+                &app.toolkit.simple.choices,
+                &app.toolkit.simple.toggles,
+            )
+        })
+        .collect();
+    for chunk in visible_fields.chunks(FIELDS_PER_ROW) {
         let available = (max_x - label_x).max(0.0);
         let width = if chunk.len() == 1 {
             360.0_f32.min(available)
@@ -180,8 +204,8 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
             ((available - 10.0) / 2.0).clamp(80.0, 240.0)
         };
         let mut x = label_x;
-        for (column, field_spec) in chunk.iter().enumerate() {
-            let index = start + column;
+        for (index, field_spec) in chunk {
+            let index = *index;
             if available < 80.0 {
                 break;
             }

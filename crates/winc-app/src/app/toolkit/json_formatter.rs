@@ -459,7 +459,11 @@ impl App {
             ToolId::TextCompare => l.top_bar.bottom() + TOOL_HEADER_H,
             ToolId::Base64Codec => l.top_bar.y + BASE64_CONFIG_H + TOOL_HEADER_H,
             ToolId::Generic(id) => {
-                let config = super::simple::config_h(id);
+                let config = super::simple::config_h(
+                    id,
+                    &self.toolkit.simple.choices,
+                    &self.toolkit.simple.toggles,
+                );
                 if config > 0.0 {
                     l.top_bar.y + config + TOOL_HEADER_H
                 } else {

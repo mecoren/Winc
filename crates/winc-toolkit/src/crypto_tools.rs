@@ -321,11 +321,16 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
 
 /// 证书剩余天数：已过期或有效期已结束时显示 0，不再出现负数。
 fn certificate_days_left(not_after: i64, now: i64) -> i64 {
-    (not_after - now).div_euclid(86_400).max(0)
+    let seconds = not_after - now;
+    if seconds <= 0 {
+        0
+    } else {
+        (seconds + 86_399).div_euclid(86_400)
+    }
 }
 
-/// 读取一个 DER TLV 的标签与值；长度不足或非法时返回 `None`。
-fn der_tlv(input: &[u8]) -> Option<(u8, &[u8])> {
+/// 读取一个 DER TLV 的标签、值与剩余字节；长度不足或非法时返回 `None`。
+fn der_next(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     let tag = *input.first()?;
     let first = *input.get(1)?;
     let (len, header) = if first & 0x80 == 0 {
@@ -343,28 +348,96 @@ fn der_tlv(input: &[u8]) -> Option<(u8, &[u8])> {
     };
     let end = header.checked_add(len)?;
     let value = input.get(header..end)?;
-    Some((tag, value))
+    let rest = input.get(end..)?;
+    Some((tag, value, rest))
 }
 
-/// 计算 RSA 私钥模数的位数：解析 PKCS#1 `RSAPrivateKey` 的第二个 INTEGER。
-fn rsa_modulus_bits(der: &[u8]) -> Option<usize> {
-    let (tag, sequence) = der_tlv(der)?;
+/// 读取一个 DER TLV 的标签与值。
+fn der_uint_bytes(value: &[u8]) -> &[u8] {
+    let trimmed = value.strip_prefix(&[0]).unwrap_or(value);
+    if trimmed.is_empty() { value } else { trimmed }
+}
+
+/// 解析 PKCS#1 `RSAPrivateKey` 的模数与公钥指数。
+fn rsa_private_parts(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (tag, sequence, _) = der_next(der)?;
     if tag != 0x30 {
         return None;
     }
-    let (version_tag, version) = der_tlv(sequence)?;
+    let (version_tag, _, rest) = der_next(sequence)?;
     if version_tag != 0x02 {
         return None;
     }
-    // version INTEGER 的标签与长度各占 1 字节（version 为 0/1）。
-    let rest = sequence.get(2 + version.len()..)?;
-    let (modulus_tag, modulus) = der_tlv(rest)?;
+    let (modulus_tag, modulus, rest) = der_next(rest)?;
     if modulus_tag != 0x02 {
         return None;
     }
-    let trimmed = modulus.strip_prefix(&[0]).unwrap_or(modulus);
-    let first_byte = *trimmed.first()?;
-    Some((trimmed.len() - 1) * 8 + (8 - first_byte.leading_zeros() as usize))
+    let (exponent_tag, exponent, _) = der_next(rest)?;
+    if exponent_tag != 0x02 {
+        return None;
+    }
+    Some((der_uint_bytes(modulus), der_uint_bytes(exponent)))
+}
+
+/// 把无符号大端字节转为十进制文本（超出 u128 时回退十六进制）。
+fn der_uint_decimal(bytes: &[u8]) -> String {
+    let mut value = 0_u128;
+    for byte in bytes {
+        let Some(next) = value
+            .checked_mul(256)
+            .and_then(|value| value.checked_add(u128::from(*byte)))
+        else {
+            return plain_hex(bytes);
+        };
+        value = next;
+    }
+    value.to_string()
+}
+
+/// 解析 SEC1 `ECPrivateKey`：私钥标量、可选公钥点与曲线参数 TLV。
+type EcPrivateParts<'a> = (&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>);
+
+fn ec_private_parts(der: &[u8]) -> Option<EcPrivateParts<'_>> {
+    let (tag, sequence, _) = der_next(der)?;
+    if tag != 0x30 {
+        return None;
+    }
+    let (version_tag, _, rest) = der_next(sequence)?;
+    if version_tag != 0x02 {
+        return None;
+    }
+    let (key_tag, scalar, mut rest) = der_next(rest)?;
+    if key_tag != 0x04 {
+        return None;
+    }
+    let mut point = None;
+    let mut curve = None;
+    while let Some((tag, value, next)) = der_next(rest) {
+        match tag {
+            0xa0 => {
+                if let Some((0x06, _, _)) = der_next(value) {
+                    curve = Some(value);
+                }
+            }
+            0xa1 => {
+                if let Some((0x03, bits, _)) = der_next(value)
+                    && bits.len() > 1
+                {
+                    point = Some(&bits[1..]);
+                }
+            }
+            _ => {}
+        }
+        rest = next;
+    }
+    Some((scalar, point, curve))
+}
+
+fn unwrap_der_octet_string(der: &[u8]) -> &[u8] {
+    match der_next(der) {
+        Some((0x04, value, _)) => value,
+        _ => der,
+    }
 }
 
 /// 在 DER 中查找已知曲线 OID，返回对应的私钥位数。
@@ -461,37 +534,87 @@ pub fn decode_public_key(input: &str) -> Result<String, String> {
         }
     } else {
         out.push_str("Type: PRIVATE KEY\n");
-        let oid = if tag == "RSA PRIVATE KEY" {
-            "1.2.840.113549.1.1.1".to_owned()
+        let oid: String;
+        let mut rsa_inner: Option<&[u8]> = None;
+        let mut ec_inner: Option<&[u8]> = None;
+        let mut ed_inner: Option<&[u8]> = None;
+        let mut curve_oid: Option<String> = None;
+        if tag == "RSA PRIVATE KEY" {
+            oid = "1.2.840.113549.1.1.1".to_owned();
+            rsa_inner = Some(&der);
         } else if tag == "EC PRIVATE KEY" {
-            "1.2.840.10045.2.1".to_owned()
-        } else {
-            pkcs8::PrivateKeyInfo::from_der(&der)
-                .ok()
-                .map(|info| info.algorithm.oid)
-                .map_or_else(|| tag.clone(), |oid| oid.to_string())
-        };
-        let friendly = friendly_oid(&oid);
-        let key_size = match oid.as_str() {
-            "1.3.101.112" => 253,
-            "1.3.101.111" => 456,
-            "1.2.840.113549.1.1.1" => {
-                let bits = if tag == "RSA PRIVATE KEY" {
-                    rsa_modulus_bits(&der)
-                } else {
-                    pkcs8::PrivateKeyInfo::from_der(&der)
-                        .ok()
-                        .and_then(|info| rsa_modulus_bits(info.private_key))
-                };
-                bits.unwrap_or(2048)
+            oid = "1.2.840.10045.2.1".to_owned();
+            ec_inner = Some(&der);
+        } else if let Ok(info) = pkcs8::PrivateKeyInfo::from_der(&der) {
+            oid = info.algorithm.oid.to_string();
+            let inner = info.private_key;
+            if oid == "1.2.840.113549.1.1.1" {
+                rsa_inner = Some(inner);
+            } else if oid == "1.2.840.10045.2.1" {
+                ec_inner = Some(inner);
+                curve_oid = info
+                    .algorithm
+                    .parameters
+                    .as_ref()
+                    .and_then(|params| {
+                        (*params)
+                            .decode_as::<pkcs8::der::asn1::ObjectIdentifier>()
+                            .ok()
+                    })
+                    .map(|oid| oid.to_string());
+            } else if oid == "1.3.101.112" {
+                ed_inner = Some(unwrap_der_octet_string(inner));
             }
-            "1.2.840.10045.2.1" => ec_curve_bits(&der).unwrap_or(der.len() * 8 / 2),
-            _ => ec_curve_bits(&der).unwrap_or(der.len() * 8 / 2),
+        } else if rsa_private_parts(&der).is_some() {
+            // 无 PEM 头的裸 PKCS#1 DER。
+            oid = "1.2.840.113549.1.1.1".to_owned();
+            rsa_inner = Some(&der);
+        } else {
+            return Err("invalid PKCS#8 PKCS#1 private key".into());
+        }
+        let friendly = friendly_oid(&oid);
+        let mut detail = Vec::new();
+        let key_size = if let Some(inner) = rsa_inner {
+            let (modulus, exponent) =
+                rsa_private_parts(inner).ok_or_else(|| "invalid RSA private key".to_owned())?;
+            let first_byte = *modulus
+                .first()
+                .ok_or_else(|| "empty RSA modulus".to_owned())?;
+            has_public = true;
+            detail.push(format!("Modulus: {}", plain_hex(modulus)));
+            detail.push(format!("Exponent: {}", der_uint_decimal(exponent)));
+            (modulus.len() - 1) * 8 + (8 - first_byte.leading_zeros() as usize)
+        } else if let Some(inner) = ec_inner {
+            let (scalar, point, curve_tlv) =
+                ec_private_parts(inner).ok_or_else(|| "invalid EC private key".to_owned())?;
+            if curve_oid.is_none()
+                && let Some(tlv) = curve_tlv
+                && let Ok(oid) = pkcs8::der::asn1::ObjectIdentifier::from_der(tlv)
+            {
+                curve_oid = Some(oid.to_string());
+            }
+            if let Some(curve) = curve_oid {
+                detail.push(format!("Curve: {} ({curve})", friendly_oid(&curve)));
+            }
+            if let Some(point) = point {
+                has_public = true;
+                detail.push(format!("Point: {}", plain_hex(point)));
+            }
+            scalar.len() * 8
+        } else if let Some(inner) = ed_inner {
+            detail.push(format!("Raw: {}", plain_hex(inner)));
+            253
+        } else {
+            detail.push(format!("Raw: {}", plain_hex(&der)));
+            ec_curve_bits(&der).unwrap_or(der.len() * 8 / 2)
         };
         out.push_str(&format!("Algorithm: {friendly}\n"));
         out.push_str(&format!("Algorithm OID: {oid}\n"));
         out.push_str(&format!("Key Size: {key_size} bits\n"));
-        out.push_str(&format!("Raw: {}\n", plain_hex(&der)));
+        for line in detail {
+            out.push_str(&line);
+            out.push('\n');
+        }
     }
     out.push_str(&format!("Bytes: {}\n", der.len()));
     out.push_str(&format!("Has Public Key Material: {has_public}\n"));
@@ -889,6 +1012,42 @@ mod tests {
         assert!(bare_public.contains("Type: PUBLIC KEY"));
         assert!(bare_public.contains("Has Public Key Material: true"));
         assert_eq!(certificate_days_left(100, 200), 0);
-        assert_eq!(certificate_days_left(200 + 86_400 * 3 + 10, 200), 3);
+        assert_eq!(certificate_days_left(200 + 86_400 * 3, 200), 3);
+        assert_eq!(
+            certificate_days_left(200 + 86_400 * 3 + 10, 200),
+            4,
+            "不足一天按一天向上取整（qraft Math.ceil 口径）"
+        );
+    }
+
+    #[test]
+    fn private_key_reports_include_rsa_and_ed25519_inner_material() {
+        // PKCS#1 RSA 私钥：modulus = 0xC0FFEE, publicExponent = 65537
+        let rsa_der = [
+            0x30, 0x0e, 0x02, 0x01, 0x00, 0x02, 0x04, 0x00, 0xc0, 0xff, 0xee, 0x02, 0x03, 0x01,
+            0x00, 0x01,
+        ];
+        let rsa_b64 = base64::engine::general_purpose::STANDARD.encode(rsa_der);
+        let rsa_pem =
+            format!("-----BEGIN RSA PRIVATE KEY-----\n{rsa_b64}\n-----END RSA PRIVATE KEY-----\n");
+        let rsa = decode_public_key(&rsa_pem).expect("rsa private");
+        assert!(rsa.contains("Type: PRIVATE KEY"));
+        assert!(rsa.contains("Algorithm: RSA"));
+        assert!(rsa.contains("Modulus: c0ffee"), "{rsa}");
+        assert!(rsa.contains("Exponent: 65537"), "{rsa}");
+        assert!(rsa.contains("Has Public Key Material: true"), "{rsa}");
+
+        // PKCS#8 Ed25519：内层 OCTET STRING 含 32 字节原始私钥。
+        let mut ed_der = Vec::from([
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ]);
+        ed_der.extend_from_slice(&[0x11; 32]);
+        let ed_b64 = base64::engine::general_purpose::STANDARD.encode(ed_der);
+        let ed = decode_public_key(&ed_b64).expect("ed25519 private");
+        assert!(ed.contains("Algorithm: Ed25519"), "{ed}");
+        assert!(ed.contains("Key Size: 253 bits"), "{ed}");
+        assert!(ed.contains(&format!("Raw: {}", "11".repeat(32))), "{ed}");
+        assert!(ed.contains("Has Public Key Material: false"), "{ed}");
     }
 }
