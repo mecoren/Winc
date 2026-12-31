@@ -243,3 +243,7 @@ tools-compare-close-confirm-empty-desc = This tab is empty; use "+" to create a 
 tools-compare-cancel = Cancel
 tools-compare-inline = Live diff
 tools-compare-inline-title = Live diff
+tools-cancel-task = Cancel
+tools-task-running = Working… (cancellable)
+tools-task-cancelling = Cancelling…
+tools-task-progress = Working… { $done }/{ $total }

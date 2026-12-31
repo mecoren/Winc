@@ -505,6 +505,19 @@ pub enum UserEvent {
     ToolkitJsonClose(String),
     /// 文本比较文档关闭确认框选择了关闭：文档标识。
     ToolkitCompareClose(String),
+    /// 通用工具的长任务（文件夹扫描 / 批量图像处理）在后台完成。
+    ToolkitSimpleDone {
+        /// 触发任务的工具。
+        tool: winc_toolkit::ToolId,
+        /// 后台写入的执行结果（界面线程取走）。
+        result: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+        /// 记录历史用的输入原文。
+        input: String,
+        /// 任务开始时刻。
+        started: std::time::Instant,
+        /// 是否写入执行历史。
+        record: bool,
+    },
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
     /// 后台为 Vim 命令行的补全列出了远端的路径。
@@ -1302,6 +1315,13 @@ impl App {
             UserEvent::Compared => self.poll_compares(),
             UserEvent::FilesCompared => self.poll_file_compares(),
             UserEvent::RelatedFound => self.poll_related_file(),
+            UserEvent::ToolkitSimpleDone {
+                tool,
+                result,
+                input,
+                started,
+                record,
+            } => self.toolkit_simple_finished(tool, result, input, started, record),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

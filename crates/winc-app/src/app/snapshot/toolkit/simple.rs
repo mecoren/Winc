@@ -1822,3 +1822,20 @@ fn office_editor_exports_xlsx_and_docx() {
     assert!(converted.markdown.contains("Title"));
     assert!(converted.markdown.contains("Body"));
 }
+
+#[test]
+fn generic_long_task_shows_cancel_action_and_sets_flag() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let mut app = toolkit_app();
+    open_generic(&mut app, "folder_analyzer");
+    let flag = Arc::new(AtomicBool::new(false));
+    app.toolkit.simple_cancel = Some(Arc::clone(&flag));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleCancel));
+    press(&mut app, ToolkitHit::SimpleCancel);
+    assert!(flag.load(Ordering::Relaxed));
+    app.toolkit.simple_cancel = None;
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleCancel));
+}

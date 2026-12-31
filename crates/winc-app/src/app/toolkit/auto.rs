@@ -8,6 +8,21 @@ impl App {
     /// 返回下一次需要唤醒的时刻；没有待办时返回 `None`。
     pub(crate) fn toolkit_tick(&mut self, now: Instant) -> Option<Instant> {
         let mut wake: Option<Instant> = None;
+        if let Some(progress) = self.toolkit.simple_progress.clone()
+            && let Ok(guard) = progress.lock()
+        {
+            let text = guard.clone();
+            drop(guard);
+            if self
+                .toolkit
+                .message
+                .as_ref()
+                .is_none_or(|message| message.text != text)
+            {
+                self.toolkit.message = Some(ToolMessage { text, error: false });
+                self.request_redraw();
+            }
+        }
         if self.tools_enabled() && self.toolkit.active == Some(ToolId::JsonFormatter) {
             let revision = self
                 .toolkit

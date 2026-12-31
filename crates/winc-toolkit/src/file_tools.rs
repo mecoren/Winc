@@ -800,6 +800,7 @@ struct FolderScanAcc {
     dirs: u64,
     bytes: u64,
     symlinks: u64,
+    cancelled: bool,
     by_ext: std::collections::HashMap<String, (u64, u64)>,
     by_category: [(u64, u64); 8],
     largest: Vec<(u64, String)>,
@@ -822,6 +823,7 @@ impl FolderScanAcc {
             dirs: 0,
             bytes: 0,
             symlinks: 0,
+            cancelled: false,
             by_ext: std::collections::HashMap::new(),
             by_category: [(0, 0); 8],
             largest: Vec::new(),
@@ -881,8 +883,12 @@ fn folder_scan_tree(
     root: &Path,
     include_hidden: bool,
     acc: &mut FolderScanAcc,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
     let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0_u64;
     while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
@@ -892,6 +898,13 @@ fn folder_scan_tree(
             Err(_) => continue,
         };
         for entry in entries.flatten() {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                acc.cancelled = true;
+                if let Some(progress) = progress {
+                    progress(acc.files, acc.dirs);
+                }
+                return Ok(());
+            }
             let name = entry.file_name().to_string_lossy().to_string();
             if !include_hidden && is_hidden_name(&name) {
                 continue;
@@ -916,7 +929,16 @@ fn folder_scan_tree(
                 continue;
             };
             acc.visit_file(&path, metadata.len());
+            visited += 1;
+            if visited.is_multiple_of(64)
+                && let Some(progress) = progress
+            {
+                progress(acc.files, acc.dirs);
+            }
         }
+    }
+    if let Some(progress) = progress {
+        progress(acc.files, acc.dirs);
     }
     Ok(())
 }
@@ -931,12 +953,43 @@ pub fn folder_analyze_with(
     include_hidden: bool,
     max_entries: usize,
 ) -> Result<String, String> {
+    folder_analyze_controlled(root, include_hidden, max_entries, None, None)
+}
+
+/// 可取消 / 可上报进度的文件夹扫描（进度参数为已处理文件数、目录数）。
+///
+/// # Errors
+///
+/// 根目录无法读取或不是目录时返回错误。
+pub fn folder_analyze_cancellable(
+    root: &str,
+    include_hidden: bool,
+    max_entries: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<String, String> {
+    folder_analyze_controlled(
+        root,
+        include_hidden,
+        max_entries,
+        Some(cancel),
+        Some(progress),
+    )
+}
+
+fn folder_analyze_controlled(
+    root: &str,
+    include_hidden: bool,
+    max_entries: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<String, String> {
     let root = Path::new(root.trim());
     if !root.is_dir() {
         return Err(format!("not a directory: {}", root.display()));
     }
     let mut acc = FolderScanAcc::new();
-    folder_scan_tree(root, include_hidden, &mut acc)?;
+    folder_scan_tree(root, include_hidden, &mut acc, cancel, progress)?;
     let mut out = format!(
         "Root: {}\nFiles: {}\nDirectories: {}\nBytes: {}",
         root.display(),
@@ -944,6 +997,9 @@ pub fn folder_analyze_with(
         acc.dirs,
         acc.bytes
     );
+    if acc.cancelled {
+        out.push_str("\nCancelled: true (partial results)");
+    }
     if acc.symlinks > 0 {
         use std::fmt::Write as _;
         let _ = write!(out, "\nSymlinks skipped: {}", acc.symlinks);
@@ -1438,6 +1494,28 @@ mod tests {
             folder_analyze_with(dir.to_str().expect("path"), false, 10).expect("analyze");
         assert!(analysis.contains("Files: 2"));
         assert!(analysis.contains("Largest files:"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn folder_analyze_can_cancel_and_report_progress() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = test_dir("folder-cancel");
+        std::fs::write(dir.join("a.txt"), "hello").expect("write");
+        let cancel = AtomicBool::new(true);
+        let seen = std::cell::Cell::new(0_u64);
+        let progress = |files: u64, _dirs: u64| seen.set(files);
+        let report =
+            folder_analyze_cancellable(dir.to_str().expect("path"), false, 10, &cancel, &progress)
+                .expect("cancelled report");
+        assert!(report.contains("Cancelled: true"), "{report}");
+        assert_eq!(seen.get(), 0);
+        cancel.store(false, Ordering::Relaxed);
+        let full =
+            folder_analyze_cancellable(dir.to_str().expect("path"), false, 10, &cancel, &progress)
+                .expect("full report");
+        assert!(!full.contains("Cancelled"), "{full}");
+        assert!(full.contains("Files: 1"));
+        assert_eq!(seen.get(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

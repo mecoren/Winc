@@ -37,10 +37,24 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     draw_header_title(app, frame, left, t!("tools-input"));
     draw_header_title(app, frame, right, t!("tools-output"));
 
-    let mut actions = vec![
-        HeaderAction::new(t!("tools-execute"), icons::sparkle, Some(ToolkitHit::Run)),
-        HeaderAction::new(t!("tools-copy-text"), icons::copy, Some(ToolkitHit::Copy)),
-    ];
+    let mut actions = Vec::new();
+    if app.toolkit.simple_cancel.is_some() {
+        actions.push(HeaderAction::new(
+            t!("tools-cancel-task"),
+            icons::stop,
+            Some(ToolkitHit::SimpleCancel),
+        ));
+    }
+    actions.push(HeaderAction::new(
+        t!("tools-execute"),
+        icons::sparkle,
+        Some(ToolkitHit::Run),
+    ));
+    actions.push(HeaderAction::new(
+        t!("tools-copy-text"),
+        icons::copy,
+        Some(ToolkitHit::Copy),
+    ));
     if extras(tool).save.is_some() && (tool != "gzip_codec" || app.toolkit.gzip_result.is_some()) {
         actions.push(HeaderAction::new(
             t!("tools-save-result"),

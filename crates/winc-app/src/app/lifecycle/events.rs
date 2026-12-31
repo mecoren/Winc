@@ -867,6 +867,13 @@ impl App {
             UserEvent::CopyError(text) => self.set_clipboard(text, false),
             UserEvent::ToolkitJsonClose(id) => self.toolkit_json_close_by_id(&id),
             UserEvent::ToolkitCompareClose(id) => self.toolkit_compare_close_by_id(&id),
+            UserEvent::ToolkitSimpleDone {
+                tool,
+                result,
+                input,
+                started,
+                record,
+            } => self.toolkit_simple_finished(tool, result, input, started, record),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.check_remote(Some(&target)),

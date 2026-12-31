@@ -195,6 +195,8 @@ pub(crate) enum ToolkitHit {
     SimplePick,
     /// 通用工具页：导出输出文件。
     SimpleSave,
+    /// 通用工具页：取消正在运行的后台长任务。
+    SimpleCancel,
     /// 通用工具页的按钮动作（文本处理等）。
     SimpleAction(usize),
     /// JSON：保存当前输入到历史。
@@ -586,6 +588,10 @@ pub(crate) struct ToolkitState {
     pub simple_auto_due: Option<Instant>,
     /// 最近一次已同步的通用工具输入文档修订号。
     pub simple_seen_revision: Option<u64>,
+    /// 正在运行的后台长任务取消标记。
+    pub simple_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// 后台长任务的进度文本（后台线程更新，tick 同步到提示）。
+    pub simple_progress: Option<std::sync::Arc<std::sync::Mutex<String>>>,
     /// 通用纯文本工具的输入、输出文档。
     pub generic: ToolDocs,
     /// 各通用工具上次关闭时的输入、输出与配置，按工具标识隔离。
@@ -1063,6 +1069,7 @@ impl App {
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
             ToolkitHit::SimplePick => self.simple_pick_file(),
             ToolkitHit::SimpleSave => self.simple_save_file(),
+            ToolkitHit::SimpleCancel => self.simple_cancel_task(),
             ToolkitHit::SimpleAction(index) => self.simple_action(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {

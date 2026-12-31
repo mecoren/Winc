@@ -2753,6 +2753,21 @@ pub(crate) fn run(
     toggles: &[bool; MAX_TOGGLES],
     action: Option<usize>,
 ) -> Result<String, String> {
+    run_with_hooks(tool_id, input, choices, fields, toggles, action, None, None)
+}
+
+/// 带进度回调与取消标记的通用工具执行（长任务在后台线程调用）。
+#[allow(clippy::too_many_arguments)]
+fn run_with_hooks(
+    tool_id: &str,
+    input: &str,
+    choices: &[usize; MAX_CHOICES],
+    fields: &[String; MAX_FIELDS],
+    toggles: &[bool; MAX_TOGGLES],
+    action: Option<usize>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
+) -> Result<String, String> {
     let _ = toggles;
     match tool_id {
         "json_minifier" => {
@@ -3100,7 +3115,19 @@ pub(crate) fn run(
                     &fields[0], &fields[1], toggles[1], toggles[2], &fields[2], toggles[0], limit,
                 ),
                 2 => winc_toolkit::file_tools::file_inspect(&fields[0]),
-                _ => winc_toolkit::file_tools::folder_analyze_with(&fields[0], toggles[0], limit),
+                _ => match (cancel, progress) {
+                    (Some(cancel), Some(progress)) => {
+                        let callback = |files: u64, dirs: u64| {
+                            progress(files as usize, dirs as usize);
+                        };
+                        winc_toolkit::file_tools::folder_analyze_cancellable(
+                            &fields[0], toggles[0], limit, cancel, &callback,
+                        )
+                    }
+                    _ => {
+                        winc_toolkit::file_tools::folder_analyze_with(&fields[0], toggles[0], limit)
+                    }
+                },
             }
         }
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
@@ -3128,7 +3155,12 @@ pub(crate) fn run(
             if paths.len() > 1 {
                 let mut lines = Vec::new();
                 let (mut done, mut failed) = (0_usize, 0_usize);
-                for path in paths {
+                let mut cancelled = false;
+                for (index, path) in paths.iter().enumerate() {
+                    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                        cancelled = true;
+                        break;
+                    }
                     match winc_toolkit::extra_tools::image_convert_with(
                         path, choices[0], width, scale, quality, background,
                     ) {
@@ -3142,9 +3174,17 @@ pub(crate) fn run(
                             lines.push(format!("FAIL {path}: {error}"));
                         }
                     }
+                    if let Some(progress) = progress {
+                        progress(index + 1, paths.len());
+                    }
                 }
+                let suffix = if cancelled {
+                    "\nCancelled: true (partial results)"
+                } else {
+                    ""
+                };
                 Ok(format!(
-                    "Batch: {done} done, {failed} failed\n{}",
+                    "Batch: {done} done, {failed} failed{suffix}\n{}",
                     lines.join("\n")
                 ))
             } else {
@@ -3160,7 +3200,12 @@ pub(crate) fn run(
             if paths.len() > 1 {
                 let mut lines = Vec::new();
                 let (mut done, mut failed) = (0_usize, 0_usize);
-                for path in paths {
+                let mut cancelled = false;
+                for (index, path) in paths.iter().enumerate() {
+                    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                        cancelled = true;
+                        break;
+                    }
                     match winc_toolkit::extra_tools::png_compress_with(
                         path,
                         choices[0] == 1,
@@ -3178,9 +3223,17 @@ pub(crate) fn run(
                             lines.push(format!("FAIL {path}: {error}"));
                         }
                     }
+                    if let Some(progress) = progress {
+                        progress(index + 1, paths.len());
+                    }
                 }
+                let suffix = if cancelled {
+                    "\nCancelled: true (partial results)"
+                } else {
+                    ""
+                };
                 Ok(format!(
-                    "Batch: {done} done, {failed} failed\n{}",
+                    "Batch: {done} done, {failed} failed{suffix}\n{}",
                     lines.join("\n")
                 ))
             } else {
@@ -3401,6 +3454,64 @@ impl App {
             std::array::from_fn(|index| self.toolkit.simple.fields[index].text().to_owned());
         let toggles = self.toolkit.simple.toggles;
         let action = self.toolkit.simple.action;
+        // 长任务（文件夹扫描 / 批量图像处理）放到后台线程执行，并提供进度与取消。
+        let long_task = (id == "folder_analyzer" && choices[0] == 0)
+            || (matches!(id, "image_converter" | "png_compressor")
+                && batch_paths(&fields[0]).len() > 1);
+        if long_task {
+            if self.toolkit.simple_cancel.is_some() {
+                self.toolkit.message = Some(ToolMessage {
+                    text: t!("tools-task-running").to_owned(),
+                    error: false,
+                });
+                return;
+            }
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let progress =
+                std::sync::Arc::new(std::sync::Mutex::new(t!("tools-task-running").to_owned()));
+            self.toolkit.simple_cancel = Some(std::sync::Arc::clone(&cancel));
+            self.toolkit.simple_progress = Some(std::sync::Arc::clone(&progress));
+            self.toolkit.message = Some(ToolMessage {
+                text: t!("tools-task-running").to_owned(),
+                error: false,
+            });
+            let slot: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
+            let event = UserEvent::ToolkitSimpleDone {
+                tool,
+                result: std::sync::Arc::clone(&slot),
+                input: input.clone(),
+                started,
+                record,
+            };
+            let cancel_worker = std::sync::Arc::clone(&cancel);
+            let progress_worker = std::sync::Arc::clone(&progress);
+            self.spawn_then(event, move || {
+                let progress_cb = |done: usize, total: usize| {
+                    if let Ok(mut guard) = progress_worker.lock() {
+                        *guard = t!(
+                            "tools-task-progress",
+                            done = done as u64,
+                            total = total as u64
+                        );
+                    }
+                };
+                let result = run_with_hooks(
+                    id,
+                    &input,
+                    &choices,
+                    &fields,
+                    &toggles,
+                    action,
+                    Some(&cancel_worker),
+                    Some(&progress_cb),
+                );
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(result);
+                }
+            });
+            return;
+        }
         match run(id, &input, &choices, &fields, &toggles, action) {
             Ok(output) => {
                 // 重复检测的去重动作写回输入文档，随后用去重后的输入刷新统计表格。
@@ -3812,6 +3923,55 @@ impl App {
             Ok(format!("Saved: {}", dest.display()))
         })();
         self.pdf_finish_action(tool, result);
+    }
+
+    /// 请求取消正在运行的后台长任务。
+    pub(super) fn simple_cancel_task(&mut self) {
+        if let Some(flag) = self.toolkit.simple_cancel.as_ref() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.toolkit.message = Some(ToolMessage {
+                text: t!("tools-task-cancelling").to_owned(),
+                error: false,
+            });
+            self.request_redraw();
+        }
+    }
+
+    /// 后台长任务完成：清理运行状态、写入输出并记录历史。
+    pub(in crate::app) fn toolkit_simple_finished(
+        &mut self,
+        tool: ToolId,
+        slot: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+        input: String,
+        started: Instant,
+        record: bool,
+    ) {
+        self.toolkit.simple_cancel = None;
+        self.toolkit.simple_progress = None;
+        let result = slot
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+            .unwrap_or_else(|| Err("background task did not produce a result".into()));
+        if self.toolkit.active != Some(tool) {
+            self.request_redraw();
+            return;
+        }
+        match result {
+            Ok(output) => {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                if record {
+                    self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
+                }
+                prefs::schedule_save(self);
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
+        self.request_redraw();
     }
 
     /// 清空通用工具的输入、输出与与输入相关的配置字段（与 qraft 清空动作一致）。

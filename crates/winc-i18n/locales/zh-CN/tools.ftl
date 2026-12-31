@@ -243,3 +243,7 @@ tools-compare-close-confirm-empty-desc = 该标签页内容为空，关闭后可
 tools-compare-cancel = 取消
 tools-compare-inline = 实时差异
 tools-compare-inline-title = 实时差异
+tools-cancel-task = 取消
+tools-task-running = 处理中…（可取消）
+tools-task-cancelling = 正在取消…
+tools-task-progress = 处理中… { $done }/{ $total }
