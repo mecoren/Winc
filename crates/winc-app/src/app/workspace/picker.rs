@@ -648,6 +648,7 @@ impl App {
             PickerMode::Python(_) => return self.python_picker_refresh(),
             PickerMode::TerminalDirs(_) => return self.terminal_dirs_refresh(),
             PickerMode::Notices => return self.notice_history_refresh(),
+            PickerMode::ToolHistory => return self.tool_history_refresh(),
             PickerMode::Remote(_) => return self.remote_picker_refresh(),
             PickerMode::Vim(_) => return self.vim_list_refresh(),
             PickerMode::Plugin(_) => return self.code_pick_refresh(),
@@ -1016,6 +1017,7 @@ impl App {
             PickerMode::Python(_) => return self.python_picker_accept(),
             PickerMode::TerminalDirs(_) => return self.terminal_dirs_accept(),
             PickerMode::Notices => return self.notice_history_accept(),
+            PickerMode::ToolHistory => return self.tool_history_accept(),
             PickerMode::Remote(_) => return self.remote_picker_accept(),
             PickerMode::Vim(_) => return self.vim_list_accept(),
             PickerMode::Plugin(_) => return self.code_pick_accept(),
@@ -1205,6 +1207,8 @@ pub(in crate::app) enum PickerMode {
     TerminalDirs(crate::app::terminal::TerminalDirs),
     /// 最近的提示。
     Notices,
+    /// 工具箱统一执行历史。
+    ToolHistory,
     /// 远端主机和目录。
     Remote(crate::app::remote::picker::RemoteList),
     /// Vim 列表。
@@ -1317,6 +1321,10 @@ impl Picker {
     /// 是否列出最近的提示。
     pub(crate) fn notices(&self) -> bool {
         matches!(self.mode, PickerMode::Notices)
+    }
+    /// 是否列出工具箱执行历史。
+    pub(crate) fn tool_history(&self) -> bool {
+        matches!(self.mode, PickerMode::ToolHistory)
     }
     /// 当前列出的远端主机和目录。
     pub(crate) fn remote(&self) -> Option<&crate::app::remote::picker::RemoteList> {

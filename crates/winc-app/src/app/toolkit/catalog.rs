@@ -103,6 +103,14 @@ impl App {
             .request(crate::winc::Request::NewWindowTool(tool));
     }
 
+    /// 打开指定工具；已显示同一工具时保持不变。供命令面板与执行历史使用。
+    pub(crate) fn toolkit_open_tool(&mut self, tool: ToolId) {
+        if self.toolkit.active == Some(tool) {
+            return;
+        }
+        self.toolkit_open(tool);
+    }
+
     /// 启动新窗口时直接打开指定工具。
     pub(crate) fn toolkit_open_external(&mut self, tool: ToolId) {
         self.toolkit_open(tool);

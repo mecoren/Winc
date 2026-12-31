@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 
 use winc_i18n::t;
+use winc_toolkit::{ToolId, catalog};
 
 use super::*;
 use crate::app::plugins::PluginTarget;
@@ -16,6 +17,30 @@ use winc_keymap::Action;
 
 /// 没有查询时排在最前的最近用过的条目数（个）。
 const RECENT_SHOWN: usize = 10;
+
+/// 返回工具箱目录中可在命令面板打开的工具（固定文本编辑器入口除外）。
+fn palette_tools() -> &'static [ToolId] {
+    static TOOLS: std::sync::OnceLock<Vec<ToolId>> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| {
+        catalog::implemented()
+            .filter_map(|entry| ToolId::from_id(entry.id))
+            .collect()
+    })
+}
+
+/// 命令面板中追加在工具目录之后的内置动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaletteExtraAction {
+    /// 打开统一执行历史。
+    OpenHistory,
+    /// 清空统一执行历史。
+    ClearHistory,
+}
+
+const PALETTE_EXTRA_ACTIONS: [PaletteExtraAction; 2] = [
+    PaletteExtraAction::OpenHistory,
+    PaletteExtraAction::ClearHistory,
+];
 
 /// 命令面板列出的命令列表。
 ///
@@ -360,6 +385,51 @@ impl App {
             added.sort_unstable();
             hits.extend(added.into_iter().map(|(_, index)| index));
         }
+        // 工具箱工具目录与执行历史动作追加在所有插件条目之后，不改变现有条目的序号。
+        if self.tools_enabled() {
+            let query_chars = needle(&query);
+            let tools_base = self.palette_tools_base();
+            let mut added = Vec::new();
+            for (index, &tool) in palette_tools().iter().enumerate() {
+                let Some(entry) = catalog::find(tool.id()) else {
+                    continue;
+                };
+                let score = palette_score(
+                    &query_chars,
+                    &[
+                        entry.name.zh,
+                        entry.name.en,
+                        entry.description.zh,
+                        entry.description.en,
+                        tool.id(),
+                    ],
+                )
+                .or_else(|| {
+                    entry
+                        .keywords
+                        .iter()
+                        .filter_map(|keyword| rate(&query_chars, keyword))
+                        .min()
+                });
+                if let Some(score) = score {
+                    added.push((score, tools_base + index));
+                }
+            }
+            let action_base = tools_base + palette_tools().len();
+            for (index, action) in PALETTE_EXTRA_ACTIONS.iter().enumerate() {
+                let (title, english) = match action {
+                    PaletteExtraAction::OpenHistory => (t!("tools-history-open"), "Tool History"),
+                    PaletteExtraAction::ClearHistory => {
+                        (t!("tools-history-clear"), "Clear Tool History")
+                    }
+                };
+                if let Some(score) = palette_score(&query_chars, &[title, english]) {
+                    added.push((score, action_base + index));
+                }
+            }
+            added.sort_unstable();
+            hits.extend(added.into_iter().map(|(_, index)| index));
+        }
         self.overlays.picker.recent = if unfiltered {
             self.palette_recent_first(&mut hits)
         } else {
@@ -412,6 +482,29 @@ impl App {
         Some((at, self.contributions()?.pickers.get(at)?))
     }
 
+    /// 工具箱工具条目在面板各项中的起始序号（排在插件来源之后）。
+    fn palette_tools_base(&self) -> usize {
+        self.palette_sources_base() + self.contributions().map_or(0, |all| all.pickers.len())
+    }
+
+    /// 返回面板第 `index` 项对应的工具箱工具。
+    fn palette_tool_at(&self, index: usize) -> Option<ToolId> {
+        if !self.tools_enabled() {
+            return None;
+        }
+        let at = index.checked_sub(self.palette_tools_base())?;
+        palette_tools().get(at).copied()
+    }
+
+    /// 返回面板第 `index` 项对应的工具箱扩展动作。
+    fn palette_history_action_at(&self, index: usize) -> Option<PaletteExtraAction> {
+        if !self.tools_enabled() {
+            return None;
+        }
+        let base = self.palette_tools_base() + palette_tools().len();
+        PALETTE_EXTRA_ACTIONS.get(index.checked_sub(base)?).copied()
+    }
+
     /// 返回面板第 `index` 项写入状态文件的标识，没有可用标识的项为 `None`。
     ///
     /// 内置命令、插件命令、对话框、页面和快速打开来源的写法与配置中按键条目的命令名相同。其余各项由
@@ -420,6 +513,18 @@ impl App {
     fn palette_id(&self, index: usize) -> Option<Cow<'_, str>> {
         if let Some(action) = palette().get(index) {
             return Some(action.id().into());
+        }
+        if let Some(tool) = self.palette_tool_at(index) {
+            return Some(format!("tool:{}", tool.id()).into());
+        }
+        if let Some(action) = self.palette_history_action_at(index) {
+            return Some(
+                match action {
+                    PaletteExtraAction::OpenHistory => "history:open",
+                    PaletteExtraAction::ClearHistory => "history:clear",
+                }
+                .into(),
+            );
         }
         if let Some((_, source)) = self.palette_source(index) {
             return Some(source.id.as_str().into());
@@ -469,6 +574,23 @@ impl App {
         &self,
         index: usize,
     ) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+        if let Some(tool) = self.palette_tool_at(index) {
+            let entry = catalog::find(tool.id())?;
+            let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
+            return Some((
+                std::borrow::Cow::Borrowed(entry.name.text(english)),
+                entry.description.text(english),
+            ));
+        }
+        if let Some(action) = self.palette_history_action_at(index) {
+            let (title, subtitle) = match action {
+                PaletteExtraAction::OpenHistory => (t!("tools-history-open"), "Tool History"),
+                PaletteExtraAction::ClearHistory => {
+                    (t!("tools-history-clear"), "Clear Tool History")
+                }
+            };
+            return Some((std::borrow::Cow::Borrowed(title), subtitle));
+        }
         if let Some((_, source)) = self.palette_source(index) {
             return Some((Cow::Owned(source.palette_title()), ""));
         }
@@ -526,6 +648,23 @@ impl App {
             return;
         };
         let Some(&action) = palette().get(index) else {
+            if let Some(tool) = self.palette_tool_at(index) {
+                let id = self.palette_id(index).map(Cow::into_owned);
+                self.close_picker();
+                self.remember_palette_item(id);
+                self.toolkit_open_tool(tool);
+                return;
+            }
+            if let Some(extra) = self.palette_history_action_at(index) {
+                let id = self.palette_id(index).map(Cow::into_owned);
+                self.close_picker();
+                self.remember_palette_item(id);
+                match extra {
+                    PaletteExtraAction::OpenHistory => self.open_tool_history(),
+                    PaletteExtraAction::ClearHistory => self.toolkit_clear_history(),
+                }
+                return;
+            }
             let Some(offset) = index.checked_sub(palette().len()) else {
                 return;
             };

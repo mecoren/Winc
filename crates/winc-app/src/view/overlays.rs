@@ -387,6 +387,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         draw_notice_rows(app, frame, &parts);
         return;
     }
+    if app.overlays.picker.tool_history() {
+        draw_tool_history_rows(app, frame, &parts);
+        return;
+    }
     if app.picker_lists_commands() || app.overlays.picker.snippets() {
         app.hits.picker_parts = draw_palette_rows(app, frame, &parts);
         return;
@@ -1040,6 +1044,56 @@ fn draw_notice_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         };
         let at = (row.x + PICKER_TEXT_X, row);
         marked_label(frame, app, app.fonts.ui, at, &text, &marked, p.text, clip);
+    }
+}
+
+/// 绘制工具箱统一执行历史：工具名、输入摘要与耗时；输入或输出摘要命中的字标出。
+fn draw_tool_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &*app.palette;
+    let list = parts.list;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = if app.toolkit.history.is_empty() {
+            t!("tools-history-empty")
+        } else {
+            t!("tools-history-no-matches")
+        };
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(entry) = app.tool_history_row(i) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        let title = winc_toolkit::catalog::find(&entry.tool_id)
+            .map_or(entry.tool_id.as_str(), |entry| entry.name.text(english));
+        let duration = format!("{} ms", entry.duration_ms);
+        let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), &duration);
+        ui_text_small(frame, app, right, row, &duration, p.text_dim, clip);
+        let room = (right - 16.0 - row.x - PICKER_TEXT_X).max(0.0);
+        let title = ellipsize(frame, title, app.fonts.ui, room);
+        let marked = app.palette_matched(&title);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let x = marked_label(frame, app, app.fonts.ui, at, &title, &marked, p.text, clip);
+        let room = (right - x - 8.0).max(0.0);
+        if room > 20.0 {
+            let summary = ellipsize(frame, &entry.input_summary, app.fonts.ui_small, room);
+            let small_row = baseline_aligned_small(app, row);
+            ui_text_small(frame, app, x + 8.0, small_row, &summary, p.text_dim, clip);
+        }
     }
 }
 

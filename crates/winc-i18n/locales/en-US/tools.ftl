@@ -222,6 +222,10 @@ tools-detect-reason-hash = Hash digest
 tools-detect-reason-url = URL link
 tools-detect-bar-label = Detected clipboard content:
 tools-detect-bar-dismiss = Dismiss
+tools-history-open = Tool History
+tools-history-clear = Clear Tool History
+tools-history-empty = No tool history yet
+tools-history-no-matches = No matching tool history
 
 tools-save-result = Save Result
 tools-pick-file = Choose File

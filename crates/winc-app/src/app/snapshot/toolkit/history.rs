@@ -30,6 +30,95 @@ fn successful_json_run_records_history_and_persists() {
 }
 
 #[test]
+fn palette_searches_and_opens_toolkit_tools() {
+    let mut app = toolkit_app();
+    app.open_palette();
+    app.overlays.picker.input.set_text(">base64");
+    app.palette_refresh();
+    let hits = app.overlays.picker.hits.clone();
+    let (position, _) = hits
+        .iter()
+        .enumerate()
+        .find(|(_, index)| {
+            app.palette_plugin_row(**index)
+                .is_some_and(|(title, _)| title.contains("Base64"))
+        })
+        .expect("命令面板应列出 Base64 工具");
+    app.overlays.picker.selected = position;
+    app.palette_accept();
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::Base64Codec));
+}
+
+#[test]
+fn palette_opens_unified_history_and_selecting_entry_opens_tool() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    paint(&mut app);
+    assert_eq!(app.toolkit.history.len(), 1);
+    press(&mut app, ToolkitHit::Editor);
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+
+    app.open_palette();
+    app.overlays.picker.input.set_text(">history");
+    app.palette_refresh();
+    let hits = app.overlays.picker.hits.clone();
+    let (position, _) = hits
+        .iter()
+        .enumerate()
+        .find(|(_, index)| {
+            app.palette_plugin_row(**index)
+                .is_some_and(|(_, subtitle)| subtitle == "Tool History")
+        })
+        .expect("命令面板应列出执行历史动作");
+    app.overlays.picker.selected = position;
+    app.palette_accept();
+    paint(&mut app);
+
+    assert!(app.overlays.picker.open);
+    assert!(app.overlays.picker.tool_history());
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+    app.overlays.picker.input.set_text("json");
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.hits, [0]);
+    app.tool_history_accept();
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::JsonFormatter));
+}
+
+#[test]
+fn palette_clear_history_action_empties_stored_entries() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    paint(&mut app);
+    assert_eq!(app.toolkit.history.len(), 1);
+
+    app.open_palette();
+    app.overlays.picker.input.set_text(">clear tool history");
+    app.palette_refresh();
+    let hits = app.overlays.picker.hits.clone();
+    let (position, _) = hits
+        .iter()
+        .enumerate()
+        .find(|(_, index)| {
+            app.palette_plugin_row(**index)
+                .is_some_and(|(_, subtitle)| subtitle == "Clear Tool History")
+        })
+        .expect("命令面板应列出清空历史动作");
+    app.overlays.picker.selected = position;
+    app.palette_accept();
+    paint(&mut app);
+    assert!(app.toolkit.history.is_empty());
+}
+
+#[test]
 fn failed_run_is_not_recorded_in_history() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::JsonFormatter);
