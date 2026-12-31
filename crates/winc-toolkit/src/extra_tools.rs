@@ -115,6 +115,97 @@ pub fn video_gif_output_path(path: &str) -> std::path::PathBuf {
     output_for(Path::new(path.trim()), "-output", "gif")
 }
 
+/// 把 RGBA 像素编码为 PNG（供 PDF 页面导出等原生渲染结果落盘）。
+///
+/// # Errors
+///
+/// 尺寸与缓冲区长度不匹配或 PNG 编码失败时返回错误。
+pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let expected = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || rgba.len() != expected {
+        return Err("invalid RGBA buffer for PNG encoding".into());
+    }
+    let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| "invalid RGBA buffer".to_owned())?;
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|e| format!("png encode: {e}"))?;
+    Ok(bytes.into_inner())
+}
+
+/// 把 RGBA 像素编码为 JPEG（透明通道按白色背景合成）。
+///
+/// # Errors
+///
+/// 尺寸与缓冲区长度不匹配或 JPEG 编码失败时返回错误。
+pub fn encode_rgba_jpeg(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
+    let expected = width as usize * height as usize * 4;
+    if width == 0 || height == 0 || rgba.len() != expected {
+        return Err("invalid RGBA buffer for JPEG encoding".into());
+    }
+    let rgba_image = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| "invalid RGBA buffer".to_owned())?;
+    let rgb = flatten_on_background(&image::DynamicImage::ImageRgba8(rgba_image), None);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92);
+    encoder
+        .encode_image(&rgb)
+        .map_err(|e| format!("jpeg encode: {e}"))?;
+    Ok(bytes.into_inner())
+}
+
+/// 解析页面范围（1 基，支持 `1-3,5,8-` 与空=全部），返回按给出顺序去重的 0 基页下标。
+///
+/// # Errors
+///
+/// 范围格式非法、包含 0 或超出总页数时返回错误。
+pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> {
+    if total == 0 {
+        return Ok(Vec::new());
+    }
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Ok((0..total).collect());
+    }
+    let mut pages = Vec::new();
+    for part in trimmed.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            return Err("invalid page range".into());
+        }
+        let (start, end) = if let Some((start, end)) = part.split_once('-') {
+            let start: usize = start
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid page number: {start}"))?;
+            let end = if end.trim().is_empty() {
+                total
+            } else {
+                end.trim()
+                    .parse()
+                    .map_err(|_| format!("invalid page number: {end}"))?
+            };
+            (start, end)
+        } else {
+            let page: usize = part
+                .parse()
+                .map_err(|_| format!("invalid page number: {part}"))?;
+            (page, page)
+        };
+        if start == 0 || start > end || end > total {
+            return Err(format!("page range out of bounds: {part} (total {total})"));
+        }
+        for page in start..=end {
+            let index = page - 1;
+            if !pages.contains(&index) {
+                pages.push(index);
+            }
+        }
+    }
+    Ok(pages)
+}
+
 fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
     let hex = text.trim().trim_start_matches('#');
     if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
@@ -957,5 +1048,27 @@ mod tests {
             .expect_err("no frames in range");
         assert!(err.contains("no frames in selected range"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn page_range_and_rgba_encoding_work() {
+        assert_eq!(parse_page_range("", 3).expect("all"), vec![0, 1, 2]);
+        assert_eq!(
+            parse_page_range("1-2,4,2", 4).expect("ranges"),
+            vec![0, 1, 3]
+        );
+        assert_eq!(parse_page_range("3-", 4).expect("open end"), vec![2, 3]);
+        assert!(parse_page_range("0", 4).is_err());
+        assert!(parse_page_range("2-1", 4).is_err());
+        assert!(parse_page_range("5", 4).is_err());
+        assert!(parse_page_range("a", 4).is_err());
+
+        let rgba = [
+            255_u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255,
+        ];
+        let png = encode_rgba_png(2, 2, &rgba).expect("png");
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let jpeg = encode_rgba_jpeg(2, 2, &rgba).expect("jpeg");
+        assert!(jpeg.starts_with(&[0xFF, 0xD8]));
+        assert!(encode_rgba_png(2, 2, &rgba[..8]).is_err());
     }
 }

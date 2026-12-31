@@ -3,7 +3,7 @@
 use super::*;
 
 #[cfg(any(windows, target_os = "macos"))]
-fn minimal_pdf() -> Vec<u8> {
+pub(super) fn minimal_pdf() -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

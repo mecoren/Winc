@@ -1514,3 +1514,50 @@ fn image_tool_action_opens_converted_result_in_editor_preview() {
         Some("in-converted.png")
     );
 }
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn pdf_editor_exports_page_images_with_range_format_and_scale() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("doc.pdf");
+    std::fs::write(&source, super::pdf_preview::minimal_pdf()).expect("写 PDF");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleAction(0)),
+        "打开预览动作保留"
+    );
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleAction(1)),
+        "导出页面图片动作"
+    );
+    app.toolkit.simple.fields[0].set_text(source.to_str().expect("路径"));
+    app.toolkit.simple.fields[1].set_text("1");
+    app.toolkit.simple.fields[2].set_text("0.5");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PDF 输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("Exported: 1 image(s)"), "{report}");
+    let png = dir.path().join("doc-page-1.png");
+    let bytes = std::fs::read(&png).expect("读取 PNG");
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    // JPEG 格式与越界页范围。
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let jpg = dir.path().join("doc-page-1.jpg");
+    let bytes = std::fs::read(&jpg).expect("读取 JPEG");
+    assert!(bytes.starts_with(&[0xFF, 0xD8]));
+
+    app.toolkit.simple.fields[1].set_text("2");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("out of bounds"), "{report}");
+}

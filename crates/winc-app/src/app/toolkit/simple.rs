@@ -208,8 +208,8 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "cron_parser" => CRON_ACTIONS,
         "timestamp_converter" => TIMESTAMP_ACTIONS,
         "ip_parser" => IP_ACTIONS,
-        "pdf_editor"
-        | "office_editor"
+        "pdf_editor" => PDF_ACTIONS,
+        "office_editor"
         | "markdown_editor"
         | "image_converter"
         | "png_compressor"
@@ -321,6 +321,23 @@ const OPEN_IN_EDITOR_ACTIONS: &[SimpleAction] = &[SimpleAction {
     },
     op: 0,
 }];
+
+const PDF_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "在编辑器中打开",
+            en: "Open in editor",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出页面图片",
+            en: "Export pages as images",
+        },
+        op: 1,
+    },
+];
 
 /// 工具是否在输入或配置变化后自动执行（与 qraft 的实时预览一致）。
 pub(crate) fn auto_run(tool_id: &str) -> bool {
@@ -698,7 +715,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "image_converter" => Some(&IMAGE),
         "png_compressor" => Some(&PNG),
         "color_blindness_simulator" => Some(&COLOR_BLIND),
-        "pdf_editor" => Some(&PATH),
+        "pdf_editor" => Some(&PDF),
         "office_editor" => Some(&PATH),
         "xml_xsd_tester" => Some(&XSD),
         "video_to_gif" => Some(&VIDEO),
@@ -748,6 +765,45 @@ const VIDEO: SimpleSpec = SimpleSpec {
                 en: "End (s, optional)",
             },
             default: "",
+        },
+    ],
+};
+
+const PDF: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "PNG",
+                en: "PNG",
+            },
+            Localized {
+                zh: "JPEG",
+                en: "JPEG",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "PDF 文件路径",
+                en: "PDF file path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "页面范围 (如 1-3,5 空=全部)",
+                en: "Page range (e.g. 1-3,5, empty = all)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "输出倍率 (0.25-4)",
+                en: "Output scale (0.25-4)",
+            },
+            default: "1",
         },
     ],
 };
@@ -3221,6 +3277,88 @@ impl App {
         self.simple_auto_run();
     }
 
+    /// PDF 页面导出为图片：按页面范围与倍率渲染并写到 PDF 同目录的 `-page-N.png/.jpg`。
+    pub(super) fn pdf_export_pages(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let range = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let scale_text = self.toolkit.simple.fields[2].text().trim().to_owned();
+        let format = self.toolkit.simple.choices[0];
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let source_path = std::path::Path::new(&source);
+            let document = winc_preview::pdf::Document::open(source_path)?;
+            let pages =
+                winc_toolkit::extra_tools::parse_page_range(&range, document.pages().len())?;
+            let scale = if scale_text.is_empty() {
+                1.0_f64
+            } else {
+                scale_text
+                    .parse::<f64>()
+                    .map_err(|_| "output scale must be a number".to_owned())?
+            };
+            if !scale.is_finite() || !(0.25..=4.0).contains(&scale) {
+                return Err("output scale must be between 0.25 and 4".into());
+            }
+            let stem = source_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("output");
+            let mut saved = Vec::new();
+            for index in pages {
+                let page = &document.pages()[index];
+                let width = (page.width * scale).round().max(1.0) as u32;
+                let height = (page.height * scale).round().max(1.0) as u32;
+                let pixels = document.render(index, width, height)?;
+                let (extension, bytes) = if format == 1 {
+                    (
+                        "jpg",
+                        winc_toolkit::extra_tools::encode_rgba_jpeg(
+                            pixels.width,
+                            pixels.height,
+                            &pixels.rgba,
+                        )?,
+                    )
+                } else {
+                    (
+                        "png",
+                        winc_toolkit::extra_tools::encode_rgba_png(
+                            pixels.width,
+                            pixels.height,
+                            &pixels.rgba,
+                        )?,
+                    )
+                };
+                let dest =
+                    source_path.with_file_name(format!("{stem}-page-{}.{extension}", index + 1));
+                winc_config::files::write_private(&dest, &bytes)
+                    .map_err(|error| format!("write image: {error}"))?;
+                saved.push(dest.display().to_string());
+            }
+            let mut report = format!("Exported: {} image(s)", saved.len());
+            for path in saved {
+                use std::fmt::Write as _;
+                let _ = write!(report, "\n- {path}");
+            }
+            Ok(report)
+        })();
+        match result {
+            Ok(output) => {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
+        self.request_redraw();
+    }
+
     /// 清空通用工具的输入、输出与与输入相关的配置字段（与 qraft 清空动作一致）。
     pub(super) fn simple_clear_input(&mut self) {
         let Some(tool) = self.toolkit.active else {
@@ -3330,6 +3468,10 @@ impl App {
                 }
             }
             self.request_redraw();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 1 {
+            self.pdf_export_pages();
             return;
         }
         if action.op == 0
