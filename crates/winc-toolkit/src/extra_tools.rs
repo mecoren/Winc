@@ -56,18 +56,60 @@ fn output_for(path: &Path, suffix: &str, extension: &str) -> std::path::PathBuf 
     path.with_file_name(name)
 }
 
-/// 图片格式转换：把 `path` 转为目标格式（下标 0=png、1=jpeg、2=webp、3=bmp），写到同目录。
+fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+fn flatten_on_background(image: &image::DynamicImage, background: Option<&str>) -> image::RgbImage {
+    let bg = background
+        .and_then(parse_hex_color)
+        .unwrap_or([255, 255, 255]);
+    let rgba = image.to_rgba8();
+    let mut out = image::RgbImage::new(rgba.width(), rgba.height());
+    for (x, y, pixel) in rgba.enumerate_pixels() {
+        let [r, g, b, a] = pixel.0;
+        let alpha = f32::from(a) / 255.0;
+        let blend = |src: u8, dst: u8| -> u8 {
+            (f32::from(src) * alpha + f32::from(dst) * (1.0 - alpha)).round() as u8
+        };
+        out.put_pixel(
+            x,
+            y,
+            image::Rgb([blend(r, bg[0]), blend(g, bg[1]), blend(b, bg[2])]),
+        );
+    }
+    out
+}
+
+/// 图片格式转换（对齐 qraft：PNG/JPEG/WebP/BMP、精确宽度或缩放百分比、JPEG 质量、
+/// JPEG 透明背景合成）。
 ///
 /// # Errors
 ///
 /// 读取、解码或编码目标格式失败时返回错误。
-pub fn image_convert(path: &str, format: usize, width: Option<u32>) -> Result<String, String> {
+pub fn image_convert_with(
+    path: &str,
+    format: usize,
+    width: Option<u32>,
+    scale_percent: Option<u32>,
+    quality: u8,
+    background: Option<&str>,
+) -> Result<String, String> {
     let source = Path::new(path.trim());
     let mut image = image::open(source).map_err(|e| format!("open image: {e}"))?;
     if let Some(width) = width.filter(|width| *width > 0) {
         let height = (u64::from(image.height()) * u64::from(width)
             / u64::from(image.width().max(1)))
         .max(1) as u32;
+        image = image.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
+    } else if let Some(percent) = scale_percent.filter(|percent| *percent > 0 && *percent != 100) {
+        let width = (u64::from(image.width()) * u64::from(percent) / 100).max(1) as u32;
+        let height = (u64::from(image.height()) * u64::from(percent) / 100).max(1) as u32;
         image = image.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
     }
     let (ext, suffix) = match format {
@@ -78,71 +120,217 @@ pub fn image_convert(path: &str, format: usize, width: Option<u32>) -> Result<St
         _ => return Err(format!("unknown image format: {format}")),
     };
     let dest = output_for(source, suffix, ext);
-    image.save(&dest).map_err(|e| format!("save image: {e}"))?;
+    if format == 1 || (background.is_some() && format != 0) {
+        let rgb = flatten_on_background(&image, background);
+        if format == 1 {
+            let file = std::fs::File::create(&dest).map_err(|e| format!("create image: {e}"))?;
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                std::io::BufWriter::new(file),
+                quality.clamp(1, 100),
+            );
+            encoder
+                .encode_image(&rgb)
+                .map_err(|e| format!("encode image: {e}"))?;
+        } else {
+            rgb.save(&dest).map_err(|e| format!("save image: {e}"))?;
+        }
+    } else {
+        image.save(&dest).map_err(|e| format!("save image: {e}"))?;
+    }
+    let (out_width, out_height) = (image.width(), image.height());
     Ok(format!(
         "Saved: {}\nSize: {}x{}\nBytes: {}",
         dest.display(),
-        image.width(),
-        image.height(),
+        match width {
+            Some(width) if width > 0 => width,
+            _ => out_width,
+        },
+        out_height,
         std::fs::metadata(&dest).map_or(0, |m| m.len())
     ))
 }
 
-/// PNG 压缩：重新编码为 PNG（`level` 仅影响说明；使用最佳压缩）。
+/// 图片格式转换（兼容旧入口）。
+///
+/// # Errors
+///
+/// 读取、解码或编码目标格式失败时返回错误。
+pub fn image_convert(path: &str, format: usize, width: Option<u32>) -> Result<String, String> {
+    image_convert_with(path, format, width, None, 92, None)
+}
+
+fn quantize_rgba(image: &mut image::RgbaImage, levels: u32, dither: bool) {
+    let levels = levels.clamp(2, 16);
+    let step = 255.0_f32 / (levels - 1) as f32;
+    let quantize = |value: f32| -> f32 { ((value / step).round() * step).clamp(0.0, 255.0) };
+    let (width, height) = image.dimensions();
+    if !dither {
+        for pixel in image.pixels_mut() {
+            for channel in 0..3 {
+                pixel.0[channel] = quantize(f32::from(pixel.0[channel])).round() as u8;
+            }
+        }
+        return;
+    }
+    let mut errors = vec![[0.0_f32; 3]; (width * height) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y * width + x) as usize;
+            let error = errors[index];
+            let pixel = image.get_pixel_mut(x, y);
+            let mut diff = [0.0_f32; 3];
+            for channel in 0..3 {
+                let old = f32::from(pixel.0[channel]) + error[channel];
+                let new = quantize(old);
+                diff[channel] = old - new;
+                pixel.0[channel] = new.round() as u8;
+            }
+            let mut spread = |dx: i32, dy: i32, factor: f32| {
+                let nx = x as i32 + dx;
+                let ny = y as i32 + dy;
+                if nx >= 0 && ny >= 0 && nx < width as i32 && ny < height as i32 {
+                    let neighbor = &mut errors[(ny as u32 * width + nx as u32) as usize];
+                    for channel in 0..3 {
+                        neighbor[channel] += diff[channel] * factor;
+                    }
+                }
+            };
+            spread(1, 0, 7.0 / 16.0);
+            spread(-1, 1, 3.0 / 16.0);
+            spread(0, 1, 5.0 / 16.0);
+            spread(1, 1, 1.0 / 16.0);
+        }
+    }
+}
+
+/// PNG 压缩（对齐 qraft：无损等级、调色板量化近似、Floyd-Steinberg 抖动、大小/耗时报告）。
+///
+/// # Errors
+///
+/// 读取、解码或 PNG 编码失败时返回错误。
+pub fn png_compress_with(
+    path: &str,
+    lossy: bool,
+    level: usize,
+    colors: usize,
+    dither: bool,
+) -> Result<String, String> {
+    use image::ImageEncoder as _;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let started = std::time::Instant::now();
+    let source = Path::new(path.trim());
+    let before = std::fs::metadata(source).map_or(0, |m| m.len());
+    let mut image = image::open(source)
+        .map_err(|e| format!("open png: {e}"))?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    if lossy {
+        let colors = colors.clamp(2, 255);
+        let levels = (colors as f64).cbrt().round().clamp(2.0, 16.0) as u32;
+        quantize_rgba(&mut image, levels, dither);
+    }
+    let dest = output_for(source, ".min", "png");
+    let compression = match level {
+        0 | 1 => CompressionType::Fast,
+        2..=3 => CompressionType::Default,
+        _ => CompressionType::Best,
+    };
+    let file = std::fs::File::create(&dest).map_err(|e| format!("create png: {e}"))?;
+    let writer = std::io::BufWriter::new(file);
+    let encoder = PngEncoder::new_with_quality(writer, compression, FilterType::Adaptive);
+    encoder
+        .write_image(
+            image.as_raw(),
+            width,
+            height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("save png: {e}"))?;
+    let after = std::fs::metadata(&dest).map_or(0, |m| m.len());
+    let saving = if before == 0 {
+        0.0
+    } else {
+        (1.0 - after as f64 / before as f64) * 100.0
+    };
+    Ok(format!(
+        "Saved: {}\nMode: {}\nBefore: {before} bytes\nAfter: {after} bytes\nSaving: {saving:.1}%\nDuration: {} ms",
+        dest.display(),
+        if lossy { "lossy" } else { "lossless" },
+        started.elapsed().as_millis()
+    ))
+}
+
+/// PNG 压缩（兼容旧入口）。
 ///
 /// # Errors
 ///
 /// 读取/解码/保存失败时返回错误。
 pub fn png_compress(path: &str) -> Result<String, String> {
-    let source = Path::new(path.trim());
-    let before = std::fs::metadata(source).map_or(0, |m| m.len());
-    let image = image::open(source).map_err(|e| format!("open png: {e}"))?;
-    let dest = output_for(source, ".min", "png");
-    image.save(&dest).map_err(|e| format!("save png: {e}"))?;
-    let after = std::fs::metadata(&dest).map_or(0, |m| m.len());
-    Ok(format!(
-        "Saved: {}\nBefore: {before} bytes\nAfter: {after} bytes",
-        dest.display()
-    ))
+    png_compress_with(path, false, 6, 255, false)
 }
 
-/// 色盲模拟：对图片应用颜色矩阵并保存为新 PNG。
+fn srgb_to_linear(value: u8) -> f32 {
+    let c = f32::from(value) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    let c = value.clamp(0.0, 1.0);
+    let out = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (out * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// 色盲模拟（对齐 qraft：线性 RGB 矩阵、1200px 最大边长、四种预设）。
 ///
 /// # Errors
 ///
-/// 读取/保存失败时返回错误。
+/// 读取/保存失败或预设未知时返回错误。
 pub fn color_blindness(path: &str, preset: usize) -> Result<String, String> {
     const MATRICES: [[[f32; 3]; 3]; 4] = [
         [
-            [0.567, 0.433, 0.0],
-            [0.558, 0.442, 0.0],
-            [0.0, 0.242, 0.758],
+            [0.112_38, 0.887_62, 0.0],
+            [0.112_38, 0.887_62, 0.0],
+            [0.004_01, -0.004_01, 1.0],
         ],
-        [[0.625, 0.375, 0.0], [0.7, 0.3, 0.0], [0.0, 0.3, 0.7]],
-        [[0.95, 0.05, 0.0], [0.0, 0.433, 0.567], [0.0, 0.475, 0.525]],
         [
-            [0.299, 0.587, 0.114],
-            [0.299, 0.587, 0.114],
-            [0.299, 0.587, 0.114],
+            [0.292_75, 0.707_25, 0.0],
+            [0.292_75, 0.707_25, 0.0],
+            [-0.022_34, 0.022_34, 1.0],
+        ],
+        [
+            [1.0, 0.144_61, -0.144_61],
+            [0.0, 0.859_24, 0.140_76],
+            [0.0, 0.859_24, 0.140_76],
+        ],
+        [
+            [0.2126, 0.7152, 0.0722],
+            [0.2126, 0.7152, 0.0722],
+            [0.2126, 0.7152, 0.0722],
         ],
     ];
     let matrix = MATRICES
         .get(preset)
         .ok_or_else(|| format!("unknown color blindness preset: {preset}"))?;
     let source = Path::new(path.trim());
-    let mut image = image::open(source)
-        .map_err(|e| format!("open image: {e}"))?
-        .to_rgba8();
+    let mut dynamic = image::open(source).map_err(|e| format!("open image: {e}"))?;
+    if dynamic.width() > 1200 || dynamic.height() > 1200 {
+        dynamic = dynamic.thumbnail(1200, 1200);
+    }
+    let mut image = dynamic.to_rgba8();
     for pixel in image.pixels_mut() {
         let [r, g, b, a] = pixel.0;
-        let rf = f32::from(r);
-        let gf = f32::from(g);
-        let bf = f32::from(b);
-        let convert = |row: [f32; 3]| {
-            (row[0] * rf + row[1] * gf + row[2] * bf)
-                .clamp(0.0, 255.0)
-                .round() as u8
-        };
+        let rl = srgb_to_linear(r);
+        let gl = srgb_to_linear(g);
+        let bl = srgb_to_linear(b);
+        let convert = |row: [f32; 3]| linear_to_srgb(row[0] * rl + row[1] * gl + row[2] * bl);
         pixel.0 = [
             convert(matrix[0]),
             convert(matrix[1]),
@@ -152,7 +340,12 @@ pub fn color_blindness(path: &str, preset: usize) -> Result<String, String> {
     }
     let dest = output_for(source, "-simulated", "png");
     image.save(&dest).map_err(|e| format!("save image: {e}"))?;
-    Ok(format!("Saved: {}\nPreset: {preset}", dest.display()))
+    Ok(format!(
+        "Saved: {}\nPreset: {preset}\nSize: {}x{}",
+        dest.display(),
+        image.width(),
+        image.height()
+    ))
 }
 
 /// 用 XSD 校验 XML，返回校验结果。
@@ -201,12 +394,16 @@ Warnings: {}",
     Ok(out)
 }
 
-/// 将动画 GIF 重新采样为 GIF（读取首轮帧，按宽度等比缩放；视频容器需先转为 GIF）。
+/// 动画 GIF 重采样（对齐 qraft 选项：宽度、FPS 抽帧；真实视频容器仍给出本地提示）。
 ///
 /// # Errors
 ///
 /// 文件无法读取、不是 GIF 或编码失败时返回错误。
-pub fn video_to_gif(path: &str, width: Option<u32>) -> Result<String, String> {
+pub fn video_to_gif_with(
+    path: &str,
+    width: Option<u32>,
+    fps: Option<u32>,
+) -> Result<String, String> {
     use image::AnimationDecoder;
     use image::codecs::gif::{GifDecoder, GifEncoder};
     let source = Path::new(path.trim());
@@ -221,31 +418,56 @@ pub fn video_to_gif(path: &str, width: Option<u32>) -> Result<String, String> {
     if frames.is_empty() {
         return Err("no frames".into());
     }
+    let width = width.filter(|width| *width > 0).map(|w| w.min(1920));
     let dest = output_for(source, "-output", "gif");
     let out = std::fs::File::create(&dest).map_err(|e| format!("create: {e}"))?;
     let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(out), 10);
     let mut count = 0_usize;
+    let mut elapsed_ms = 0_u64;
+    let mut next_sample = 0_u64;
+    let min_interval = fps
+        .filter(|fps| *fps > 0)
+        .map(|fps| 1000 / u64::from(fps.min(60)))
+        .unwrap_or(0);
     for frame in frames {
         let (num, den) = frame.delay().numer_denom_ms();
+        let delay_ms = u64::from(num.max(10)) / u64::from(den.max(1));
+        if min_interval > 0 && elapsed_ms + delay_ms < next_sample {
+            elapsed_ms += delay_ms;
+            continue;
+        }
+        if min_interval > 0 {
+            next_sample = elapsed_ms + min_interval;
+        }
+        elapsed_ms += delay_ms;
         let mut image = image::DynamicImage::ImageRgba8(frame.into_buffer());
-        if let Some(width) = width.filter(|width| *width > 0) {
+        if let Some(width) = width {
             let height = (u64::from(image.height()) * u64::from(width)
                 / u64::from(image.width().max(1)))
             .max(1) as u32;
             image = image.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
         }
         let rgba = image.to_rgba8();
-        let delay = image::Delay::from_numer_denom_ms(num.max(10), den.max(1));
+        let delay = image::Delay::from_numer_denom_ms(min_interval.max(10) as u32, 1);
         encoder
             .encode_frame(image::Frame::from_parts(rgba, 0, 0, delay))
             .map_err(|e| format!("encode: {e}"))?;
         count += 1;
     }
     Ok(format!(
-        "Saved: {}
-Frames: {count}",
-        dest.display()
+        "Saved: {}\nFrames: {count}\nFPS: {}",
+        dest.display(),
+        fps.unwrap_or(0)
     ))
+}
+
+/// 将动画 GIF 重新采样为 GIF（兼容旧入口）。
+///
+/// # Errors
+///
+/// 文件无法读取、不是 GIF 或编码失败时返回错误。
+pub fn video_to_gif(path: &str, width: Option<u32>) -> Result<String, String> {
+    video_to_gif_with(path, width, None)
 }
 
 #[derive(Clone)]
@@ -441,5 +663,32 @@ mod tests {
             list_compare_with("a\n\nB", "a", 1, false, true, false),
             "a\nB"
         );
+    }
+
+    #[test]
+    fn enhanced_image_and_video_options_work() {
+        let dir = std::env::temp_dir().join(format!("winc-media-opts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("in.png");
+        let image = image::RgbaImage::from_pixel(8, 4, image::Rgba([255, 0, 0, 128]));
+        image.save(&source).expect("save");
+        let path = source.to_str().expect("path");
+
+        let converted =
+            image_convert_with(path, 1, None, Some(50), 80, Some("#00ff00")).expect("convert");
+        assert!(converted.contains("Size: 4x2"));
+        let jpg = dir.join("in-converted.jpg");
+        assert!(jpg.exists());
+
+        let compressed = png_compress_with(path, true, 6, 64, true).expect("compress");
+        assert!(compressed.contains("Mode: lossy"));
+        assert!(compressed.contains("Saving:"));
+        let lossless = png_compress_with(path, false, 1, 255, false).expect("lossless");
+        assert!(lossless.contains("Mode: lossless"));
+
+        let simulated = color_blindness(path, 0).expect("simulate");
+        assert!(simulated.contains("Preset: 0"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

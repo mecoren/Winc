@@ -616,3 +616,41 @@ fn qrcode_tool_scans_image_through_pick() {
     let output = app.toolkit.generic.output.expect("输出文档");
     assert_eq!(text(&app, output), "scan me");
 }
+
+#[test]
+fn image_and_folder_tools_use_new_options() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("in.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("img", 64).expect("png");
+    std::fs::write(&source, png).expect("save png");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[1].set_text("4");
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    let report = text(&app, output);
+    assert!(report.contains("Size: 4x4"), "report: {report}");
+    assert!(dir.path().join("in-converted.png").exists());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "png_compressor");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Mode: lossy"));
+
+    std::fs::write(dir.path().join("note.txt"), "hello search\n").expect("write");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "folder_analyzer");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.toolkit.simple.fields[1].set_text("hello");
+    app.toolkit.simple.fields[2].set_text("txt");
+    app.toolkit_file_opened(dir.path());
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("note.txt:1:1: hello search"));
+}

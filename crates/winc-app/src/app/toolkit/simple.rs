@@ -144,6 +144,14 @@ pub(crate) fn auto_run(tool_id: &str) -> bool {
             | "list_comparer"
             | "cron_parser"
             | "markdown_editor"
+            | "folder_analyzer"
+            | "image_metadata"
+            | "image_converter"
+            | "png_compressor"
+            | "color_blindness_simulator"
+            | "video_to_gif"
+            | "pdf_editor"
+            | "office_editor"
     )
 }
 
@@ -158,6 +166,14 @@ pub(crate) fn config_only(tool_id: &str) -> bool {
             | "uuid_generator"
             | "ulid_generator"
             | "nanoid_generator"
+            | "folder_analyzer"
+            | "image_metadata"
+            | "image_converter"
+            | "png_compressor"
+            | "color_blindness_simulator"
+            | "video_to_gif"
+            | "pdf_editor"
+            | "office_editor"
     )
 }
 
@@ -175,7 +191,7 @@ pub(crate) fn config_h(tool_id: &str) -> f32 {
 pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
     match tool_id {
         "folder_analyzer" => SimpleExtras {
-            toggles: &[],
+            toggles: FOLDER_TOGGLES,
             pick: Some(SimplePick {
                 folder: true,
                 field: 0,
@@ -215,7 +231,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
             save: None,
         },
         "png_compressor" => SimpleExtras {
-            toggles: &[],
+            toggles: PNG_TOGGLES,
             pick: Some(SimplePick {
                 folder: false,
                 field: 0,
@@ -446,12 +462,12 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "duplicate_detector" => Some(&DUPLICATE),
         "qrcode_tool" => Some(&QRCODE),
         "cron_parser" => Some(&CRON),
-        "folder_analyzer" => Some(&PATH),
+        "folder_analyzer" => Some(&FOLDER),
         "image_metadata" => Some(&PATH),
         "markdown_editor" => Some(&PLAIN),
         "list_comparer" => Some(&LIST_COMPARE),
         "image_converter" => Some(&IMAGE),
-        "png_compressor" => Some(&PATH),
+        "png_compressor" => Some(&PNG),
         "color_blindness_simulator" => Some(&COLOR_BLIND),
         "pdf_editor" => Some(&PATH),
         "office_editor" => Some(&PATH),
@@ -471,8 +487,8 @@ const VIDEO: SimpleSpec = SimpleSpec {
     fields: &[
         SimpleField {
             label: Localized {
-                zh: "GIF 路径",
-                en: "GIF path",
+                zh: "视频 / GIF 路径",
+                en: "Video / GIF path",
             },
             default: "",
         },
@@ -480,6 +496,13 @@ const VIDEO: SimpleSpec = SimpleSpec {
             label: Localized {
                 zh: "输出宽度",
                 en: "Output width",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "FPS (可选)",
+                en: "FPS (optional)",
             },
             default: "",
         },
@@ -507,6 +530,80 @@ const PATH: SimpleSpec = SimpleSpec {
         default: "",
     }],
 };
+
+const FOLDER: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "扫描",
+                en: "Scan",
+            },
+            Localized {
+                zh: "搜索",
+                en: "Search",
+            },
+            Localized {
+                zh: "文件检查",
+                en: "File inspect",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "文件 / 文件夹路径",
+                en: "File / folder path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "搜索模式 / 关键词",
+                en: "Search pattern / keyword",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "扩展名过滤 (txt,rs)",
+                en: "Extensions (txt,rs)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "匹配上限",
+                en: "Match limit",
+            },
+            default: "200",
+        },
+    ],
+};
+
+const FOLDER_TOGGLES: &[SimpleToggle] = &[
+    SimpleToggle {
+        label: Localized {
+            zh: "包含隐藏文件",
+            en: "Include hidden",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "正则模式",
+            en: "Regex",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "忽略大小写",
+            en: "Case insensitive",
+        },
+        default: true,
+    },
+];
 
 const GZIP: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
@@ -1970,13 +2067,81 @@ const IMAGE: SimpleSpec = SimpleSpec {
         },
         SimpleField {
             label: Localized {
-                zh: "宽度",
-                en: "Width",
+                zh: "宽度 (可选)",
+                en: "Width (optional)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "缩放 % (可选)",
+                en: "Scale % (optional)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "JPEG 质量 (1-100)",
+                en: "JPEG quality (1-100)",
+            },
+            default: "92",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "背景色 (#rrggbb, 可选)",
+                en: "Background (#rrggbb, optional)",
             },
             default: "",
         },
     ],
 };
+
+const PNG: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "无损",
+                en: "Lossless",
+            },
+            Localized {
+                zh: "有损 (颜色量化)",
+                en: "Lossy (quantize)",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "PNG 路径",
+                en: "PNG path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "压缩等级 1-6",
+                en: "Level 1-6",
+            },
+            default: "6",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "颜色数 (64/128/192/255)",
+                en: "Colors (64/128/192/255)",
+            },
+            default: "128",
+        },
+    ],
+};
+
+const PNG_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "Floyd-Steinberg 抖动",
+        en: "Floyd-Steinberg dither",
+    },
+    default: false,
+}];
 
 const COLOR_BLIND: SimpleSpec = SimpleSpec {
     options: &[SimpleOption {
@@ -2285,7 +2450,16 @@ pub(crate) fn run(
             };
             winc_toolkit::utility_tools::cron_schedule(&expression, count, timezone)
         }
-        "folder_analyzer" => winc_toolkit::file_tools::folder_analyze(&fields[0]),
+        "folder_analyzer" => {
+            let limit = fields[3].trim().parse::<usize>().unwrap_or(200);
+            match choices[0] {
+                1 => winc_toolkit::file_tools::folder_search(
+                    &fields[0], &fields[1], toggles[1], toggles[2], &fields[2], toggles[0], limit,
+                ),
+                2 => winc_toolkit::file_tools::file_inspect(&fields[0]),
+                _ => winc_toolkit::file_tools::folder_analyze_with(&fields[0], toggles[0], limit),
+            }
+        }
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
         "markdown_editor" => Ok(winc_toolkit::extra_tools::markdown_html(input)),
         "list_comparer" => {
@@ -2296,9 +2470,24 @@ pub(crate) fn run(
         }
         "image_converter" => {
             let width = fields[1].trim().parse::<u32>().ok();
-            winc_toolkit::extra_tools::image_convert(&fields[0], choices[0], width)
+            let scale = fields[2].trim().parse::<u32>().ok();
+            let quality = fields[3].trim().parse::<u8>().unwrap_or(92);
+            let background = (!fields[4].trim().is_empty()).then_some(fields[4].trim());
+            winc_toolkit::extra_tools::image_convert_with(
+                &fields[0], choices[0], width, scale, quality, background,
+            )
         }
-        "png_compressor" => winc_toolkit::extra_tools::png_compress(&fields[0]),
+        "png_compressor" => {
+            let level = fields[1].trim().parse::<usize>().unwrap_or(6);
+            let colors = fields[2].trim().parse::<usize>().unwrap_or(128);
+            winc_toolkit::extra_tools::png_compress_with(
+                &fields[0],
+                choices[0] == 1,
+                level,
+                colors,
+                toggles[0],
+            )
+        }
         "color_blindness_simulator" => {
             winc_toolkit::extra_tools::color_blindness(&fields[0], choices[0])
         }
@@ -2306,7 +2495,8 @@ pub(crate) fn run(
         "office_editor" => office_view(&fields[0]),
         "video_to_gif" => {
             let width = fields[1].trim().parse::<u32>().ok();
-            winc_toolkit::extra_tools::video_to_gif(&fields[0], width)
+            let fps = fields[2].trim().parse::<u32>().ok();
+            winc_toolkit::extra_tools::video_to_gif_with(&fields[0], width, fps)
         }
         "xml_xsd_tester" => {
             #[allow(
