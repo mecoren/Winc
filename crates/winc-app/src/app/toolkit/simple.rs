@@ -2619,7 +2619,18 @@ impl App {
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
         let id = tool.id();
-        self.toolkit.simple.reset(id);
+        if let Some(snapshot) = self.toolkit.generic_states.get(id).cloned() {
+            self.toolkit.simple = snapshot.simple;
+            self.toolkit.simple.tool = Some(id);
+            self.toolkit.generic = ToolDocs {
+                saved_input: snapshot.saved_input,
+                saved_output: snapshot.saved_output,
+                ..ToolDocs::default()
+            };
+        } else {
+            self.toolkit.simple.reset(id);
+            self.toolkit.generic = ToolDocs::default();
+        }
         self.toolkit.simple_auto_due = None;
         self.toolkit.simple_seen_revision = None;
         self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);

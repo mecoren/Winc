@@ -18,7 +18,7 @@ mod prefs;
 pub(crate) mod simple;
 mod text_compare;
 use simple::SimpleToolState;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use winc_core::Selection;
@@ -317,6 +317,17 @@ pub(crate) struct JsonReport {
     pub elapsed_ms: u64,
 }
 
+/// 通用工具关闭后的快照：保留各自输入、输出与配置，切换工具时互不串用。
+#[derive(Debug, Clone)]
+pub(crate) struct GenericToolSnapshot {
+    /// 上次关闭时的输入文本。
+    pub saved_input: String,
+    /// 上次关闭时的输出文本。
+    pub saved_output: String,
+    /// 分段选项、单行输入与开关状态。
+    pub simple: SimpleToolState,
+}
+
 /// 工具及其输入、输出文档，以及文档关闭后保留的文本。
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ToolDocs {
@@ -549,6 +560,8 @@ pub(crate) struct ToolkitState {
     pub simple_seen_revision: Option<u64>,
     /// 通用纯文本工具的输入、输出文档。
     pub generic: ToolDocs,
+    /// 各通用工具上次关闭时的输入、输出与配置，按工具标识隔离。
+    pub generic_states: HashMap<&'static str, GenericToolSnapshot>,
 }
 
 impl ToolkitState {
@@ -1398,6 +1411,14 @@ impl App {
         let docs_mut = self.docs_mut(tool);
         docs_mut.input = None;
         docs_mut.output = None;
+        if let ToolId::Generic(id) = tool {
+            let snapshot = GenericToolSnapshot {
+                saved_input: self.toolkit.generic.saved_input.clone(),
+                saved_output: self.toolkit.generic.saved_output.clone(),
+                simple: self.toolkit.simple.clone(),
+            };
+            self.toolkit.generic_states.insert(id, snapshot);
+        }
         if let Some(id) = keep
             && let Some(index) = self.editor.index_of(id)
             && index < self.editor.tab_count()

@@ -618,6 +618,55 @@ fn qrcode_tool_scans_image_through_pick() {
 }
 
 #[test]
+fn generic_tools_isolate_and_restore_their_state() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("<b>x</b>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let html_output = app.toolkit.generic.output.expect("HTML 输出文档");
+    assert_eq!(text(&app, html_output), "<b>x</b>");
+    assert_eq!(app.toolkit.simple.choices[0], 1);
+
+    // 切到另一个通用工具：不能带入 HTML 的输入、输出或选项。
+    open_generic(&mut app, "gzip_codec");
+    assert_eq!(app.toolkit.simple.tool, Some("gzip_codec"));
+    let gzip_input = app.toolkit.generic.input.expect("GZip 输入文档");
+    let gzip_output = app.toolkit.generic.output.expect("GZip 输出文档");
+    assert_eq!(text(&app, gzip_input), "");
+    assert_eq!(text(&app, gzip_output), "");
+    assert_eq!(app.toolkit.simple.choices[0], 0);
+
+    app.run(winc_editor::Command::Insert("hello".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let encoded = text(&app, gzip_output);
+    assert!(!encoded.is_empty());
+
+    // 切回 HTML：输入、输出、方向选项都恢复；切到编辑器再打开同样恢复。
+    open_generic(&mut app, "html_codec");
+    let html_input = app.toolkit.generic.input.expect("HTML 输入文档");
+    let html_output = app.toolkit.generic.output.expect("HTML 输出文档");
+    assert_eq!(text(&app, html_input), "<b>x</b>");
+    assert_eq!(text(&app, html_output), "<b>x</b>");
+    assert_eq!(app.toolkit.simple.choices[0], 1);
+
+    press(&mut app, ToolkitHit::Editor);
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    open_generic(&mut app, "html_codec");
+    let html_input = app.toolkit.generic.input.expect("HTML 输入文档");
+    let html_output = app.toolkit.generic.output.expect("HTML 输出文档");
+    assert_eq!(text(&app, html_input), "<b>x</b>");
+    assert_eq!(text(&app, html_output), "<b>x</b>");
+    assert_eq!(app.toolkit.simple.choices[0], 1);
+}
+
+#[test]
 fn image_and_folder_tools_use_new_options() {
     let dir = tempfile::tempdir().expect("临时目录");
     let source = dir.path().join("in.png");
