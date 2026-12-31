@@ -211,6 +211,17 @@ tools-json-tree-inferred-date = 日期
 tools-json-clipboard-fill = 检测到剪贴板中的 JSON，是否填入当前文档？
 tools-json-clipboard-fill-ok = 填入
 tools-json-clipboard-dismiss = 忽略剪贴板建议
+tools-detect-reason-pem = PEM 证书
+tools-detect-reason-key-pem = 公钥/私钥 PEM
+tools-detect-reason-jwt = JWT 结构
+tools-detect-reason-json = JSON 内容
+tools-detect-reason-base64 = Base64 编码
+tools-detect-reason-url-encoded = URL 编码片段
+tools-detect-reason-timestamp = Unix 时间戳
+tools-detect-reason-hash = 哈希摘要
+tools-detect-reason-url = URL 链接
+tools-detect-bar-label = 检测到剪贴板内容:
+tools-detect-bar-dismiss = 关闭提示
 
 tools-save-result = 保存结果
 tools-pick-file = 选择文件

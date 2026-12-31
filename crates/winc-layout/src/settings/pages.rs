@@ -460,9 +460,12 @@ impl Setting {
             | S::CommunityStatus
             | S::CommunityRetry
             | S::CommunityPlugin(_) => SettingsPage::Plugins,
-            S::GitModule | S::TerminalModule | S::RemoteModule | S::PluginsModule => {
-                SettingsPage::Modules
-            }
+            S::GitModule
+            | S::ToolsModule
+            | S::ToolsSmartDetection
+            | S::TerminalModule
+            | S::RemoteModule
+            | S::PluginsModule => SettingsPage::Modules,
             S::DebugLanguage(_) | S::AddDebugLanguage | S::DebugAdapter(_) | S::AddDebugAdapter => {
                 SettingsPage::Debug
             }

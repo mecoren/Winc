@@ -29,6 +29,7 @@ use winc_theme::*;
 mod alert;
 mod bar_buttons;
 mod card;
+mod clipboard_bar;
 mod controls;
 mod dialog;
 mod diff;
@@ -295,6 +296,7 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
 
     // 拆分后最后画前台窗格：浮层和各区域记下的位置都是它的。
     app.draw_panes(|app, front| draw_pane(app, frame, front));
+    clipboard_bar::draw(app, frame);
     if !partial {
         toolkit::draw_page_chrome(app, frame);
     }

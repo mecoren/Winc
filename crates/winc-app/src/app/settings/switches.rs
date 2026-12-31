@@ -103,6 +103,8 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate != Some(false),
             Setting::SystemTitleBar => self.config.ui_native_title_bar == Some(true),
             Setting::GitModule => self.git_enabled(),
+            Setting::ToolsModule => self.tools_enabled(),
+            Setting::ToolsSmartDetection => self.config.tools_smart_detection == Some(true),
             Setting::ProxyGit => self.config.network_proxy_git != Some(false),
             Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
             Setting::Telemetry => self.config.telemetry_enabled != Some(false),
@@ -340,6 +342,19 @@ impl App {
             Setting::AiVerifyCertificate => self.config.ai_verify_certificate = Some(on),
             Setting::SystemTitleBar => self.config.ui_native_title_bar = Some(on),
             Setting::GitModule => self.config.git_enabled = Some(on),
+            Setting::ToolsModule => {
+                self.config.tools_enabled = Some(on);
+                if !on {
+                    self.toolkit_sync();
+                }
+                self.toolkit_check_clipboard();
+                self.relayout();
+            }
+            Setting::ToolsSmartDetection => {
+                self.config.tools_smart_detection = Some(on);
+                self.toolkit_check_clipboard();
+                self.relayout();
+            }
             Setting::ProxyGit => {
                 self.config.network_proxy_git = Some(on);
                 winc_editor::proxy::configure(&self.config);

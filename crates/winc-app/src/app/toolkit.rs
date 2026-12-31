@@ -175,6 +175,12 @@ pub(crate) enum ToolkitHit {
     JsonClipboardFill,
     /// JSON：忽略当前剪贴板填充候选。
     JsonClipboardDismiss,
+    /// 全局剪贴板检测条：点击第 `index` 条建议工具，打开并预填剪贴板原文。
+    ClipboardDetect(usize),
+    /// 全局剪贴板检测条：关闭提示。
+    ClipboardDismiss,
+    /// 全局剪贴板检测条的空白区域：遮挡下方内容，不触发动作。
+    ClipboardBar,
     /// 通用工具页的分段选项：选项下标与选中项。
     SimpleOption(usize, usize),
     /// 通用工具页的单行文本选项。
@@ -552,6 +558,12 @@ pub(crate) struct ToolkitState {
     pub json_clipboard_fill: Option<String>,
     /// 本会话中已经忽略过的剪贴板内容。
     pub json_clipboard_dismissed: HashSet<String>,
+    /// 全局智能检测得到的建议工具（置信度降序，最多 3 条）。
+    pub detect_tools: Vec<winc_toolkit::clipboard_detect::Detection>,
+    /// 与 `detect_tools` 对应的剪贴板原文，点击建议时用于预填目标工具。
+    pub detect_text: String,
+    /// 当前提示是否已被用户关闭；下一次窗口聚焦或打开工具时重置。
+    pub detect_dismissed: bool,
     /// 通用纯文本工具页的当前状态。
     pub simple: SimpleToolState,
     /// 通用工具输入变化后等待自动执行的时刻（400ms 防抖）。
@@ -1019,6 +1031,9 @@ impl App {
             }
             ToolkitHit::JsonClipboardFill => self.json_clipboard_accept(),
             ToolkitHit::JsonClipboardDismiss => self.json_clipboard_dismiss(),
+            ToolkitHit::ClipboardDetect(index) => self.toolkit_detect_open(index),
+            ToolkitHit::ClipboardDismiss => self.toolkit.detect_dismissed = true,
+            ToolkitHit::ClipboardBar => {}
             ToolkitHit::SimpleOption(option, value) => self.simple_choose_option(option, value),
             ToolkitHit::SimpleField(index) => self.set_focus(Focus::ToolkitOption(index)),
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),

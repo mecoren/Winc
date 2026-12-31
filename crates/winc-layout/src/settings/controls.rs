@@ -256,6 +256,8 @@ impl Setting {
             | Setting::LspInlayHints
             | Setting::LspProblems
             | Setting::GitModule
+            | Setting::ToolsModule
+            | Setting::ToolsSmartDetection
             | Setting::ProxyGit
             | Setting::ProxyAi
             | Setting::Telemetry

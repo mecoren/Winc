@@ -452,6 +452,10 @@ pub enum Setting {
     ExternalTerminal,
     /// Git 模块的开关。
     GitModule,
+    /// 开发者工具箱模块的开关（`tools.enabled`）。
+    ToolsModule,
+    /// 剪贴板智能检测（`tools.smartDetection`）。
+    ToolsSmartDetection,
     /// Git 工作树目录（`git.worktreeRoot`）。
     GitWorktreeRoot,
     /// 发布、推送或同步分支前确认（`git.confirmPush`）。

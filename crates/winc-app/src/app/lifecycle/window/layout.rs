@@ -118,8 +118,8 @@ impl App {
             Layout::search_rect(self.layout.editor, rows, self.layout.scrollbar_hit());
 
         // 工具页在顶栏区域绘制标签栏或配置面板，并在其下留出输入、输出两栏的头部；
-        // 窗格的编辑区随之下移。
-        let shift = self.toolkit_editor_shift();
+        // 全局剪贴板检测条占用其下的一行；窗格的编辑区随之下移。
+        let shift = self.toolkit_editor_shift() + self.clipboard_bar_h();
         if shift > 0.0 {
             let l = &mut self.layout;
             for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {

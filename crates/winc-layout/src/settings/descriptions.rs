@@ -163,6 +163,8 @@ impl Setting {
             Setting::LspProblems => Some(t!("settings-lsp-problems-desc")),
             Setting::LspInitializeTimeout => Some(t!("settings-lsp-initialize-timeout-desc")),
             Setting::GitModule => Some(t!("settings-git-module-desc")),
+            Setting::ToolsModule => Some(t!("settings-tools-module-desc")),
+            Setting::ToolsSmartDetection => Some(t!("settings-tools-smart-detection-desc")),
             Setting::RemoteModule => Some(t!("settings-remote-module-desc")),
             Setting::PluginsModule => Some(t!("settings-plugins-module-desc")),
             Setting::RemoteGitIdentity => Some(t!("settings-remote-git-identity-desc")),

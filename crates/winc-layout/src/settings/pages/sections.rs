@@ -46,6 +46,8 @@ impl SettingsPage {
                 S::TerminalModule,
                 S::RemoteModule,
                 S::PluginsModule,
+                S::ToolsModule,
+                S::ToolsSmartDetection,
             ])],
             SettingsPage::Format => formatting(listed),
             SettingsPage::LanguageServices => language_services(listed),

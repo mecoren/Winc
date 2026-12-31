@@ -211,6 +211,17 @@ tools-json-tree-inferred-date = Date
 tools-json-clipboard-fill = JSON detected in the clipboard. Fill the current document?
 tools-json-clipboard-fill-ok = Fill
 tools-json-clipboard-dismiss = Ignore clipboard suggestion
+tools-detect-reason-pem = PEM certificate
+tools-detect-reason-key-pem = Public/private key PEM
+tools-detect-reason-jwt = JWT structure
+tools-detect-reason-json = JSON content
+tools-detect-reason-base64 = Base64 data
+tools-detect-reason-url-encoded = URL-encoded fragment
+tools-detect-reason-timestamp = Unix timestamp
+tools-detect-reason-hash = Hash digest
+tools-detect-reason-url = URL link
+tools-detect-bar-label = Detected clipboard content:
+tools-detect-bar-dismiss = Dismiss
 
 tools-save-result = Save Result
 tools-pick-file = Choose File
