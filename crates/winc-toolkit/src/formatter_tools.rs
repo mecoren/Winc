@@ -1184,13 +1184,23 @@ pub fn text_transform(operation: usize, input: &str) -> Result<String, String> {
                 .collect();
             join_lines_keep_shape(&kept, end)
         }
-        23 => input
-            .replace("\r\n", "\n")
-            .split('\n')
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
+        23 => {
+            // 与 qraft 一致：换行（含 CRLF）替换为空格，连续换行合并为一个空格后仅裁掉整串首尾空白。
+            let mut collapsed = String::with_capacity(input.len());
+            let mut newline_run = false;
+            for ch in input.replace("\r\n", "\n").chars() {
+                if ch == '\n' {
+                    if !newline_run {
+                        collapsed.push(' ');
+                    }
+                    newline_run = true;
+                } else {
+                    collapsed.push(ch);
+                    newline_run = false;
+                }
+            }
+            collapsed.trim().to_owned()
+        }
         24 => input.replace("\r\n", "\n").replace('\n', "\r\n"),
         25 => input.replace("\r\n", "\n"),
         26 => sort_lines(input, true),
@@ -1695,6 +1705,18 @@ pub fn regex_lab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_transform_remove_line_breaks_matches_qraft() {
+        assert_eq!(
+            text_transform(23, "a\n\nb\r\nc").expect("collapse"),
+            "a b c"
+        );
+        assert_eq!(
+            text_transform(23, "  a \n b  ").expect("preserve inner spaces"),
+            "a   b"
+        );
+    }
 
     #[test]
     fn text_operations_cover_escape_url_case_and_lines() {

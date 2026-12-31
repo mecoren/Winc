@@ -862,3 +862,299 @@ fn image_and_folder_tools_use_new_options() {
     let output = app.toolkit.generic.output.expect("输出文档");
     assert!(text(&app, output).contains("note.txt:1:1: hello search"));
 }
+
+#[test]
+fn generic_tool_output_can_be_sent_to_other_tools() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    paint(&mut app);
+    assert!(
+        !has_hit(&app, ToolkitHit::SendMenu),
+        "没有输出时不显示「发送到」按钮"
+    );
+    app.run(winc_editor::Command::Insert("<b>x</b>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SendMenu));
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    assert!(has_hit(
+        &app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::CompareA)
+    ));
+    press(
+        &mut app,
+        ToolkitHit::SendPick(crate::app::toolkit::SendTarget::CompareA),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), Some(ToolId::TextCompare));
+    let compare_input = app.toolkit.compare.input.expect("文本比较输入");
+    assert_eq!(text(&app, compare_input), "&lt;b&gt;x&lt;/b&gt;");
+}
+
+#[test]
+fn generic_tool_output_sends_to_hash_and_text_processor() {
+    use crate::app::toolkit::SendTarget;
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("a&b".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    assert!(has_hit(
+        &app,
+        ToolkitHit::SendPick(SendTarget::HashCalculator)
+    ));
+    assert!(has_hit(
+        &app,
+        ToolkitHit::SendPick(SendTarget::TextMinifier)
+    ));
+    press(&mut app, ToolkitHit::SendPick(SendTarget::HashCalculator));
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::Generic("hash_calculator")));
+    assert_eq!(
+        app.toolkit.simple.choices[1], 0,
+        "发往哈希工具应切回文本模式"
+    );
+    let hash_input = app.toolkit.generic.input.expect("哈希输入文档");
+    assert_eq!(text(&app, hash_input), "a&amp;b");
+
+    // 再从哈希工具发往文本处理：输入被替换。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("abc".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SendPick(SendTarget::TextMinifier));
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::Generic("json_minifier")));
+    let text_input = app.toolkit.generic.input.expect("文本处理输入文档");
+    assert_eq!(
+        text(&app, text_input),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+}
+
+#[test]
+fn cron_presets_and_field_validation_match_qraft() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "cron_parser");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("Cron 输入文档");
+    assert_eq!(text(&app, input), "*/5 * * * *");
+    let output = app.toolkit.generic.output.expect("Cron 输出文档");
+    assert!(text(&app, output).contains("Next:"));
+
+    // 未开启秒字段时输入 6 段应报字段数量错误，而不是静默按秒解析。
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("*/10 * * * * *".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(
+        text(&app, output).contains("must have 5 fields"),
+        "output: {:?}",
+        text(&app, output)
+    );
+
+    // 开启秒字段后，预设自动补齐秒位并正常解析 6 段。
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    assert_eq!(text(&app, input), "0 */5 * * * *");
+    assert!(text(&app, output).contains("Next:"));
+}
+
+#[test]
+fn timestamp_now_action_fills_current_millis() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "timestamp_converter");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("时间戳输入文档");
+    let millis: i64 = text(&app, input).parse().expect("毫秒时间戳");
+    assert!(millis > 1_700_000_000_000, "millis: {millis}");
+    let output = app.toolkit.generic.output.expect("时间戳输出文档");
+    let out = text(&app, output);
+    let seconds = out
+        .lines()
+        .find_map(|line| line.strip_prefix("Unix (seconds): "))
+        .expect("Unix seconds 行");
+    let seconds: i64 = seconds.parse().expect("秒时间戳");
+    assert!((seconds - millis / 1000).abs() <= 1);
+}
+
+#[test]
+fn clear_shortcut_resets_secret_fields_and_empty_auto_run_clears_output() {
+    use winit::keyboard::Key;
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "aes_crypto");
+    app.toolkit.simple.fields[0].set_text("pw");
+    app.run(winc_editor::Command::Insert("secret".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    let output = app.toolkit.generic.output.expect("AES 输出");
+    assert!(!text(&app, output).is_empty());
+    assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
+    paint(&mut app);
+    assert!(
+        app.toolkit.simple.fields[0].text().is_empty(),
+        "清空应清除密钥"
+    );
+    assert!(text(&app, output).is_empty());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "otp_generator");
+    app.toolkit.simple.fields[0].set_text("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    app.toolkit.simple.fields[2].set_text("123456");
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
+    paint(&mut app);
+    assert!(app.toolkit.simple.fields[0].text().is_empty());
+    assert!(app.toolkit.simple.fields[2].text().is_empty());
+
+    // 自动执行工具删除输入后，异步自动执行应清空旧输出，而不是留下过期结果。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("<x>".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    let output = app.toolkit.generic.output.expect("HTML 输出");
+    assert_eq!(text(&app, output), "&lt;x&gt;");
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    assert!(text(&app, output).is_empty(), "空输入应清空自动执行输出");
+}
+
+#[test]
+fn generator_and_duplicate_empty_field_fallbacks_match_qraft() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "lorem_ipsum");
+    app.toolkit.simple.fields[0].set_text("");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Lorem 输出");
+    let lorem = text(&app, output);
+    assert!(lorem.starts_with("Lorem ipsum"));
+    assert!(!lorem.contains("\n\n"), "空数量应兜底为 1 段: {lorem:?}");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "ulid_generator");
+    app.toolkit.simple.fields[0].set_text("");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("ULID 输出");
+    assert_eq!(text(&app, output).lines().count(), 1);
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "password_generator");
+    app.toolkit.simple.fields[0].set_text("");
+    app.toolkit.simple.fields[1].set_text("");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("密码输出");
+    let passwords = text(&app, output);
+    assert_eq!(passwords.lines().count(), 1);
+    assert_eq!(passwords.chars().count(), 4, "空长度应兜底为 4");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "nanoid_generator");
+    app.toolkit.simple.fields[0].set_text("50");
+    app.toolkit.simple.fields[1].set_text("1");
+    app.toolkit.simple.fields[2].set_text(" a");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("NanoID 输出");
+    let ids = text(&app, output);
+    assert_eq!(ids.lines().count(), 50);
+    assert!(
+        ids.lines().any(|line| line == " "),
+        "字母表中的空格应原样保留"
+    );
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "cron_parser");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Cron 输出");
+    assert!(text(&app, output).is_empty(), "空表达式应保持空输出");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "duplicate_detector");
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    app.toolkit.simple.fields[0].set_text("");
+    app.toolkit.simple.fields[1].set_text("");
+    app.run(winc_editor::Command::Insert("a\nb\na".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("重复检测输出");
+    assert!(text(&app, output).is_empty(), "空子串应视为长度 0");
+    assert!(app.toolkit.message.is_none(), "空子串不应报错");
+}
+
+#[test]
+fn qrcode_file_open_switches_from_generate_to_scan() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("qr.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("dropped", 128).expect("png");
+    std::fs::write(&path, png).expect("write png");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    app.run(winc_editor::Command::Insert("generated".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.choices[0], 0);
+    app.toolkit_file_opened(&path);
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.choices[0], 1, "拖入图片应切回扫描模式");
+    let output = app.toolkit.generic.output.expect("二维码输出");
+    assert_eq!(text(&app, output), "dropped");
+}
+
+#[test]
+fn text_processor_use_output_as_input_clears_output() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_minifier");
+    app.run(winc_editor::Command::Insert("a b".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(15));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("文本处理输出");
+    assert_eq!(text(&app, output), "a b");
+    press(&mut app, ToolkitHit::SimpleAction(43));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("文本处理输入");
+    assert_eq!(text(&app, input), "a b");
+    assert!(text(&app, output).is_empty(), "回填输入后应清空输出");
+}

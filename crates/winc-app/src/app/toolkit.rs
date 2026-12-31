@@ -99,6 +99,10 @@ pub(crate) enum SendTarget {
     JsonFormatter,
     /// Base64 转换器。
     Base64Codec,
+    /// 哈希 / 校验和生成器。
+    HashCalculator,
+    /// 文本处理工具。
+    TextMinifier,
     /// 文本比较工具 · 文本 A。
     CompareA,
     /// 文本比较工具 · 文本 B。

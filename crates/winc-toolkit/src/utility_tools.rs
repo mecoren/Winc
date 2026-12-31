@@ -321,6 +321,9 @@ fn cron_description(expr: &str) -> String {
         ("0", h, "*", "*", "1-5" | "mon-fri") => {
             format!("At {h:0>2}:00, Monday through Friday")
         }
+        ("0", "0", "*", "*", "0" | "7" | "sun") => "Every Sunday at 00:00".into(),
+        ("0", "0", "1", "*", "*") => "First day of every month at 00:00".into(),
+        ("0", "0", "1", "1", "*") => "Every year on January 1 at 00:00".into(),
         (m, h, d, mo, w) => {
             format!("At {h:0>2}:{m:0>2} on day {d} of month {mo}, weekday {w}")
         }
@@ -339,12 +342,15 @@ pub fn cron_schedule(expr: &str, count: usize, timezone: &str) -> Result<String,
     let has_seconds = expr.split_whitespace().count() == 6;
     let now = Utc::now();
     let step_seconds: i64 = if has_seconds { 1 } else { 60 };
+    let base = if has_seconds {
+        now.with_nanosecond(0).unwrap_or(now)
+    } else {
+        now.with_second(0)
+            .and_then(|time| time.with_nanosecond(0))
+            .unwrap_or(now)
+    };
     let mut next = Vec::new();
-    let mut cursor = now
-        .with_second(0)
-        .and_then(|time| time.with_nanosecond(0))
-        .unwrap_or(now)
-        + chrono::Duration::seconds(step_seconds);
+    let mut cursor = base + chrono::Duration::seconds(step_seconds);
     let max_steps = if has_seconds {
         366 * 24 * 3600
     } else {
@@ -360,11 +366,7 @@ pub fn cron_schedule(expr: &str, count: usize, timezone: &str) -> Result<String,
         cursor += chrono::Duration::seconds(step_seconds);
     }
     let mut previous = Vec::new();
-    let mut cursor = now
-        .with_second(0)
-        .and_then(|time| time.with_nanosecond(0))
-        .unwrap_or(now)
-        - chrono::Duration::seconds(step_seconds);
+    let mut cursor = base - chrono::Duration::seconds(step_seconds);
     for _ in 0..max_steps {
         if schedule.matches(tz.local_time(cursor)) {
             previous.push(tz.local_time(cursor));
@@ -443,6 +445,45 @@ mod tests {
         assert!(local.contains("Timezone: local"));
         assert!(cron_schedule("bad", 1, "UTC").is_err());
         assert!(cron_schedule("0 0 * * *", 1, "No/Such").is_err());
+    }
+
+    #[test]
+    fn cron_seconds_are_strictly_after_and_before_now() {
+        use chrono::Timelike as _;
+        let now = chrono::Utc::now()
+            .with_nanosecond(0)
+            .expect("truncate to second");
+        let out = cron_schedule("* * * * * *", 1, "UTC").expect("seconds cron");
+        let next_line = out
+            .lines()
+            .skip_while(|line| *line != "Next:")
+            .nth(1)
+            .expect("next line");
+        let next = chrono::NaiveDateTime::parse_from_str(
+            next_line.trim_start_matches("- "),
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .expect("parse next");
+        let next = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(next, chrono::Utc);
+        assert!(next > now, "next {next} must be > {now}");
+        let previous_line = out
+            .lines()
+            .skip_while(|line| *line != "Previous:")
+            .nth(1)
+            .expect("previous line");
+        let previous = chrono::NaiveDateTime::parse_from_str(
+            previous_line.trim_start_matches("- "),
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .expect("parse previous");
+        let previous =
+            chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(previous, chrono::Utc);
+        assert!(previous < now, "previous {previous} must be < {now}");
+        assert!(
+            cron_schedule("0 0 * * 0", 1, "UTC")
+                .expect("sunday")
+                .contains("Every Sunday at 00:00")
+        );
     }
 
     #[test]

@@ -114,6 +114,12 @@ impl App {
             && self.toolkit.active == Some(ToolId::Generic("otp_generator"))
             && self.toolkit.simple.choices[0] == 0
             && !self.toolkit.simple.fields[0].text().trim().is_empty()
+            && winc_toolkit::crypto_tools::totp_now_with(
+                self.toolkit.simple.fields[0].text().trim(),
+                0,
+                6,
+            )
+            .is_ok()
         {
             if let Some(due) = self.toolkit.otp_due {
                 if now >= due {

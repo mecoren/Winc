@@ -51,6 +51,10 @@ impl App {
                 let Some(pick) = super::simple::extras(id).pick else {
                     return;
                 };
+                // 二维码工具拖入图片时自动切到扫描模式（与 qraft 一致）。
+                if id == "qrcode_tool" {
+                    self.toolkit.simple.choices[0] = 1;
+                }
                 let value = path.to_string_lossy();
                 self.toolkit.simple.fields[pick.field].set_text(&value);
                 self.toolkit.message = None;

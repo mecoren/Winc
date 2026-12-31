@@ -9,6 +9,7 @@ impl App {
     /// 全局剪贴板检测提示条是否显示。
     pub(crate) fn clipboard_bar_visible(&self) -> bool {
         self.tools_enabled()
+            && !self.toolkit.standalone
             && self.config.tools_smart_detection == Some(true)
             && !self.toolkit.detect_dismissed
             && !self.toolkit.detect_tools.is_empty()
@@ -41,6 +42,7 @@ impl App {
     /// 返回当前可填入的剪贴板 JSON；智能检测关闭、文档非空或内容已忽略时为 `None`。
     pub(crate) fn json_clipboard_candidate(&self) -> Option<&str> {
         if self.toolkit_page() != Some(ToolId::JsonFormatter)
+            || self.toolkit.standalone
             || self.config.tools_smart_detection != Some(true)
         {
             return None;
@@ -60,7 +62,10 @@ impl App {
         self.toolkit.detect_tools.clear();
         self.toolkit.detect_text.clear();
         self.toolkit.detect_dismissed = false;
-        if !self.tools_enabled() || self.config.tools_smart_detection != Some(true) {
+        if !self.tools_enabled()
+            || self.toolkit.standalone
+            || self.config.tools_smart_detection != Some(true)
+        {
             return;
         }
         let Some(text) = self.clipboard_text() else {

@@ -1207,6 +1207,7 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
 fn send_menu_items(app: &App) -> Vec<(String, SendTarget)> {
     let current = app.toolkit.active;
     let mut items = Vec::new();
+    items.push((t!("tools-editor").to_owned(), SendTarget::Editor));
     if current != Some(ToolId::JsonFormatter) {
         items.push((
             t!("tools-json_formatter").to_owned(),
@@ -1215,6 +1216,18 @@ fn send_menu_items(app: &App) -> Vec<(String, SendTarget)> {
     }
     if current != Some(ToolId::Base64Codec) {
         items.push((t!("tools-base64_codec").to_owned(), SendTarget::Base64Codec));
+    }
+    if current != Some(ToolId::Generic("hash_calculator")) {
+        items.push((
+            t!("tools-hash_calculator").to_owned(),
+            SendTarget::HashCalculator,
+        ));
+    }
+    if current != Some(ToolId::Generic("json_minifier")) {
+        items.push((
+            t!("tools-json_minifier").to_owned(),
+            SendTarget::TextMinifier,
+        ));
     }
     let compare = t!("tools-text_compare");
     items.push((
@@ -1225,7 +1238,6 @@ fn send_menu_items(app: &App) -> Vec<(String, SendTarget)> {
         format!("{compare} · {}", t!("tools-compare-b-title")),
         SendTarget::CompareB,
     ));
-    items.push((t!("tools-editor").to_owned(), SendTarget::Editor));
     items
 }
 

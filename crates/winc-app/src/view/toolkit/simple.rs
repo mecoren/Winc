@@ -44,6 +44,16 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
             Some(ToolkitHit::SimpleSave),
         ));
     }
+    let has_output = app
+        .toolkit_page()
+        .is_some_and(|page| !app.toolkit_output_text(page).is_empty());
+    if has_output {
+        actions.push(HeaderAction::with_chevron(
+            t!("tools-send-to"),
+            icons::send,
+            Some(ToolkitHit::SendMenu),
+        ));
+    }
     draw_header_actions_right(app, frame, right, &actions);
 }
 

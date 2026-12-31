@@ -757,6 +757,17 @@ impl App {
                 self.toolkit_set_input(ToolId::Base64Codec, &text);
                 self.toolkit_base64_run();
             }
+            SendTarget::HashCalculator => {
+                self.toolkit_dismiss(None);
+                self.toolkit_open(ToolId::Generic("hash_calculator"));
+                self.toolkit.simple.choices[1] = 0;
+                self.toolkit_set_input(ToolId::Generic("hash_calculator"), &text);
+            }
+            SendTarget::TextMinifier => {
+                self.toolkit_dismiss(None);
+                self.toolkit_open(ToolId::Generic("json_minifier"));
+                self.toolkit_set_input(ToolId::Generic("json_minifier"), &text);
+            }
             SendTarget::CompareA | SendTarget::CompareB => {
                 if self.toolkit.active != Some(ToolId::TextCompare) {
                     self.toolkit_dismiss(None);

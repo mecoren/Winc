@@ -112,10 +112,91 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "json_minifier" => TEXT_ACTIONS,
         "duplicate_detector" => DUPLICATE_ACTIONS,
         "lorem_ipsum" => LOREM_ACTIONS,
+        "cron_parser" => CRON_ACTIONS,
+        "timestamp_converter" => TIMESTAMP_ACTIONS,
         "pdf_editor" | "office_editor" | "markdown_editor" => OPEN_IN_EDITOR_ACTIONS,
         _ => &[],
     }
 }
+
+/// Cron 常用表达式预设（与 qraft 一致）。
+pub(crate) const CRON_PRESETS: [&str; 8] = [
+    "* * * * *",
+    "*/5 * * * *",
+    "0 * * * *",
+    "0 0 * * *",
+    "0 9 * * 1-5",
+    "0 0 * * 0",
+    "0 0 1 * *",
+    "0 0 1 1 *",
+];
+
+const CRON_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "每分钟",
+            en: "Every minute",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每 5 分钟",
+            en: "Every 5 min",
+        },
+        op: 1,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每小时",
+            en: "Hourly",
+        },
+        op: 2,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每天",
+            en: "Daily",
+        },
+        op: 3,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "工作日 9 点",
+            en: "Weekdays 9:00",
+        },
+        op: 4,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每周日",
+            en: "Sundays",
+        },
+        op: 5,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每月",
+            en: "Monthly",
+        },
+        op: 6,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "每年",
+            en: "Yearly",
+        },
+        op: 7,
+    },
+];
+
+const TIMESTAMP_ACTIONS: &[SimpleAction] = &[SimpleAction {
+    label: Localized {
+        zh: "现在",
+        en: "Now",
+    },
+    op: 0,
+}];
 
 const LOREM_ACTIONS: &[SimpleAction] = &[SimpleAction {
     label: Localized {
@@ -395,7 +476,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
         "json_array_table" => SimpleExtras {
             toggles: JSON_TABLE_TOGGLES,
             pick: None,
-            save: None,
+            save: Some("table.csv"),
         },
         "cron_parser" => SimpleExtras {
             toggles: CRON_TOGGLES,
@@ -627,7 +708,7 @@ const FOLDER_TOGGLES: &[SimpleToggle] = &[
             zh: "忽略大小写",
             en: "Case insensitive",
         },
-        default: true,
+        default: false,
     },
 ];
 
@@ -2358,21 +2439,31 @@ pub(crate) fn run(
             winc_toolkit::formatter_tools::regex_lab(&fields[0], &flags, input, replacement)
         }
         "lorem_ipsum" => {
-            let count = fields[0].trim().parse::<usize>().unwrap_or(3);
+            let count = fields[0].trim().parse::<usize>().unwrap_or(1);
             Ok(winc_toolkit::generator_tools::lorem_generate(
                 choices[0], count, toggles[0],
             ))
         }
         "password_generator" => {
             let options = winc_toolkit::generator_tools::PasswordOptions {
-                length: fields[0].trim().parse::<usize>().unwrap_or(16),
+                length: fields[0]
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|length| *length > 0)
+                    .unwrap_or(4),
                 lower: toggles[0],
                 upper: toggles[1],
                 digits: toggles[2],
                 symbols: toggles[3],
                 exclude_ambiguous: toggles[4],
             };
-            let count = fields[1].trim().parse::<usize>().unwrap_or(5);
+            let count = fields[1]
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|count| *count > 0)
+                .unwrap_or(1);
             winc_toolkit::generator_tools::passwords_generate(options, count)
         }
         "uuid_generator" => {
@@ -2382,13 +2473,14 @@ pub(crate) fn run(
             ))
         }
         "ulid_generator" => {
-            let count = fields[0].trim().parse::<usize>().unwrap_or(5);
+            let count = fields[0].trim().parse::<usize>().unwrap_or(1);
             Ok(winc_toolkit::generator_tools::ulid_batch(count))
         }
         "nanoid_generator" => {
-            let count = fields[0].trim().parse::<usize>().unwrap_or(5);
+            let count = fields[0].trim().parse::<usize>().unwrap_or(1);
             let size = fields[1].trim().parse::<usize>().unwrap_or(21);
-            let alphabet = fields[2].trim();
+            // 与 qraft 一致：字母表按原样使用（不裁剪首尾空格），仅校验长度与唯一性。
+            let alphabet = fields[2].as_str();
             let chars: Vec<char> = alphabet.chars().collect();
             let valid = (2..=255).contains(&chars.len())
                 && chars
@@ -2459,12 +2551,20 @@ pub(crate) fn run(
         "duplicate_detector" => {
             let substring =
                 if choices[0] == 1 {
-                    let offset = fields[0].trim().parse::<usize>().map_err(|_| {
-                        "substring offset must be a non-negative integer".to_owned()
-                    })?;
-                    let length = fields[1].trim().parse::<usize>().map_err(|_| {
-                        "substring length must be a non-negative integer".to_owned()
-                    })?;
+                    let offset = if fields[0].trim().is_empty() {
+                        0
+                    } else {
+                        fields[0].trim().parse::<usize>().map_err(|_| {
+                            "substring offset must be a non-negative integer".to_owned()
+                        })?
+                    };
+                    let length = if fields[1].trim().is_empty() {
+                        0
+                    } else {
+                        fields[1].trim().parse::<usize>().map_err(|_| {
+                            "substring length must be a non-negative integer".to_owned()
+                        })?
+                    };
                     Some((offset, length))
                 } else {
                     None
@@ -2488,13 +2588,24 @@ pub(crate) fn run(
         }
         "cron_parser" => {
             let raw = input.trim();
-            let expression = if raw.is_empty() { "0 0 * * *" } else { raw };
-            let expression = if toggles[0] && expression.split_whitespace().count() == 5 {
-                format!("0 {expression}")
+            if raw.is_empty() {
+                return Ok(String::new());
+            }
+            let expression = if toggles[0] && raw.split_whitespace().count() == 5 {
+                format!("0 {raw}")
             } else {
-                expression.to_owned()
+                raw.to_owned()
             };
-            let count = fields[0].trim().parse::<usize>().unwrap_or(5);
+            let fields_count = expression.split_whitespace().count();
+            if toggles[0] && fields_count != 6 {
+                return Err("cron expression with seconds must have 6 fields".into());
+            }
+            if !toggles[0] && fields_count != 5 {
+                return Err(
+                    "cron expression must have 5 fields (enable seconds for 6 fields)".into(),
+                );
+            }
+            let count = fields[0].trim().parse::<usize>().unwrap_or(1);
             let timezone = fields[1].trim();
             let timezone = if timezone.is_empty() {
                 "local"
@@ -2755,7 +2866,7 @@ impl App {
         }
     }
 
-    /// 自动执行当前通用工具：输入为空且工具依赖输入时跳过，避免空输入时的错误提示。
+    /// 自动执行当前通用工具；输入为空时清空输出与提示（与 qraft 空态一致）。
     pub(super) fn simple_auto_run(&mut self) {
         let Some(tool) = self.toolkit.active else {
             return;
@@ -2766,11 +2877,19 @@ impl App {
         }
         // 二维码扫描模式以图片路径字段为输入，不随空白文本编辑器自动扫描。
         if id == "qrcode_tool" && self.toolkit.simple.choices[0] == 1 {
+            if self.toolkit.simple.fields[0].text().trim().is_empty() {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), "", None);
+                return;
+            }
+            self.simple_run_impl(false);
             return;
         }
         if !config_only(id) {
             let input = self.toolkit_docs_text(tool).unwrap_or_default();
             if input.trim().is_empty() {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
         }
@@ -2782,13 +2901,28 @@ impl App {
         self.simple_auto_run();
     }
 
-    /// 清空通用工具的输入与输出。
+    /// 清空通用工具的输入、输出与与输入相关的配置字段（与 qraft 清空动作一致）。
     pub(super) fn simple_clear_input(&mut self) {
         let Some(tool) = self.toolkit.active else {
             return;
         };
         if let Some(input) = self.toolkit.generic.input {
             self.doc_replace(input, "");
+        }
+        // 密钥、文件路径类字段随 Ctrl/Cmd+L 一并清空，避免残留敏感信息。
+        match tool.id() {
+            "aes_crypto" | "hmac_generator" | "hash_calculator" => {
+                self.toolkit.simple.fields[0].set_text("");
+            }
+            "basic_auth_generator" => {
+                self.toolkit.simple.fields[0].set_text("");
+                self.toolkit.simple.fields[1].set_text("");
+            }
+            "otp_generator" => {
+                self.toolkit.simple.fields[0].set_text("");
+                self.toolkit.simple.fields[2].set_text("");
+            }
+            _ => {}
         }
         self.toolkit.message = None;
         self.toolkit_write_output(tool, t!("tools-output"), "", None);
@@ -2821,6 +2955,29 @@ impl App {
         let Some(action) = actions(tool.id()).get(index) else {
             return;
         };
+        if tool.id() == "cron_parser"
+            && let Some(preset) = CRON_PRESETS.get(action.op)
+        {
+            let expression = if self.toolkit.simple.toggles[0] {
+                format!("0 {preset}")
+            } else {
+                (*preset).to_owned()
+            };
+            if let Some(input) = self.toolkit.generic.input {
+                self.doc_replace(input, &expression);
+            }
+            self.toolkit.simple.action = None;
+            self.simple_run();
+            return;
+        }
+        if tool.id() == "timestamp_converter" && action.op == 0 {
+            if let Some(input) = self.toolkit.generic.input {
+                self.doc_replace(input, &now_millis().to_string());
+            }
+            self.toolkit.simple.action = None;
+            self.simple_run();
+            return;
+        }
         if action.op == 0
             && matches!(
                 tool.id(),
@@ -2857,9 +3014,13 @@ impl App {
                 .output
                 .and_then(|id| self.doc_text(id))
                 .unwrap_or_default();
+            if text.is_empty() {
+                return;
+            }
             if let Some(input) = self.toolkit.generic.input {
                 self.doc_replace(input, &text);
             }
+            self.toolkit_write_output(tool, t!("tools-output"), "", None);
             return;
         }
         self.toolkit.simple.action = Some(action.op);
@@ -2901,8 +3062,18 @@ impl App {
         let Some(ToolId::Generic(id)) = self.toolkit.active else {
             return;
         };
-        let Some(name) = extras(id).save else {
+        let Some(default_name) = extras(id).save else {
             return;
+        };
+        // 方向/输出格式改变时默认文件名跟随扩展名，避免 CSV→JSON 仍保存为 .csv。
+        let name = match id {
+            "json_csv_converter" if self.toolkit.simple.choices[0] == 1 => "output.json",
+            "json_array_table" => match self.toolkit.simple.choices[0] {
+                0 => "table.md",
+                1 => "table.tsv",
+                _ => "table.csv",
+            },
+            _ => default_name,
         };
         self.pick(crate::app::Pick::ToolkitSave { name: name.into() });
     }

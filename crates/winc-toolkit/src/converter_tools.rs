@@ -336,8 +336,8 @@ fn escape_csv_cell(text: &str, delimiter: char) -> String {
     }
 }
 
-/// JSON 数组 → 表格（对齐 qraft：对象数组 / 矩阵 / 标量数组、深层展平、首行表头、
-/// Markdown/TSV/CSV 输出、转义、2000 行上限）。
+/// JSON 数组 → 表格（对齐 qraft：对象/混合数组、矩阵、标量数组、深层展平、首行表头、
+/// Markdown/TSV/CSV 输出与转义；不截断导出行）。
 ///
 /// # Errors
 ///
@@ -355,37 +355,8 @@ pub fn json_array_table_with(
     if array.is_empty() {
         return Ok(String::new());
     }
-    let all_objects = array.iter().all(serde_json::Value::is_object);
     let all_arrays = array.iter().all(serde_json::Value::is_array);
-    let (headers, rows): (Vec<String>, Vec<Vec<String>>) = if all_objects {
-        let mut columns: Vec<String> = Vec::new();
-        let flattened: Vec<serde_json::Value> = array
-            .iter()
-            .map(|item| crate::json_csv::flatten(item, deep))
-            .collect();
-        for item in &flattened {
-            if let Some(object) = item.as_object() {
-                for key in object.keys() {
-                    if !columns.contains(key) {
-                        columns.push(key.clone());
-                    }
-                }
-            }
-        }
-        if columns.is_empty() {
-            return Err("array must contain non-empty objects".into());
-        }
-        let rows: Vec<Vec<String>> = flattened
-            .iter()
-            .map(|item| {
-                columns
-                    .iter()
-                    .map(|column| item.get(column).map_or_else(String::new, json_cell_text))
-                    .collect()
-            })
-            .collect();
-        (columns, rows)
-    } else if all_arrays {
+    let (headers, rows): (Vec<String>, Vec<Vec<String>>) = if all_arrays {
         let width = array
             .iter()
             .filter_map(serde_json::Value::as_array)
@@ -401,7 +372,7 @@ pub fn json_array_table_with(
                     .collect()
             })
             .collect();
-        if first_row_header && !matrix.is_empty() {
+        if first_row_header && matrix.len() > 1 {
             let headers = matrix[0]
                 .iter()
                 .enumerate()
@@ -421,22 +392,55 @@ pub fn json_array_table_with(
             (headers, matrix)
         }
     } else {
-        let headers = vec!["value".to_owned()];
+        // 对象数组与混合数组：汇总对象键为列；非对象元素归入 value 列。
+        let flattened: Vec<Option<serde_json::Value>> = array
+            .iter()
+            .map(|item| {
+                item.is_object()
+                    .then(|| crate::json_csv::flatten(item, deep))
+            })
+            .collect();
+        let mut columns: Vec<String> = Vec::new();
+        let mut has_scalar = false;
+        for flat in &flattened {
+            if let Some(object) = flat.as_ref().and_then(serde_json::Value::as_object) {
+                for key in object.keys() {
+                    if !columns.contains(key) {
+                        columns.push(key.clone());
+                    }
+                }
+            } else {
+                has_scalar = true;
+            }
+        }
+        if columns.is_empty() && !has_scalar {
+            return Err("array must contain non-empty objects".into());
+        }
+        if has_scalar && !columns.contains(&"value".to_owned()) {
+            columns.push("value".to_owned());
+        }
         let rows: Vec<Vec<String>> = array
             .iter()
-            .map(|item| vec![json_cell_text(item)])
+            .zip(&flattened)
+            .map(|(item, flat)| {
+                columns
+                    .iter()
+                    .map(|column| match flat {
+                        Some(object) => object.get(column).map_or_else(String::new, json_cell_text),
+                        None if column == "value" => json_cell_text(item),
+                        None => String::new(),
+                    })
+                    .collect()
+            })
             .collect();
-        (headers, rows)
+        (columns, rows)
     };
-    const ROW_LIMIT: usize = 2000;
-    let truncated = rows.len() > ROW_LIMIT;
-    let visible = &rows[..rows.len().min(ROW_LIMIT)];
     let mut out = String::new();
     match format {
         1 => {
             use std::fmt::Write as _;
             let _ = writeln!(out, "{}", headers.join("\t"));
-            for row in visible {
+            for row in &rows {
                 let cells: Vec<String> = row
                     .iter()
                     .map(|cell| cell.replace(['\t', '\n', '\r'], " "))
@@ -452,7 +456,7 @@ pub fn json_array_table_with(
                 .map(|header| escape_csv_cell(header, delimiter))
                 .collect();
             let _ = writeln!(out, "{}", header.join(&delimiter.to_string()));
-            for row in visible {
+            for row in &rows {
                 let cells: Vec<String> = row
                     .iter()
                     .map(|cell| escape_csv_cell(cell, delimiter))
@@ -468,20 +472,12 @@ pub fn json_array_table_with(
                 .collect();
             let _ = writeln!(out, "| {} |", header.join(" | "));
             let _ = writeln!(out, "| {} |", vec!["---"; headers.len()].join(" | "));
-            for row in visible {
+            for row in &rows {
                 let cells: Vec<String> =
                     row.iter().map(|cell| escape_markdown_cell(cell)).collect();
                 let _ = writeln!(out, "| {} |", cells.join(" | "));
             }
         }
-    }
-    if truncated {
-        use std::fmt::Write as _;
-        let _ = write!(
-            out,
-            "... {} more row(s) omitted (limit {ROW_LIMIT})",
-            rows.len() - ROW_LIMIT
-        );
     }
     Ok(out.trim_end().to_owned())
 }
@@ -631,7 +627,8 @@ pub fn ipv4_subnet_full(input: &str, split_prefix: Option<u8>) -> Result<String,
         ipv4_binary(ip),
         ipv4_binary(mask)
     );
-    if let Some(new_prefix) = split_prefix {
+    let split = split_prefix.or_else(|| (prefix < 32).then_some(prefix + 1));
+    if let Some(new_prefix) = split {
         if new_prefix <= prefix || new_prefix > 32 {
             return Err(format!(
                 "split prefix must be > {prefix} and <= 32, got {new_prefix}"
@@ -1053,5 +1050,46 @@ mod tests {
         assert!(mapped.contains("Mapped IPv4: 192.168.0.1"));
         assert!(mapped.contains("IPv4-mapped"));
         assert!(ip_parse_full("192.168.01.1").is_err());
+    }
+
+    #[test]
+    fn json_array_table_and_ipv4_split_match_qraft_details() {
+        let mixed = json_array_table_with(r#"[{"a":1},"x",2]"#, 1, false, false).expect("mixed");
+        assert_eq!(mixed.lines().next(), Some("a\tvalue"));
+        assert!(mixed.contains("1\t"), "mixed output: {mixed:?}");
+        assert!(mixed.contains("\t2"), "mixed output: {mixed:?}");
+
+        let single = json_array_table_with(r#"[["a","b"]]"#, 1, false, true).expect("single row");
+        assert_eq!(single.lines().next(), Some("Column 1\tColumn 2"));
+        assert!(single.contains("a\tb"), "single row stays data: {single:?}");
+
+        let mut large = String::from("[");
+        for index in 0..2005 {
+            if index > 0 {
+                large.push(',');
+            }
+            large.push_str(&format!("{{\"i\":{index}}}"));
+        }
+        large.push(']');
+        let table = json_array_table_with(&large, 1, false, false).expect("large");
+        assert_eq!(table.lines().count(), 2006, "全部数据行都应导出");
+        assert!(
+            table
+                .lines()
+                .last()
+                .is_some_and(|line| line.contains("2004"))
+        );
+
+        let split = ipv4_subnet_full("192.168.1.0/24", None).expect("default split");
+        assert!(
+            split.contains("Split /25: 2 subnet(s)"),
+            "默认按前缀 +1 展示拆分子网: {split}"
+        );
+        assert_eq!(duplicate_table("a\nb\na", Some((0, 0)), true), "");
+        assert_eq!(
+            duplicate_dedupe("a\nb\na", Some((0, 0)), 0),
+            "a\nb\na",
+            "子串长度为 0 时不存在重复，不改写输入"
+        );
     }
 }

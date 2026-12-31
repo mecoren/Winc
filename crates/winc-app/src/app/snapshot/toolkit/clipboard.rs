@@ -128,3 +128,17 @@ fn global_clipboard_bar_resets_on_reprobe_and_clears_when_disabled() {
     assert!(app.toolkit.detect_tools.is_empty());
     assert!(app.toolkit.detect_text.is_empty());
 }
+
+#[test]
+fn standalone_tool_window_does_not_show_clipboard_bar() {
+    let mut app = toolkit_app();
+    app.config.tools_smart_detection = Some(true);
+    app.set_clipboard("1700000000".into(), false);
+    app.toolkit_open_external(ToolId::JsonFormatter);
+    app.toolkit_check_clipboard();
+    paint(&mut app);
+    assert!(app.toolkit.standalone);
+    assert!(!app.clipboard_bar_visible());
+    assert!(app.toolkit.detect_tools.is_empty());
+    assert!(app.json_clipboard_candidate().is_none());
+}

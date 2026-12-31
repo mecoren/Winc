@@ -35,18 +35,21 @@ pub fn basic_auth(username: &str, password: &str) -> String {
 /// 输入不是合法 Base64 或缺少 `:` 分隔符时返回错误。
 pub fn basic_auth_decode(input: &str) -> Result<(String, String), String> {
     let value = input.trim();
-    let value = value
-        .strip_prefix("Basic ")
-        .or_else(|| value.strip_prefix("basic "))
-        .or_else(|| value.strip_prefix("BASIC "))
-        .or_else(|| {
-            let lower = value.to_ascii_lowercase();
-            lower
-                .starts_with("basic")
-                .then(|| value.get(5..).map(str::trim).unwrap_or_default())
-        })
-        .unwrap_or(value)
-        .trim();
+    let value = if let Some(rest) = value.strip_prefix("Basic ") {
+        rest.trim()
+    } else {
+        let bytes = value.as_bytes();
+        if bytes.len() > 5
+            && bytes[..5].eq_ignore_ascii_case(b"basic")
+            && bytes[5].is_ascii_whitespace()
+            && let Some(rest) = value.get(5..)
+        {
+            rest.trim_start()
+        } else {
+            value
+        }
+    }
+    .trim();
     let decoded = if value.contains(':') {
         value.to_owned()
     } else {
@@ -332,7 +335,8 @@ pub fn jwt_decode(token: &str, secret: &str) -> Result<String, String> {
         if let Some(expected_alg) = expected_alg {
             let signing_input = format!("{header}.{payload}");
             let expected = hex_to_bytes(&hmac_text(expected_alg, secret, &signing_input)?);
-            let provided = b64url_decode(signature)?;
+            // 签名段无法解码时仍允许解析 header/payload，仅报告签名无效（与 qraft 一致）。
+            let provided = b64url_decode(signature).unwrap_or_default();
             out.push_str(if expected == provided {
                 "\n\nSignature: valid"
             } else {
@@ -378,6 +382,23 @@ mod tests {
             ("user".to_owned(), "pass".to_owned())
         );
         assert!(basic_auth_decode("no-separator").is_err());
+        // 只有 basic + 空白才算 Authorization 前缀，`basicfoo` 不能被当作 Basic 头剥离。
+        assert!(basic_auth_decode("basicfoo").is_err());
+        assert!(basic_auth_decode("basics").is_err());
+        assert_eq!(
+            basic_auth_decode("basic   dXNlcjpwYXNz").expect("mixed case with whitespace"),
+            ("user".to_owned(), "pass".to_owned())
+        );
+    }
+
+    #[test]
+    fn jwt_decode_keeps_header_payload_when_signature_is_undecodable() {
+        let token = jwt_encode(0, "secret", r#"{"sub":"1","exp":1700000000}"#).expect("encode");
+        let broken = format!("{}.%%%", token.rsplit_once('.').expect("signature").0);
+        let out = jwt_decode(&broken, "secret").expect("decode with bad signature");
+        assert!(out.contains("\"alg\": \"HS256\""));
+        assert!(out.contains("\"sub\": \"1\""));
+        assert!(out.contains("Signature: invalid"));
     }
 
     #[test]
