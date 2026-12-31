@@ -241,3 +241,5 @@ tools-compare-close-confirm-title = Close "{ $title }"?
 tools-compare-close-confirm-desc = The comparison content in this tab will be deleted and cannot be recovered after closing.
 tools-compare-close-confirm-empty-desc = This tab is empty; use "+" to create a new one after closing.
 tools-compare-cancel = Cancel
+tools-compare-inline = Live diff
+tools-compare-inline-title = Live diff

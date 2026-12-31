@@ -231,6 +231,29 @@ impl App {
         }
     }
 
+    /// 批量拖放：图像转换 / PNG 压缩一次拖入多个文件时写入以 `;` 分隔的批量路径并执行。
+    pub(crate) fn toolkit_drop_files(&mut self, paths: &[PathBuf], x: f32, y: f32) -> bool {
+        if paths.len() > 1
+            && matches!(
+                self.toolkit_page(),
+                Some(ToolId::Generic("image_converter" | "png_compressor"))
+            )
+            && self.layout.editor.contains(x, y)
+        {
+            let joined = paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(";");
+            self.toolkit.simple.fields[0].set_text(&joined);
+            self.toolkit.message = None;
+            self.simple_run();
+            self.request_redraw();
+            return true;
+        }
+        false
+    }
+
     /// 拖放文件到工具页：文本比较按落点窗格装入 A/B 侧；Base64 文件编码读取并立即编码。
     /// 返回是否已处理。
     pub(crate) fn toolkit_drop_file(&mut self, path: &Path, x: f32, y: f32) -> bool {

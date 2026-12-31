@@ -197,6 +197,9 @@ impl App {
             self.drop_paths_on_terminal(group, x, y, paths);
             return;
         }
+        if self.toolkit_drop_files(paths, x, y) {
+            return;
+        }
         for path in paths {
             self.drop_file_at(path, x, y);
         }

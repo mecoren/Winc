@@ -112,6 +112,7 @@ impl App {
     fn compare_reset_summary(&mut self) {
         self.toolkit.compare_stats = None;
         self.toolkit.compare_similarity = None;
+        self.toolkit.compare_inline_text.clear();
         self.toolkit.compare_patch = None;
         self.toolkit.message = None;
     }

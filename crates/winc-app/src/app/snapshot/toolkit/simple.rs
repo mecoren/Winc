@@ -1561,3 +1561,264 @@ fn pdf_editor_exports_page_images_with_range_format_and_scale() {
     let report = text(&app, output);
     assert!(report.contains("out of bounds"), "{report}");
 }
+
+#[test]
+fn xml_xsd_tester_supports_inline_xsd_and_wellformed_only() {
+    let schema = r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="qty" type="xs:positiveInteger"/></xs:schema>"#;
+    let mut app = toolkit_app();
+    open_generic(&mut app, "xml_xsd_tester");
+    app.run(winc_editor::Command::Insert(format!(
+        "<qty>5</qty>\n---\n{schema}"
+    )));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("XSD 输出");
+    assert!(text(&app, output).contains("XML is valid"));
+
+    // 仅 XML（无 XSD 路径、无分隔符）做良构性检查。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("<qty>5</qty>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(text(&app, output).contains("XML is well-formed"));
+
+    // 内联 XSD 不合法时给出 XSD 格式错误。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert(
+        "<qty>5</qty>\n---\n<xs:schema".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(text(&app, output).contains("XSD format error"));
+}
+
+#[test]
+fn image_and_png_tools_support_batch_paths_and_multi_drop() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let first = dir.path().join("a.png");
+    let second = dir.path().join("b.png");
+    std::fs::write(
+        &first,
+        winc_toolkit::utility_tools::qrcode_png("a", 32).expect("png"),
+    )
+    .expect("write a");
+    std::fs::write(
+        &second,
+        winc_toolkit::utility_tools::qrcode_png("b", 32).expect("png"),
+    )
+    .expect("write b");
+    let batch = format!("{};{}", first.to_string_lossy(), second.to_string_lossy());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[0].set_text(&batch);
+    app.toolkit.simple.fields[1].set_text("8");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("图像输出");
+    let report = text(&app, output);
+    assert!(report.contains("Batch: 2 done, 0 failed"), "{report}");
+    assert!(dir.path().join("a-converted.png").exists());
+    assert!(dir.path().join("b-converted.png").exists());
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "png_compressor");
+    app.toolkit.simple.fields[0].set_text(&batch);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PNG 输出");
+    let report = text(&app, output);
+    assert!(report.contains("Batch: 2 done, 0 failed"), "{report}");
+    assert!(dir.path().join("a.min.png").exists());
+    assert!(dir.path().join("b.min.png").exists());
+
+    // 多文件拖放到工具页写入批量队列并执行。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    paint(&mut app);
+    let center = (
+        app.layout.editor.x + app.layout.editor.w / 2.0,
+        app.layout.editor.y + app.layout.editor.h / 2.0,
+    );
+    assert!(app.toolkit_drop_files(&[first.clone(), second.clone()], center.0, center.1));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("批量拖放输出");
+    assert!(text(&app, output).contains("Batch: 2 done, 0 failed"));
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn pdf_editor_extracts_pages_and_merges_documents() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let first = dir.path().join("a.pdf");
+    let second = dir.path().join("b.pdf");
+    std::fs::write(&first, super::pdf_preview::minimal_pdf()).expect("write a");
+    std::fs::write(&second, super::pdf_preview::minimal_pdf()).expect("write b");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(2)), "提取页面动作");
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(3)), "合并 PDF 动作");
+    let output = app.toolkit.generic.output.expect("PDF 输出文档");
+
+    // 提取页面（默认输出到源文件旁）。
+    app.toolkit.simple.fields[0].set_text(first.to_str().expect("path"));
+    app.toolkit.simple.fields[1].set_text("1");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(2));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Extracted: 1 page(s)"), "{report}");
+    let extracted = dir.path().join("a-extracted.pdf");
+    assert!(extracted.exists());
+    let doc = winc_preview::pdf::Document::open(&extracted).expect("open extracted");
+    assert_eq!(doc.pages().len(), 1);
+
+    // 合并多份文档。
+    let merged_input = format!("{};{}", first.to_string_lossy(), second.to_string_lossy());
+    app.toolkit.simple.fields[0].set_text(&merged_input);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Merged: 2 file(s)"), "{report}");
+    let merged = dir.path().join("merged.pdf");
+    assert!(merged.exists());
+    let doc = winc_preview::pdf::Document::open(&merged).expect("open merged");
+    assert_eq!(doc.pages().len(), 2);
+
+    // 少于两个文件报错。
+    app.toolkit.simple.fields[0].set_text(first.to_str().expect("path"));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("at least two PDF"));
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn pdf_editor_reads_forms_and_writes_annotations() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("doc.pdf");
+    std::fs::write(&source, super::pdf_preview::minimal_pdf()).expect("write pdf");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(4)));
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(5)));
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(6)));
+    app.toolkit.simple.fields[0].set_text(source.to_str().expect("path"));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(4));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PDF 输出文档");
+    assert_eq!(text(&app, output), "No form fields");
+
+    app.toolkit.simple.fields[5].set_text(
+        r#"[{"kind":"text","page":1,"x":0.1,"y":0.1,"text":"Hello"},{"kind":"highlight","page":1,"x":0.2,"y":0.2,"width":0.3,"height":0.05}]"#,
+    );
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(6));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Annotations: 2"), "{report}");
+    let annotated = dir.path().join("doc-annotated.pdf");
+    assert!(annotated.exists());
+    let bytes = std::fs::read(&annotated).expect("read annotated");
+    assert!(bytes.starts_with(b"%PDF-"));
+
+    // 非法标注 JSON 报错。
+    app.toolkit.simple.fields[5].set_text("not json");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(6));
+    paint(&mut app);
+    assert!(text(&app, output).contains("invalid overlay JSON"));
+}
+
+#[test]
+fn markdown_live_split_editor_opens_new_tabs() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert("# One".into()));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    assert_eq!(
+        app.editor.active().expect("编辑器文档").preview_mode(),
+        winc_editor::PreviewMode::Split
+    );
+    let first_tabs = app.editor.tabs().len();
+
+    // 再次打开工具并分栏编辑：在新标签中打开，保留原标签（原生多 Tab）。
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert("## Two".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    assert_eq!(app.editor.tabs().len(), first_tabs + 1);
+    assert_eq!(
+        app.editor.active().expect("编辑器文档").preview_mode(),
+        winc_editor::PreviewMode::Split
+    );
+}
+
+#[test]
+fn office_editor_exports_xlsx_and_docx() {
+    let dir = tempfile::tempdir().expect("临时目录");
+
+    let table = winc_preview::table::Table {
+        sheets: vec![winc_preview::table::read_delimited(
+            "name,qty\nalpha,2",
+            false,
+        )],
+    };
+    let xlsx_bytes = winc_preview::table::write_xlsx(&table).expect("write xlsx");
+    let xlsx_path = dir.path().join("in.xlsx");
+    std::fs::write(&xlsx_path, xlsx_bytes).expect("write xlsx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(2)));
+    app.toolkit_file_opened(&xlsx_path);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(text(&app, output).contains("alpha"));
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Sheets: 1"), "{report}");
+    let exported = dir.path().join("in-export.xlsx");
+    assert!(exported.exists());
+    let reloaded = winc_preview::table::load_workbook(&exported).expect("reload xlsx");
+    let rows: Vec<String> = reloaded.sheets[0].row(1).map(str::to_owned).collect();
+    assert_eq!(rows, vec!["alpha".to_owned(), "2".to_owned()]);
+
+    let docx_bytes = winc_preview::docx::write_docx_from_markdown("# Title\n\nBody").expect("docx");
+    let docx_path = dir.path().join("in.docx");
+    std::fs::write(&docx_path, docx_bytes).expect("write docx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&docx_path);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    let markdown = text(&app, output);
+    assert!(markdown.contains("Title"), "{markdown}");
+    assert!(markdown.contains("Body"), "{markdown}");
+    press(&mut app, ToolkitHit::SimpleAction(2));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Saved:"), "{report}");
+    let exported = dir.path().join("in-export.docx");
+    assert!(exported.exists());
+    let converted = winc_preview::docx::load(&exported).expect("reload docx");
+    assert!(converted.markdown.contains("Title"));
+    assert!(converted.markdown.contains("Body"));
+}

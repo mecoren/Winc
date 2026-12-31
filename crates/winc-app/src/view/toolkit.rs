@@ -69,6 +69,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
             JsonView::Text => {}
         }
     }
+    if app.toolkit_page() == Some(ToolId::TextCompare) && app.toolkit.compare_inline {
+        compare::draw_compare_inline(app, frame);
+    }
     if app.toolkit_page() == Some(ToolId::Base64Codec) {
         draw_base64_file_dropzone(app, frame);
         draw_base64_preview(app, frame);

@@ -2058,3 +2058,37 @@ fn closing_toolkit_documents_can_be_cancelled() {
     press_alert_button(&mut app, 1);
     assert_eq!(app.toolkit.compare_docs.len(), 1);
 }
+
+#[test]
+fn text_compare_inline_diff_panel_updates_with_edits() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    app.compare_set_side(true, "a\nb", None);
+    app.compare_set_side(false, "a\nc", None);
+    paint(&mut app);
+    assert!(
+        !app.toolkit.compare_inline,
+        "默认不遮挡编辑区，由工具栏切换"
+    );
+    press(&mut app, ToolkitHit::CompareInline);
+    paint(&mut app);
+    assert!(app.toolkit.compare_inline);
+    assert!(has_hit(&app, ToolkitHit::CompareInlinePanel));
+    let text = app.toolkit.compare_inline_text.clone();
+    assert!(text.contains("~ b -> c"), "{text}");
+
+    // 编辑后自动刷新（300ms 防抖）同步更新页内差异。
+    app.compare_set_side(false, "a\nc\nd", None);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(350));
+    paint(&mut app);
+    assert!(app.toolkit.compare_inline_text.contains("+ d"));
+
+    press(&mut app, ToolkitHit::CompareInline);
+    paint(&mut app);
+    assert!(!app.toolkit.compare_inline);
+    assert!(!has_hit(&app, ToolkitHit::CompareInlinePanel));
+}

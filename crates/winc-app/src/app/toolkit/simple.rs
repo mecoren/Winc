@@ -209,12 +209,11 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "timestamp_converter" => TIMESTAMP_ACTIONS,
         "ip_parser" => IP_ACTIONS,
         "pdf_editor" => PDF_ACTIONS,
-        "office_editor"
-        | "markdown_editor"
-        | "image_converter"
-        | "png_compressor"
-        | "color_blindness_simulator"
-        | "video_to_gif" => OPEN_IN_EDITOR_ACTIONS,
+        "markdown_editor" => MARKDOWN_ACTIONS,
+        "office_editor" => OFFICE_ACTIONS,
+        "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif" => {
+            OPEN_IN_EDITOR_ACTIONS
+        }
         _ => &[],
     }
 }
@@ -322,6 +321,47 @@ const OPEN_IN_EDITOR_ACTIONS: &[SimpleAction] = &[SimpleAction {
     op: 0,
 }];
 
+const OFFICE_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "在编辑器中打开",
+            en: "Open in editor",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出为 xlsx",
+            en: "Export as xlsx",
+        },
+        op: 1,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出为 docx",
+            en: "Export as docx",
+        },
+        op: 2,
+    },
+];
+
+const MARKDOWN_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "在编辑器中打开",
+            en: "Open in editor",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "分栏实时编辑",
+            en: "Live split editor",
+        },
+        op: 1,
+    },
+];
+
 const PDF_ACTIONS: &[SimpleAction] = &[
     SimpleAction {
         label: Localized {
@@ -336,6 +376,41 @@ const PDF_ACTIONS: &[SimpleAction] = &[
             en: "Export pages as images",
         },
         op: 1,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "提取页面",
+            en: "Extract pages",
+        },
+        op: 2,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "合并 PDF",
+            en: "Merge PDFs",
+        },
+        op: 3,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "读取表单",
+            en: "Read form",
+        },
+        op: 4,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "填写表单",
+            en: "Fill form",
+        },
+        op: 5,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "添加标注",
+            en: "Add annotations",
+        },
+        op: 6,
     },
 ];
 
@@ -716,7 +791,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "png_compressor" => Some(&PNG),
         "color_blindness_simulator" => Some(&COLOR_BLIND),
         "pdf_editor" => Some(&PDF),
-        "office_editor" => Some(&PATH),
+        "office_editor" => Some(&OFFICE),
         "xml_xsd_tester" => Some(&XSD),
         "video_to_gif" => Some(&VIDEO),
         _ => None,
@@ -804,6 +879,47 @@ const PDF: SimpleSpec = SimpleSpec {
                 en: "Output scale (0.25-4)",
             },
             default: "1",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "输出文件 (可选)",
+                en: "Output file (optional)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "表单值 JSON (域名→值)",
+                en: "Form values JSON (field → value)",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "标注 JSON 数组",
+                en: "Annotations JSON array",
+            },
+            default: "",
+        },
+    ],
+};
+
+const OFFICE: SimpleSpec = SimpleSpec {
+    options: &[],
+    fields: &[
+        SimpleField {
+            label: Localized {
+                zh: "Office 文件路径",
+                en: "Office file path",
+            },
+            default: "",
+        },
+        SimpleField {
+            label: Localized {
+                zh: "输出文件 (可选)",
+                en: "Output file (optional)",
+            },
+            default: "",
         },
     ],
 };
@@ -2607,6 +2723,28 @@ const COLOR_BLIND: SimpleSpec = SimpleSpec {
 };
 
 /// 执行通用工具；错误信息直接作为界面提示返回。
+/// PDF 输出路径：指定输出字段优先，否则源文件旁的 `{stem}{suffix}`。
+fn pdf_output_path(source: &str, output: &str, suffix: &str) -> std::path::PathBuf {
+    if !output.trim().is_empty() {
+        return std::path::PathBuf::from(output.trim());
+    }
+    let source_path = std::path::Path::new(source);
+    let stem = source_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("output");
+    source_path.with_file_name(format!("{stem}{suffix}"))
+}
+
+/// 批量路径列表：以 `;` 分隔，忽略空白项。
+fn batch_paths(field: &str) -> Vec<&str> {
+    field
+        .split(';')
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .collect()
+}
+
 pub(crate) fn run(
     tool_id: &str,
     input: &str,
@@ -2986,20 +3124,74 @@ pub(crate) fn run(
             let scale = fields[2].trim().parse::<u32>().ok();
             let quality = fields[3].trim().parse::<u8>().unwrap_or(92);
             let background = (!fields[4].trim().is_empty()).then_some(fields[4].trim());
-            winc_toolkit::extra_tools::image_convert_with(
-                &fields[0], choices[0], width, scale, quality, background,
-            )
+            let paths = batch_paths(&fields[0]);
+            if paths.len() > 1 {
+                let mut lines = Vec::new();
+                let (mut done, mut failed) = (0_usize, 0_usize);
+                for path in paths {
+                    match winc_toolkit::extra_tools::image_convert_with(
+                        path, choices[0], width, scale, quality, background,
+                    ) {
+                        Ok(report) => {
+                            done += 1;
+                            let saved = report.lines().next().unwrap_or("").to_owned();
+                            lines.push(format!("OK {path}: {saved}"));
+                        }
+                        Err(error) => {
+                            failed += 1;
+                            lines.push(format!("FAIL {path}: {error}"));
+                        }
+                    }
+                }
+                Ok(format!(
+                    "Batch: {done} done, {failed} failed\n{}",
+                    lines.join("\n")
+                ))
+            } else {
+                winc_toolkit::extra_tools::image_convert_with(
+                    &fields[0], choices[0], width, scale, quality, background,
+                )
+            }
         }
         "png_compressor" => {
             let level = fields[1].trim().parse::<usize>().unwrap_or(6);
             let colors = fields[2].trim().parse::<usize>().unwrap_or(128);
-            winc_toolkit::extra_tools::png_compress_with(
-                &fields[0],
-                choices[0] == 1,
-                level,
-                colors,
-                toggles[0],
-            )
+            let paths = batch_paths(&fields[0]);
+            if paths.len() > 1 {
+                let mut lines = Vec::new();
+                let (mut done, mut failed) = (0_usize, 0_usize);
+                for path in paths {
+                    match winc_toolkit::extra_tools::png_compress_with(
+                        path,
+                        choices[0] == 1,
+                        level,
+                        colors,
+                        toggles[0],
+                    ) {
+                        Ok(report) => {
+                            done += 1;
+                            let saved = report.lines().next().unwrap_or("").to_owned();
+                            lines.push(format!("OK {path}: {saved}"));
+                        }
+                        Err(error) => {
+                            failed += 1;
+                            lines.push(format!("FAIL {path}: {error}"));
+                        }
+                    }
+                }
+                Ok(format!(
+                    "Batch: {done} done, {failed} failed\n{}",
+                    lines.join("\n")
+                ))
+            } else {
+                winc_toolkit::extra_tools::png_compress_with(
+                    &fields[0],
+                    choices[0] == 1,
+                    level,
+                    colors,
+                    toggles[0],
+                )
+            }
         }
         "color_blindness_simulator" => {
             winc_toolkit::extra_tools::color_blindness(&fields[0], choices[0])
@@ -3026,6 +3218,13 @@ pub(crate) fn run(
             winc_toolkit::extra_tools::video_to_gif_range(&fields[0], width, fps, start, end)
         }
         "xml_xsd_tester" => {
+            // 内联 XSD：输入文档以单独一行 `---` 分隔 XML 与 XSD；否则从路径字段读取 XSD。
+            if let Some((xml, schema)) = input.split_once("\n---\n") {
+                return winc_toolkit::extra_tools::xml_xsd_validate(xml, schema);
+            }
+            if fields[0].trim().is_empty() {
+                return winc_toolkit::extra_tools::xml_xsd_validate(input, "");
+            }
             #[allow(
                 clippy::disallowed_methods,
                 reason = "只访问本机：XSD 来自用户输入的本机路径"
@@ -3359,6 +3558,262 @@ impl App {
         self.request_redraw();
     }
 
+    /// 提取 PDF 指定页面为新文件（输出字段为空时写到源文件旁的 `-extracted.pdf`）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_extract_pages(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let range = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[3].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let (extracted, count) =
+                winc_toolkit::pdf_edit::extract_pages_by_range(&bytes, &range)?;
+            let source_path = std::path::Path::new(&source);
+            let dest = if output.is_empty() {
+                let stem = source_path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("output");
+                source_path.with_file_name(format!("{stem}-extracted.pdf"))
+            } else {
+                std::path::PathBuf::from(output)
+            };
+            winc_config::files::write_private(&dest, &extracted)
+                .map_err(|error| format!("write PDF: {error}"))?;
+            Ok(format!(
+                "Extracted: {count} page(s)\nSaved: {}",
+                dest.display()
+            ))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// 合并多个 PDF 文件（字段 0 用 `;` 分隔）；输出字段为空时写到首个文件旁的 `merged.pdf`。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_merge_files(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let field = self.toolkit.simple.fields[0].text().to_owned();
+        let output = self.toolkit.simple.fields[3].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            let paths = batch_paths(&field);
+            if paths.len() < 2 {
+                return Err("merge needs at least two PDF files separated by ';'".into());
+            }
+            let mut documents = Vec::with_capacity(paths.len());
+            for path in &paths {
+                let bytes = std::fs::read(path).map_err(|error| format!("read {path}: {error}"))?;
+                documents.push(bytes);
+            }
+            let merged = winc_toolkit::pdf_edit::merge_documents(&documents)?;
+            let dest = if output.is_empty() {
+                std::path::Path::new(paths[0])
+                    .parent()
+                    .map(|dir| dir.join("merged.pdf"))
+                    .unwrap_or_else(|| std::path::PathBuf::from("merged.pdf"))
+            } else {
+                std::path::PathBuf::from(output)
+            };
+            winc_config::files::write_private(&dest, &merged)
+                .map_err(|error| format!("write PDF: {error}"))?;
+            Ok(format!(
+                "Merged: {} file(s)\nSaved: {}",
+                paths.len(),
+                dest.display()
+            ))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    fn pdf_finish_action(&mut self, tool: ToolId, result: Result<String, String>) {
+        match result {
+            Ok(output) => {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
+        self.request_redraw();
+    }
+
+    /// 读取 PDF `AcroForm` 表单域并输出清单。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_read_form(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let fields = winc_toolkit::pdf_form::extract_fields(&bytes)?;
+            Ok(winc_toolkit::pdf_form::fields_text(&fields))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// 按 JSON 对象写回 PDF 表单域，另存为 `-filled.pdf`（或输出字段指定的文件）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_fill_form(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let values_json = self.toolkit.simple.fields[4].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[3].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let values: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(&values_json)
+                    .map_err(|error| format!("invalid form values JSON: {error}"))?;
+            let bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let outcome = winc_toolkit::pdf_form::apply_values(&bytes, &values)?;
+            let dest = pdf_output_path(&source, &output, "-filled.pdf");
+            winc_config::files::write_private(&dest, &outcome.bytes)
+                .map_err(|error| format!("write PDF: {error}"))?;
+            let mut report = format!(
+                "Saved: {}\nFields written: {}",
+                dest.display(),
+                values.len()
+            );
+            if !outcome.errors.is_empty() {
+                use std::fmt::Write as _;
+                let _ = write!(report, "\nErrors: {}", outcome.errors.len());
+                for error in outcome.errors {
+                    let _ = write!(report, "\n- {error}");
+                }
+            }
+            Ok(report)
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// 按 JSON 数组在 PDF 上叠加文本/便签/高亮/删除线标注，另存为 `-annotated.pdf`。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_annotate(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let overlay_json = self.toolkit.simple.fields[5].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[3].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let items = winc_toolkit::pdf_overlay::parse_overlay_json(&overlay_json)?;
+            let bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let outcome = winc_toolkit::pdf_overlay::apply_overlays(&bytes, &items)?;
+            let dest = pdf_output_path(&source, &output, "-annotated.pdf");
+            winc_config::files::write_private(&dest, &outcome.bytes)
+                .map_err(|error| format!("write PDF: {error}"))?;
+            let mut report = format!("Saved: {}\nAnnotations: {}", dest.display(), items.len());
+            if !outcome.errors.is_empty() {
+                use std::fmt::Write as _;
+                let _ = write!(report, "\nSkipped: {}", outcome.errors.len());
+                for error in outcome.errors {
+                    let _ = write!(report, "\n- {error}");
+                }
+            }
+            Ok(report)
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// 把当前 Office 工作簿导出为最小可用 xlsx（默认写源文件旁 `-export.xlsx`）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：Office 文件来自用户输入的本机路径"
+    )]
+    pub(super) fn office_export_xlsx(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose an Office file first".into());
+            }
+            let path = std::path::Path::new(&source);
+            let table = winc_preview::table::load_workbook(path)?;
+            let bytes = winc_preview::table::write_xlsx(&table)
+                .ok_or_else(|| "failed to encode xlsx".to_owned())?;
+            let dest = pdf_output_path(&source, &output, "-export.xlsx");
+            winc_config::files::write_private(&dest, &bytes)
+                .map_err(|error| format!("write xlsx: {error}"))?;
+            Ok(format!(
+                "Saved: {}\nSheets: {}",
+                dest.display(),
+                table.sheets.len()
+            ))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// 把当前文本输出（Markdown/纯文本）导出为最小可用 docx（默认写源文件旁 `-export.docx`）。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：Office 文件来自用户输入的本机路径"
+    )]
+    pub(super) fn office_export_docx(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let output = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let text = self
+            .toolkit
+            .generic
+            .output
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose an Office file first".into());
+            }
+            if text.trim().is_empty() {
+                return Err("no text output to export; open a docx file first".into());
+            }
+            let bytes = winc_preview::docx::write_docx_from_markdown(&text)
+                .ok_or_else(|| "failed to encode docx".to_owned())?;
+            let dest = pdf_output_path(&source, &output, "-export.docx");
+            winc_config::files::write_private(&dest, &bytes)
+                .map_err(|error| format!("write docx: {error}"))?;
+            Ok(format!("Saved: {}", dest.display()))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
     /// 清空通用工具的输入、输出与与输入相关的配置字段（与 qraft 清空动作一致）。
     pub(super) fn simple_clear_input(&mut self) {
         let Some(tool) = self.toolkit.active else {
@@ -3470,8 +3925,50 @@ impl App {
             self.request_redraw();
             return;
         }
+        if tool.id() == "office_editor" && action.op == 1 {
+            self.office_export_xlsx();
+            return;
+        }
+        if tool.id() == "office_editor" && action.op == 2 {
+            self.office_export_docx();
+            return;
+        }
+        if tool.id() == "markdown_editor" && action.op == 1 {
+            let text = self.toolkit_docs_text(tool).unwrap_or_default();
+            self.toolkit_dismiss(None);
+            let title = t!("tools-markdown-editor-document");
+            self.editor.open_untitled_with(title, &text);
+            if let Some(language) = self.editor.find_language("markdown") {
+                self.editor.choose_active_language(language);
+            }
+            self.choose_preview_mode(winc_editor::PreviewMode::Split);
+            self.set_focus(crate::app::Focus::Editor);
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         if tool.id() == "pdf_editor" && action.op == 1 {
             self.pdf_export_pages();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 2 {
+            self.pdf_extract_pages();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 3 {
+            self.pdf_merge_files();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 4 {
+            self.pdf_read_form();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 5 {
+            self.pdf_fill_form();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 6 {
+            self.pdf_annotate();
             return;
         }
         if action.op == 0

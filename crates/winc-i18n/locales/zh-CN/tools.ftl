@@ -241,3 +241,5 @@ tools-compare-close-confirm-title = 确定要关闭"{ $title }"吗？
 tools-compare-close-confirm-desc = 该标签页的对比内容将被删除，关闭后无法恢复。
 tools-compare-close-confirm-empty-desc = 该标签页内容为空，关闭后可用「+」新建。
 tools-compare-cancel = 取消
+tools-compare-inline = 实时差异
+tools-compare-inline-title = 实时差异

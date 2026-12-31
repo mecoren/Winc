@@ -1237,6 +1237,64 @@ fn omml_to_latex(node: Node<'_, '_>, depth: usize) -> String {
     out
 }
 
+fn docx_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && !matches!(c, '\t' | '\n' | '\r') => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 把 Markdown/纯文本写成最小可用的 docx（标题加粗、段落、简单表格行转段落），用于导出编辑结果。
+///
+/// 超出 zip 写作上限时返回 `None`。
+#[must_use]
+pub fn write_docx_from_markdown(markdown: &str) -> Option<Vec<u8>> {
+    let mut body = String::new();
+    for line in markdown.lines() {
+        let trimmed = line.trim_end();
+        let (bold, text) = if let Some(rest) = trimmed.strip_prefix("### ") {
+            (true, rest)
+        } else if let Some(rest) = trimmed.strip_prefix("## ") {
+            (true, rest)
+        } else if let Some(rest) = trimmed.strip_prefix("# ") {
+            (true, rest)
+        } else {
+            (false, trimmed)
+        };
+        let runs = if bold {
+            let escaped = docx_escape(text);
+            format!("<w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">{escaped}</w:t></w:r>")
+        } else {
+            let escaped = docx_escape(text);
+            format!("<w:r><w:t xml:space=\"preserve\">{escaped}</w:t></w:r>")
+        };
+        let _ = std::fmt::Write::write_fmt(&mut body, format_args!("<w:p>{runs}</w:p>"));
+    }
+    if body.is_empty() {
+        body.push_str("<w:p/>");
+    }
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}<w:sectPr/></w:body></w:document>"
+    );
+    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>";
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>";
+    let entries: [(&str, &[u8], bool); 3] = [
+        ("[Content_Types].xml", content_types.as_bytes(), false),
+        ("_rels/.rels", root_rels.as_bytes(), false),
+        ("word/document.xml", document.as_bytes(), false),
+    ];
+    crate::zip::write(&entries)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

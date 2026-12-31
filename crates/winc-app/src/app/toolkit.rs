@@ -259,6 +259,10 @@ pub(crate) enum ToolkitHit {
     CompareClearA,
     /// 文本比较：清空文本 B。
     CompareClearB,
+    /// 文本比较：切换页内实时差异面板。
+    CompareInline,
+    /// 文本比较：实时差异面板空白区域（遮挡下方编辑区，不触发动作）。
+    CompareInlinePanel,
     /// JSON：跳到输入文档中出错的行列。
     ErrorChip,
     /// Base64 的转换方向。
@@ -550,6 +554,10 @@ pub(crate) struct ToolkitState {
     pub compare_stats: Option<compare::DiffStats>,
     /// 文本比较相似度（0 到 1）。
     pub compare_similarity: Option<f32>,
+    /// 文本比较是否显示页内实时差异面板。
+    pub compare_inline: bool,
+    /// 页内实时差异面板的文本内容。
+    pub compare_inline_text: String,
     /// 等待保存的补丁文本。
     pub compare_patch: Option<String>,
     /// JSON 格式化器的文档。
@@ -1139,6 +1147,14 @@ impl App {
             ToolkitHit::ComparePasteB => self.compare_paste(false),
             ToolkitHit::CompareClearA => self.compare_set_side(true, "", None),
             ToolkitHit::CompareClearB => self.compare_set_side(false, "", None),
+            ToolkitHit::CompareInline => {
+                self.toolkit.compare_inline = !self.toolkit.compare_inline;
+                if self.toolkit.compare_inline {
+                    self.toolkit_compare_refresh();
+                }
+                self.request_redraw();
+            }
+            ToolkitHit::CompareInlinePanel => {}
             ToolkitHit::ErrorChip => self.toolkit_jump_to_error(),
             ToolkitHit::Base64ErrorChip => self.toolkit_base64_jump_to_error(),
             ToolkitHit::Base64Pane => {}

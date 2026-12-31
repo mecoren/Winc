@@ -47,6 +47,11 @@ pub(super) fn draw_compare_toolbar(app: &mut App, frame: &mut Frame<'_>) {
             app.toolkit.compare_options.ignore_eol,
             ToolkitHit::CompareEol,
         ),
+        (
+            t!("tools-compare-inline"),
+            app.toolkit.compare_inline,
+            ToolkitHit::CompareInline,
+        ),
     ];
     let option_ws: Vec<f32> = options
         .iter()
@@ -402,4 +407,45 @@ pub(super) fn draw_compare_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
     app.hits
         .toolkit_overlay
         .push((window, ToolkitHit::CompareTabMenuDismiss));
+}
+
+/// 绘制文本比较页内实时差异面板（覆盖编辑区上方，不阻断下方输入与工具栏开关）。
+pub(super) fn draw_compare_inline(app: &mut App, frame: &mut Frame<'_>) {
+    let l = app.layout;
+    if l.editor.w <= 0.0 || l.editor.h <= 0.0 {
+        return;
+    }
+    let width = (l.editor.w - 16.0).max(0.0);
+    let height = (l.editor.h * 0.42).clamp(80.0, 260.0).min(l.editor.h);
+    let area = Rect::new(l.editor.x + 8.0, l.editor.y + 8.0, width, height);
+    let p = &*app.palette;
+    frame.rect_clipped(area, RADIUS_ROW, p.popup_bg, l.window);
+    let border = Stroke::rounded_rect(area, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.popup_border, l.window);
+    let header = t!("tools-compare-inline-title");
+    let header_rect = Rect::new(area.x + 8.0, area.y + 4.0, area.w - 16.0, 20.0);
+    ui_text_small(frame, app, header_rect.x, header_rect, header, p.text, area);
+    let body = Rect::new(
+        area.x + 8.0,
+        area.y + 26.0,
+        area.w - 16.0,
+        (area.h - 30.0).max(0.0),
+    );
+    if body.h > 0.0 {
+        let line_h = 16.0;
+        let max_lines = (body.h / line_h).floor().max(1.0) as usize;
+        for (index, line) in app
+            .toolkit
+            .compare_inline_text
+            .lines()
+            .take(max_lines)
+            .enumerate()
+        {
+            let baseline = Rect::new(body.x, body.y + index as f32 * line_h, body.w, line_h);
+            ui_text_small(frame, app, body.x, baseline, line, p.text_muted, body);
+        }
+    }
+    app.hits
+        .toolkit_overlay
+        .push((area.intersect(l.window), ToolkitHit::CompareInlinePanel));
 }

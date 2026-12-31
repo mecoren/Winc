@@ -15,6 +15,7 @@ impl App {
         let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
+        self.toolkit.compare_inline_text = compare_inline_text(&result);
         if result.stats.added == 0 && result.stats.removed == 0 && result.stats.modified == 0 {
             self.toolkit.message = Some(ToolMessage {
                 text: t!("tools-compare-identical").to_owned(),
@@ -92,6 +93,7 @@ impl App {
         let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
+        self.toolkit.compare_inline_text = compare_inline_text(&result);
         self.toolkit.message = None;
     }
 
@@ -159,4 +161,39 @@ impl App {
             .unwrap_or_else(|| "modified".to_owned());
         (old, new)
     }
+}
+
+/// 生成页内实时差异文本（最多 200 行，带统一前缀供面板绘制）。
+fn compare_inline_text(result: &compare::DiffResult) -> String {
+    use winc_toolkit::compare::RowKind;
+    let mut out = String::new();
+    for row in result.rows.iter().take(200) {
+        use std::fmt::Write as _;
+        match row.kind {
+            RowKind::Equal => {
+                let text = row.left.as_ref().map_or("", |cell| cell.text.as_str());
+                let _ = writeln!(out, "  {text}");
+            }
+            RowKind::Delete => {
+                let text = row.left.as_ref().map_or("", |cell| cell.text.as_str());
+                let _ = writeln!(out, "- {text}");
+            }
+            RowKind::Insert => {
+                let text = row.right.as_ref().map_or("", |cell| cell.text.as_str());
+                let _ = writeln!(out, "+ {text}");
+            }
+            RowKind::Replace => {
+                let left = row.left.as_ref().map_or("", |cell| cell.text.as_str());
+                let right = row.right.as_ref().map_or("", |cell| cell.text.as_str());
+                let _ = writeln!(out, "~ {left} -> {right}");
+            }
+        }
+    }
+    if result.rows.len() > 200 {
+        out.push_str(&format!("... ({} more lines)\n", result.rows.len() - 200));
+    }
+    if out.is_empty() {
+        out.push_str("(no differences)");
+    }
+    out.trim_end().to_owned()
 }

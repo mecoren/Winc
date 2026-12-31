@@ -374,6 +374,118 @@ pub struct Table {
     pub sheets: Vec<Sheet>,
 }
 
+fn xlsx_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c if c.is_control() && !matches!(c, '\t' | '\n' | '\r') => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 把工作簿写成最小可用的 xlsx（inlineStr 文本单元格，保留工作表名与行列）。
+///
+/// 工作表过多或超出包上限时返回 `None`。
+#[must_use]
+pub fn write_xlsx(table: &Table) -> Option<Vec<u8>> {
+    if table.sheets.is_empty() {
+        return None;
+    }
+    let mut content_types = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>",
+    );
+    let mut workbook_sheets = String::new();
+    let mut workbook_rels = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (index, sheet) in table.sheets.iter().enumerate() {
+        let number = index + 1;
+        let _ = std::fmt::Write::write_fmt(
+            &mut content_types,
+            format_args!(
+                "<Override PartName=\"/xl/worksheets/sheet{number}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            ),
+        );
+        let raw_name = if sheet.name.trim().is_empty() {
+            format!("Sheet{number}")
+        } else {
+            sheet.name.chars().take(31).collect::<String>()
+        };
+        let name = xlsx_escape(&raw_name);
+        let _ = std::fmt::Write::write_fmt(
+            &mut workbook_sheets,
+            format_args!("<sheet name=\"{name}\" sheetId=\"{number}\" r:id=\"rId{number}\"/>"),
+        );
+        let _ = std::fmt::Write::write_fmt(
+            &mut workbook_rels,
+            format_args!(
+                "<Relationship Id=\"rId{number}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{number}.xml\"/>"
+            ),
+        );
+        let mut sheet_xml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>",
+        );
+        for row_index in 0..sheet.row_count() {
+            let cells: Vec<&str> = sheet.row(row_index).collect();
+            if cells.iter().all(|cell| cell.is_empty()) {
+                continue;
+            }
+            let _ = std::fmt::Write::write_fmt(
+                &mut sheet_xml,
+                format_args!("<row r=\"{}\">", row_index + 1),
+            );
+            for (column_index, cell) in cells.iter().enumerate() {
+                if cell.is_empty() {
+                    continue;
+                }
+                let reference = format!("{}{}", column_name(column_index), row_index + 1);
+                let value = xlsx_escape(cell);
+                let _ = std::fmt::Write::write_fmt(
+                    &mut sheet_xml,
+                    format_args!(
+                        "<c r=\"{reference}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{value}</t></is></c>"
+                    ),
+                );
+            }
+            sheet_xml.push_str("</row>");
+        }
+        sheet_xml.push_str("</sheetData></worksheet>");
+        files.push((
+            format!("xl/worksheets/sheet{number}.xml"),
+            sheet_xml.into_bytes(),
+        ));
+    }
+    content_types.push_str("</Types>");
+    workbook_rels.push_str("</Relationships>");
+    let workbook = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>{workbook_sheets}</sheets></workbook>"
+    );
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".to_owned(), content_types.into_bytes()),
+        ("_rels/.rels".to_owned(), root_rels.as_bytes().to_vec()),
+        ("xl/workbook.xml".to_owned(), workbook.into_bytes()),
+        (
+            "xl/_rels/workbook.xml.rels".to_owned(),
+            workbook_rels.into_bytes(),
+        ),
+    ];
+    entries.extend(files);
+    let refs: Vec<(&str, &[u8], bool)> = entries
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), false))
+        .collect();
+    crate::zip::write(&refs)
+}
+
 /// `path` 是否是 xlsx 工作簿（按扩展名，不区分大小写）。
 ///
 /// 这类文件以表格打开。

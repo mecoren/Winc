@@ -559,11 +559,11 @@ pub fn xml_xsd_validate(xml: &str, schema: &str) -> Result<String, String> {
     // 单侧为空时只检查另一侧的良构性，与 qraft 一致。
     if xml.trim().is_empty() {
         xml_well_formed_error(schema, "XSD")?;
-        return Ok(String::new());
+        return Ok("XSD is well-formed".into());
     }
     xml_well_formed_error(xml, "XML")?;
     if schema.trim().is_empty() {
-        return Ok(String::new());
+        return Ok("XML is well-formed (no XSD provided)".into());
     }
     xml_well_formed_error(schema, "XSD")?;
 
