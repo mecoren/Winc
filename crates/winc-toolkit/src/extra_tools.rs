@@ -17,6 +17,30 @@ pub fn markdown_html(input: &str) -> String {
     out
 }
 
+/// 把 Markdown 导出为带基础样式的独立 HTML 文档（qraft 独立导出语义）。
+#[must_use]
+pub fn markdown_document(input: &str, title: &str) -> String {
+    let body = markdown_html(input);
+    let escaped_title = title
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    format!(
+        "<!DOCTYPE html>
+<html lang=\"zh-CN\">
+<head>
+<meta charset=\"utf-8\">
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
+<title>{escaped_title}</title>
+<style>body{{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#1f2328}}pre{{background:#f6f8fa;padding:1rem;overflow:auto;border-radius:6px}}code{{font-family:ui-monospace,Consolas,monospace}}table{{border-collapse:collapse}}th,td{{border:1px solid #d0d7de;padding:.4rem .7rem}}blockquote{{border-left:4px solid #d0d7de;margin:0;padding-left:1rem;color:#59636e}}</style>
+</head>
+<body>
+{body}</body>
+</html>
+"
+    )
+}
+
 /// 列表比对：输入以单独一行 `---` 分成 A、B 两段，输出仅加/仅删/共有行。
 #[must_use]
 pub fn list_compare(input: &str) -> String {

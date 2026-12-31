@@ -3,14 +3,24 @@
 
 use winc_editor::format::json::{JsonFormatOptions, JsonStreamFormatter};
 
-/// 单层缩进的方式。
+/// 单层缩进的方式（空格数 1..=8 或制表符，与 qraft 一致）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Indent {
+    /// 一个空格。
+    One,
     /// 两个空格。
     #[default]
     Two,
+    /// 三个空格。
+    Three,
     /// 四个空格。
     Four,
+    /// 五个空格。
+    Five,
+    /// 六个空格。
+    Six,
+    /// 七个空格。
+    Seven,
     /// 八个空格。
     Eight,
     /// 一个制表符。
@@ -24,8 +34,13 @@ impl Indent {
     /// 返回单层缩进所用的字符串。
     pub const fn text(self) -> &'static str {
         match self {
+            Indent::One => " ",
             Indent::Two => "  ",
+            Indent::Three => "   ",
             Indent::Four => "    ",
+            Indent::Five => "     ",
+            Indent::Six => "      ",
+            Indent::Seven => "       ",
             Indent::Eight => "        ",
             Indent::Tab => "\t",
         }
@@ -39,9 +54,33 @@ impl Indent {
     /// 缩进的空格数；制表符时返回 2。
     pub const fn spaces(self) -> usize {
         match self {
+            Indent::One => 1,
             Indent::Two | Indent::Tab => 2,
+            Indent::Three => 3,
             Indent::Four => 4,
+            Indent::Five => 5,
+            Indent::Six => 6,
+            Indent::Seven => 7,
             Indent::Eight => 8,
+        }
+    }
+
+    /// 按 `use_tabs` 与空格数（1..=8，越界回退 2）构造缩进。
+    #[must_use]
+    pub const fn from_choice(use_tabs: bool, size: u32) -> Self {
+        if use_tabs {
+            return Indent::Tab;
+        }
+        match size {
+            1 => Indent::One,
+            2 => Indent::Two,
+            3 => Indent::Three,
+            4 => Indent::Four,
+            5 => Indent::Five,
+            6 => Indent::Six,
+            7 => Indent::Seven,
+            8 => Indent::Eight,
+            _ => Indent::Two,
         }
     }
 }

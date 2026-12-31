@@ -11,24 +11,21 @@ impl App {
             return;
         };
         let options = self.toolkit.compare_options;
-        let old_text = normalize_compare(&left, options);
-        let new_text = normalize_compare(&right, options);
-        let result = compare::compute_diff(&old_text, &new_text, options);
+        // 忽略选项只在 compute_diff 内部用于比较；展示与补丁必须保留原始文本。
+        let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
-        if old_text == new_text {
+        if result.stats.added == 0 && result.stats.removed == 0 && result.stats.modified == 0 {
             self.toolkit.message = Some(ToolMessage {
                 text: t!("tools-compare-identical").to_owned(),
                 error: false,
             });
             return;
         }
-        let Some(language) = winc_syntax::by_id("text") else {
-            return;
-        };
         let (old_title, new_title) = self.compare_side_titles();
-        let old = DiffSide::new(old_title, &old_text, None, language);
-        let new = DiffSide::new(new_title, &new_text, None, language);
+        let (old_language, new_language) = self.compare_side_languages();
+        let old = DiffSide::new(old_title, &left, None, old_language);
+        let new = DiffSide::new(new_title, &right, None, new_language);
         let view = DiffView::new_with(old, new, self.editor.diff_indent_heuristic);
         // 保存输入文本并关闭工具文档，再打开差异标签。
         self.toolkit_dismiss(None);
@@ -49,6 +46,26 @@ impl App {
             .and_then(|doc| doc.modified_file_name.clone())
             .unwrap_or_else(|| t!("tools-compare-b-title").to_owned());
         (old, new)
+    }
+
+    /// 按两侧来源文件名推断语言；没有文件名时回退纯文本。
+    fn compare_side_languages(
+        &self,
+    ) -> (
+        &'static winc_syntax::Language,
+        &'static winc_syntax::Language,
+    ) {
+        let fallback = winc_syntax::by_id("text").expect("text language");
+        let doc = self.compare_active_doc();
+        let detect = |name: Option<&String>| -> &'static winc_syntax::Language {
+            name.map_or(fallback, |name| {
+                self.editor.detect_language(std::path::Path::new(name))
+            })
+        };
+        (
+            detect(doc.and_then(|doc| doc.original_file_name.as_ref())),
+            detect(doc.and_then(|doc| doc.modified_file_name.as_ref())),
+        )
     }
 
     /// 返回文本比较两侧的全文。
@@ -72,11 +89,7 @@ impl App {
             return;
         };
         let options = self.toolkit.compare_options;
-        let result = compare::compute_diff(
-            &normalize_compare(&left, options),
-            &normalize_compare(&right, options),
-            options,
-        );
+        let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
         self.toolkit.message = None;
@@ -121,13 +134,7 @@ impl App {
         }
         let options = self.toolkit.compare_options;
         let (old_name, new_name) = self.compare_patch_names();
-        let result = compare::compute_diff_with_names(
-            &normalize_compare(&left, options),
-            &normalize_compare(&right, options),
-            options,
-            &old_name,
-            &new_name,
-        );
+        let result = compare::compute_diff_with_names(&left, &right, options, &old_name, &new_name);
         self.toolkit.compare_patch = Some(result.patch);
         self.toolkit.message = None;
         let title = self
@@ -152,35 +159,4 @@ impl App {
             .unwrap_or_else(|| "modified".to_owned());
         (old, new)
     }
-}
-
-/// 按比较选项规范化待比较文本：忽略换行差异、行尾空白与大小写。
-fn normalize_compare(text: &str, options: DiffOptions) -> String {
-    let normalized = if options.ignore_eol {
-        text.replace("\r\n", "\n").replace('\r', "\n")
-    } else {
-        text.to_owned()
-    };
-    if !options.ignore_whitespace && !options.ignore_case {
-        return normalized;
-    }
-    let mut out = String::with_capacity(normalized.len());
-    for line in normalized.split_inclusive('\n') {
-        let (content, eol) = match line.strip_suffix('\n') {
-            Some(content) => (content, "\n"),
-            None => (line, ""),
-        };
-        let content = if options.ignore_whitespace {
-            content.trim_end()
-        } else {
-            content
-        };
-        if options.ignore_case {
-            out.push_str(&content.to_lowercase());
-        } else {
-            out.push_str(content);
-        }
-        out.push_str(eol);
-    }
-    out
 }

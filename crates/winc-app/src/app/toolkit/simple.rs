@@ -464,7 +464,7 @@ pub(crate) fn spec(tool_id: &str) -> Option<&'static SimpleSpec> {
         "cron_parser" => Some(&CRON),
         "folder_analyzer" => Some(&FOLDER),
         "image_metadata" => Some(&PATH),
-        "markdown_editor" => Some(&PLAIN),
+        "markdown_editor" => Some(&MARKDOWN),
         "list_comparer" => Some(&LIST_COMPARE),
         "image_converter" => Some(&IMAGE),
         "png_compressor" => Some(&PNG),
@@ -1436,6 +1436,23 @@ const TEXT_TOGGLES: &[SimpleToggle] = &[
         default: false,
     },
 ];
+
+const MARKDOWN: SimpleSpec = SimpleSpec {
+    options: &[SimpleOption {
+        labels: &[
+            Localized {
+                zh: "HTML 片段",
+                en: "HTML fragment",
+            },
+            Localized {
+                zh: "独立 HTML",
+                en: "Standalone HTML",
+            },
+        ],
+        default: 0,
+    }],
+    fields: &[],
+};
 
 const REGEX_TOGGLES: &[SimpleToggle] = &[
     SimpleToggle {
@@ -2461,7 +2478,15 @@ pub(crate) fn run(
             }
         }
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
-        "markdown_editor" => Ok(winc_toolkit::extra_tools::markdown_html(input)),
+        "markdown_editor" => {
+            if choices[0] == 1 {
+                Ok(winc_toolkit::extra_tools::markdown_document(
+                    input, "Document",
+                ))
+            } else {
+                Ok(winc_toolkit::extra_tools::markdown_html(input))
+            }
+        }
         "list_comparer" => {
             let (left, right) = input.split_once("\n---\n").unwrap_or((input, ""));
             Ok(winc_toolkit::extra_tools::list_compare_with(

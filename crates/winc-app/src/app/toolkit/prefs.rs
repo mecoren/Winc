@@ -17,37 +17,22 @@ const PREFS_SAVE_DELAY: Duration = Duration::from_millis(500);
 
 /// 把界面缩进档位转为持久化用的 `IndentChoice`。
 pub(super) fn indent_to_choice(indent: json::Indent) -> IndentChoice {
-    match indent {
-        json::Indent::Two => IndentChoice {
-            size: 2,
-            use_tabs: false,
-        },
-        json::Indent::Four => IndentChoice {
-            size: 4,
-            use_tabs: false,
-        },
-        json::Indent::Eight => IndentChoice {
-            size: 8,
-            use_tabs: false,
-        },
-        json::Indent::Tab => IndentChoice {
+    if indent.is_tab() {
+        IndentChoice {
             size: 2,
             use_tabs: true,
-        },
+        }
+    } else {
+        IndentChoice {
+            size: u32::try_from(indent.spaces()).unwrap_or(2),
+            use_tabs: false,
+        }
     }
 }
 
 /// 从持久化的 `IndentChoice` 还原界面缩进档位；非法档位回退 2 空格。
 pub(super) fn indent_from_choice(choice: IndentChoice) -> json::Indent {
-    if choice.use_tabs {
-        json::Indent::Tab
-    } else {
-        match choice.size {
-            4 => json::Indent::Four,
-            8 => json::Indent::Eight,
-            _ => json::Indent::Two,
-        }
-    }
+    json::Indent::from_choice(choice.use_tabs, choice.size)
 }
 
 /// 安排一次偏好写回（500ms 后由 `toolkit_tick` 落盘，合并连续修改）。
@@ -120,10 +105,21 @@ pub(crate) fn save_prefs(app: &mut App) {
         app.compare_sync_active_content();
     }
     let mut root = read_root(&path);
+    let compare_docs: Vec<winc_toolkit::prefs::CompareDoc> = app
+        .toolkit
+        .compare_docs
+        .iter()
+        .cloned()
+        .map(|mut doc| {
+            doc.original = truncate_persisted(&doc.original);
+            doc.modified = truncate_persisted(&doc.modified);
+            doc
+        })
+        .collect();
     root.insert(
         "text_compare_docs_v1".into(),
         winc_toolkit::prefs::compare_docs_value(
-            &app.toolkit.compare_docs,
+            &compare_docs,
             app.toolkit.compare_active.as_deref(),
         ),
     );
@@ -167,6 +163,20 @@ pub(crate) fn save_prefs(app: &mut App) {
 fn read_file(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// 持久化的比较文档单侧内容上限（字节），与 qraft 的 512KB 限制一致。
+const COMPARE_PERSIST_LIMIT: usize = 512 * 1024;
+
+fn truncate_persisted(text: &str) -> String {
+    if text.len() <= COMPARE_PERSIST_LIMIT {
+        return text.to_owned();
+    }
+    let mut end = COMPARE_PERSIST_LIMIT;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
 }
 
 /// 读入现有偏好对象以保留本模块暂不管理的键；读不到或损坏时返回空对象。
