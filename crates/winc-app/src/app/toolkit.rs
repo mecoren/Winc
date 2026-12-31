@@ -197,6 +197,8 @@ pub(crate) enum ToolkitHit {
     SimpleSave,
     /// 通用工具页：取消正在运行的后台长任务。
     SimpleCancel,
+    /// Base64 解码的音频/视频结果：用系统默认播放器打开。
+    Base64MediaOpen,
     /// 通用工具页的按钮动作（文本处理等）。
     SimpleAction(usize),
     /// JSON：保存当前输入到历史。
@@ -1070,6 +1072,7 @@ impl App {
             ToolkitHit::SimplePick => self.simple_pick_file(),
             ToolkitHit::SimpleSave => self.simple_save_file(),
             ToolkitHit::SimpleCancel => self.simple_cancel_task(),
+            ToolkitHit::Base64MediaOpen => self.toolkit_base64_open_media(),
             ToolkitHit::SimpleAction(index) => self.simple_action(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {

@@ -110,13 +110,42 @@ pub fn hash_text(algorithm: usize, input: &str) -> Result<String, String> {
     reason = "只访问本机：文件路径来自本机文件对话框/拖放"
 )]
 pub fn hash_file(algorithm: usize, path: &std::path::Path) -> Result<String, String> {
+    hash_file_controlled(algorithm, path, None, None)
+}
+
+/// 可取消 / 可上报进度的文件哈希（进度参数为已读取字节数、文件总字节数）。
+///
+/// # Errors
+///
+/// 算法下标未知、文件读取失败或已取消时返回错误。
+pub fn hash_file_cancellable(
+    algorithm: usize,
+    path: &std::path::Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<String, String> {
+    hash_file_controlled(algorithm, path, Some(cancel), Some(progress))
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：文件路径来自本机文件对话框/拖放"
+)]
+fn hash_file_controlled(
+    algorithm: usize,
+    path: &std::path::Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<String, String> {
     use std::io::Read as _;
     if algorithm > 6 {
         return Err(format!("unknown hash algorithm: {algorithm}"));
     }
+    let total = std::fs::metadata(path).map_or(0, |meta| meta.len());
     let file = std::fs::File::open(path).map_err(|e| format!("open file: {e}"))?;
     let mut reader = std::io::BufReader::new(file);
     let mut buffer = vec![0_u8; 64 * 1024];
+    let mut done = 0_u64;
     let mut md5 = Md5::new();
     let mut sha1 = Sha1::new();
     let mut sha224 = Sha224::new();
@@ -125,11 +154,18 @@ pub fn hash_file(algorithm: usize, path: &std::path::Path) -> Result<String, Str
     let mut sha512 = Sha512::new();
     let mut blake = blake3::Hasher::new();
     loop {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Err("Cancelled".into());
+        }
         let read = reader
             .read(&mut buffer)
             .map_err(|e| format!("read file: {e}"))?;
         if read == 0 {
             break;
+        }
+        done += read as u64;
+        if let Some(progress) = progress {
+            progress(done, total);
         }
         let chunk = &buffer[..read];
         match algorithm {
@@ -449,5 +485,29 @@ mod tests {
         let invalid = jwt_decode(&token, "other").expect("decode");
         assert!(invalid.contains("Signature: invalid"));
         assert!(jwt_decode("bad", "").is_err());
+    }
+    #[test]
+    fn hash_file_can_cancel_and_report_progress() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("winc-hash-progress-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("data.bin");
+        std::fs::write(&path, vec![7_u8; 200 * 1024]).expect("write");
+        let cancel = AtomicBool::new(true);
+        let seen = std::cell::Cell::new(0_u64);
+        let progress = |done: u64, total: u64| {
+            if done > 0 {
+                assert!(total >= done);
+                seen.set(done);
+            }
+        };
+        let err = hash_file_cancellable(3, &path, &cancel, &progress).expect_err("cancelled");
+        assert!(err.contains("Cancelled"), "{err}");
+        cancel.store(false, Ordering::Relaxed);
+        let digest = hash_file_cancellable(3, &path, &cancel, &progress).expect("hash");
+        assert_eq!(digest, hash_file(3, &path).expect("sync hash"));
+        assert_eq!(seen.get(), 200 * 1024);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

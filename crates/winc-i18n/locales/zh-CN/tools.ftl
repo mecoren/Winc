@@ -247,3 +247,4 @@ tools-cancel-task = 取消
 tools-task-running = 处理中…（可取消）
 tools-task-cancelling = 正在取消…
 tools-task-progress = 处理中… { $done }/{ $total }
+tools-base64-media-open = 用系统播放器打开

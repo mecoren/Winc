@@ -393,6 +393,41 @@ impl App {
             name: name.into_boxed_str(),
         });
     }
+
+    /// 音频 / 视频解码结果：写出到临时目录并用系统默认播放器打开。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：媒体文件来自用户解码结果，写到临时目录"
+    )]
+    pub(super) fn toolkit_base64_open_media(&mut self) {
+        let Some(binary) = self.toolkit.binary.clone() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join("winc-toolkit-media");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.toolkit.message = Some(toolkit_error(format!("create media dir: {error}")));
+            self.request_redraw();
+            return;
+        }
+        let path = dir.join(format!("decoded.{}", mime_ext(binary.mime)));
+        if let Err(error) = winc_config::files::write_private(&path, &binary.bytes) {
+            self.toolkit.message = Some(toolkit_error(format!("write media: {error}")));
+            self.request_redraw();
+            return;
+        }
+        match crate::system::open_with_default_app(&path) {
+            Ok(()) => {
+                self.toolkit.message = Some(ToolMessage {
+                    text: format!("Opened in system player: {}", path.display()),
+                    error: false,
+                });
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(format!("open media player: {error}")));
+            }
+        }
+        self.request_redraw();
+    }
 }
 
 /// 读取工具箱使用的文本文件：沿用编辑器的编码识别（UTF-8/UTF-16/GBK/Big5 等），

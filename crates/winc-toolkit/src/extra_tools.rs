@@ -20,11 +20,28 @@ pub fn markdown_html(input: &str) -> String {
 /// 把 Markdown 导出为带基础样式的独立 HTML 文档（qraft 独立导出语义）。
 #[must_use]
 pub fn markdown_document(input: &str, title: &str) -> String {
+    markdown_document_with_theme(input, title, false)
+}
+
+/// 把 Markdown 导出为独立 HTML 文档，支持浅色 / 深色主题（`dark = true` 时嵌入深色配色）。
+#[must_use]
+pub fn markdown_document_with_theme(input: &str, title: &str, dark: bool) -> String {
     let body = markdown_html(input);
     let escaped_title = title
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let (body_class, css) = if dark {
+        (
+            " class=\"dark\"",
+            "body{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#e6edf3;background:#0d1117}pre{background:#161b22;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #30363d;padding:.4rem .7rem}blockquote{border-left:4px solid #30363d;margin:0;padding-left:1rem;color:#8b949e}a{color:#58a6ff}",
+        )
+    } else {
+        (
+            "",
+            "body{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#1f2328}pre{background:#f6f8fa;padding:1rem;overflow:auto;border-radius:6px}code{font-family:ui-monospace,Consolas,monospace}table{border-collapse:collapse}th,td{border:1px solid #d0d7de;padding:.4rem .7rem}blockquote{border-left:4px solid #d0d7de;margin:0;padding-left:1rem;color:#59636e}",
+        )
+    };
     format!(
         "<!DOCTYPE html>
 <html lang=\"zh-CN\">
@@ -32,9 +49,9 @@ pub fn markdown_document(input: &str, title: &str) -> String {
 <meta charset=\"utf-8\">
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
 <title>{escaped_title}</title>
-<style>body{{max-width:860px;margin:2rem auto;padding:0 1rem;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.7;color:#1f2328}}pre{{background:#f6f8fa;padding:1rem;overflow:auto;border-radius:6px}}code{{font-family:ui-monospace,Consolas,monospace}}table{{border-collapse:collapse}}th,td{{border:1px solid #d0d7de;padding:.4rem .7rem}}blockquote{{border-left:4px solid #d0d7de;margin:0;padding-left:1rem;color:#59636e}}</style>
+<style>{css}</style>
 </head>
-<body>
+<body{body_class}>
 {body}</body>
 </html>
 "
@@ -236,6 +253,34 @@ fn flatten_on_background(image: &image::DynamicImage, background: Option<&str>) 
     out
 }
 
+/// 读取待转换图片；除位图外支持 SVG（用 Winc 的矢量渲染器光栅化，文字由默认字体跳过）。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：图片路径来自本机文件对话框/拖放"
+)]
+fn decode_image_for_conversion(source: &Path) -> Result<image::DynamicImage, String> {
+    if source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+    {
+        let text = std::fs::read_to_string(source).map_err(|e| format!("open svg: {e}"))?;
+        let picture = winc_preview::svg::load(&text, source.parent(), None)?;
+        let max_edge = 4096_u32;
+        let (mut width, mut height) = (picture.width.max(1), picture.height.max(1));
+        if width > max_edge || height > max_edge {
+            let scale = f64::from(max_edge) / f64::from(width.max(height));
+            width = ((f64::from(width) * scale).round() as u32).max(1);
+            height = ((f64::from(height) * scale).round() as u32).max(1);
+        }
+        let pixels = picture.render(width, height);
+        let rgba = image::RgbaImage::from_raw(pixels.width, pixels.height, pixels.rgba)
+            .ok_or_else(|| "invalid SVG raster output".to_owned())?;
+        return Ok(image::DynamicImage::ImageRgba8(rgba));
+    }
+    image::open(source).map_err(|e| format!("open image: {e}"))
+}
+
 /// 图片格式转换（对齐 qraft：PNG/JPEG/WebP/BMP、精确宽度或缩放百分比、JPEG 质量、
 /// JPEG 透明背景合成）。
 ///
@@ -251,7 +296,7 @@ pub fn image_convert_with(
     background: Option<&str>,
 ) -> Result<String, String> {
     let source = Path::new(path.trim());
-    let mut image = image::open(source).map_err(|e| format!("open image: {e}"))?;
+    let mut image = decode_image_for_conversion(source)?;
     if let Some(width) = width.filter(|width| *width > 0) {
         let height = (u64::from(image.height()) * u64::from(width)
             / u64::from(image.width().max(1)))
@@ -270,7 +315,24 @@ pub fn image_convert_with(
         _ => return Err(format!("unknown image format: {format}")),
     };
     let dest = output_for(source, suffix, ext);
-    if format == 1 || (background.is_some() && format != 0) {
+    if format == 2 {
+        let rgba = image.to_rgba8();
+        let mut out = Vec::new();
+        let mut encoder = image_webp::WebPEncoder::new(&mut out);
+        let mut params = image_webp::EncoderParams::default();
+        params.use_lossy = true;
+        params.lossy_quality = quality.clamp(1, 100);
+        encoder.set_params(params);
+        encoder
+            .encode(
+                rgba.as_raw(),
+                rgba.width(),
+                rgba.height(),
+                image_webp::ColorType::Rgba8,
+            )
+            .map_err(|e| format!("encode webp: {e}"))?;
+        std::fs::write(&dest, out).map_err(|e| format!("save image: {e}"))?;
+    } else if format == 1 || (background.is_some() && format != 0) {
         let rgb = flatten_on_background(&image, background);
         if format == 1 {
             let file = std::fs::File::create(&dest).map_err(|e| format!("create image: {e}"))?;
@@ -1087,5 +1149,53 @@ mod tests {
             .expect_err("over limit");
         assert!(error.contains("64 MB"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn image_converter_supports_svg_input_and_webp_quality() {
+        let dir = std::env::temp_dir().join(format!("winc-svg-webp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let svg = dir.join("shape.svg");
+        std::fs::write(
+            &svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="6" height="4"><rect width="6" height="4" fill="#ff0000"/></svg>"##,
+        )
+        .expect("write svg");
+        let report = image_convert_with(svg.to_str().expect("path"), 0, None, None, 90, None)
+            .expect("svg to png");
+        assert!(report.contains("Size: 6x4"), "{report}");
+        assert!(dir.join("shape-converted.png").exists());
+
+        let source = dir.join("in.png");
+        let image = image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 120, 240, 255]));
+        image.save(&source).expect("save png");
+        // WebP 有损：质量参数影响输出体积/字节（低质量明显更小或不同）。
+        let _low = image_convert_with(source.to_str().expect("path"), 2, None, None, 20, None)
+            .expect("webp low");
+        let low_bytes = std::fs::metadata(dir.join("in-converted.webp"))
+            .expect("low")
+            .len();
+        let _high = image_convert_with(source.to_str().expect("path"), 2, None, None, 95, None)
+            .expect("webp high");
+        let high_bytes = std::fs::metadata(dir.join("in-converted.webp"))
+            .expect("high")
+            .len();
+        assert_ne!(low_bytes, high_bytes, "{low_bytes} vs {high_bytes}");
+        assert!(
+            std::fs::read(dir.join("in-converted.webp"))
+                .expect("webp")
+                .starts_with(b"RIFF")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn markdown_document_theme_embeds_dark_palette() {
+        let light = markdown_document("# Hi", "Doc");
+        assert!(light.contains("color:#1f2328"), "{light}");
+        assert!(!light.contains("class=\"dark\""));
+        let dark = markdown_document_with_theme("# Hi", "Doc", true);
+        assert!(dark.contains("class=\"dark\""), "{dark}");
+        assert!(dark.contains("background:#0d1117"), "{dark}");
+        assert!(dark.contains("<h1>Hi</h1>"), "{dark}");
     }
 }

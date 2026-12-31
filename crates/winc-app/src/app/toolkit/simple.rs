@@ -102,6 +102,7 @@ pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_
             2 => choices[1] == 3,
             _ => true,
         },
+        "markdown_editor" => !(index == 1 && choices[0] == 0),
         "qrcode_tool" => match index {
             1 | 2 => choices[0] == 0,
             _ => true,
@@ -343,6 +344,13 @@ const OFFICE_ACTIONS: &[SimpleAction] = &[
         },
         op: 2,
     },
+    SimpleAction {
+        label: Localized {
+            zh: "保存回原文件",
+            en: "Save in place",
+        },
+        op: 3,
+    },
 ];
 
 const MARKDOWN_ACTIONS: &[SimpleAction] = &[
@@ -359,6 +367,13 @@ const MARKDOWN_ACTIONS: &[SimpleAction] = &[
             en: "Live split editor",
         },
         op: 1,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "粘贴图片资源",
+            en: "Paste image asset",
+        },
+        op: 2,
     },
 ];
 
@@ -411,6 +426,13 @@ const PDF_ACTIONS: &[SimpleAction] = &[
             en: "Add annotations",
         },
         op: 6,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "写回原文件",
+            en: "Save in place",
+        },
+        op: 7,
     },
 ];
 
@@ -540,7 +562,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
             pick: Some(SimplePick {
                 folder: false,
                 field: 0,
-                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg"],
                 auto_run: true,
             }),
             save: None,
@@ -560,7 +582,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
             pick: Some(SimplePick {
                 folder: false,
                 field: 0,
-                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif"],
+                extensions: &["png", "jpg", "jpeg", "webp", "bmp", "gif", "svg"],
                 auto_run: true,
             }),
             save: None,
@@ -1860,19 +1882,34 @@ const TEXT_TOGGLES: &[SimpleToggle] = &[
 ];
 
 const MARKDOWN: SimpleSpec = SimpleSpec {
-    options: &[SimpleOption {
-        labels: &[
-            Localized {
-                zh: "HTML 片段",
-                en: "HTML fragment",
-            },
-            Localized {
-                zh: "独立 HTML",
-                en: "Standalone HTML",
-            },
-        ],
-        default: 0,
-    }],
+    options: &[
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "HTML 片段",
+                    en: "HTML fragment",
+                },
+                Localized {
+                    zh: "独立 HTML",
+                    en: "Standalone HTML",
+                },
+            ],
+            default: 0,
+        },
+        SimpleOption {
+            labels: &[
+                Localized {
+                    zh: "浅色主题",
+                    en: "Light theme",
+                },
+                Localized {
+                    zh: "深色主题",
+                    en: "Dark theme",
+                },
+            ],
+            default: 0,
+        },
+    ],
     fields: &[],
 };
 
@@ -2836,7 +2873,23 @@ fn run_with_hooks(
                 if path.is_empty() {
                     return Err("choose a file first".into());
                 }
-                winc_toolkit::security_tools::hash_file(algorithm, std::path::Path::new(path))
+                match (cancel, progress) {
+                    (Some(cancel), Some(progress)) => {
+                        let callback = |done: u64, total: u64| {
+                            progress(done as usize, total as usize);
+                        };
+                        winc_toolkit::security_tools::hash_file_cancellable(
+                            algorithm,
+                            std::path::Path::new(path),
+                            cancel,
+                            &callback,
+                        )
+                    }
+                    _ => winc_toolkit::security_tools::hash_file(
+                        algorithm,
+                        std::path::Path::new(path),
+                    ),
+                }
             } else {
                 winc_toolkit::security_tools::hash_text(algorithm, input)
             }
@@ -3111,9 +3164,21 @@ fn run_with_hooks(
         "folder_analyzer" => {
             let limit = fields[3].trim().parse::<usize>().unwrap_or(200);
             match choices[0] {
-                1 => winc_toolkit::file_tools::folder_search(
-                    &fields[0], &fields[1], toggles[1], toggles[2], &fields[2], toggles[0], limit,
-                ),
+                1 => match (cancel, progress) {
+                    (Some(cancel), Some(progress)) => {
+                        let callback = |scanned: u64, matched: u64| {
+                            progress(scanned as usize, matched as usize);
+                        };
+                        winc_toolkit::file_tools::folder_search_cancellable(
+                            &fields[0], &fields[1], toggles[1], toggles[2], &fields[2], toggles[0],
+                            limit, cancel, &callback,
+                        )
+                    }
+                    _ => winc_toolkit::file_tools::folder_search(
+                        &fields[0], &fields[1], toggles[1], toggles[2], &fields[2], toggles[0],
+                        limit,
+                    ),
+                },
                 2 => winc_toolkit::file_tools::file_inspect(&fields[0]),
                 _ => match (cancel, progress) {
                     (Some(cancel), Some(progress)) => {
@@ -3133,8 +3198,10 @@ fn run_with_hooks(
         "image_metadata" => winc_toolkit::file_tools::image_metadata(&fields[0]),
         "markdown_editor" => {
             if choices[0] == 1 {
-                Ok(winc_toolkit::extra_tools::markdown_document(
-                    input, "Document",
+                Ok(winc_toolkit::extra_tools::markdown_document_with_theme(
+                    input,
+                    "Document",
+                    choices[1] == 1,
                 ))
             } else {
                 Ok(winc_toolkit::extra_tools::markdown_html(input))
@@ -3237,13 +3304,23 @@ fn run_with_hooks(
                     lines.join("\n")
                 ))
             } else {
-                winc_toolkit::extra_tools::png_compress_with(
+                if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                    return Err("Cancelled".into());
+                }
+                if let Some(progress) = progress {
+                    progress(0, 1);
+                }
+                let result = winc_toolkit::extra_tools::png_compress_with(
                     &fields[0],
                     choices[0] == 1,
                     level,
                     colors,
                     toggles[0],
-                )
+                );
+                if let Some(progress) = progress {
+                    progress(1, 1);
+                }
+                result
             }
         }
         "color_blindness_simulator" => {
@@ -3455,9 +3532,10 @@ impl App {
         let toggles = self.toolkit.simple.toggles;
         let action = self.toolkit.simple.action;
         // 长任务（文件夹扫描 / 批量图像处理）放到后台线程执行，并提供进度与取消。
-        let long_task = (id == "folder_analyzer" && choices[0] == 0)
-            || (matches!(id, "image_converter" | "png_compressor")
-                && batch_paths(&fields[0]).len() > 1);
+        let long_task = (id == "folder_analyzer" && choices[0] != 2)
+            || (id == "hash_calculator" && choices[1] == 1 && !fields[0].trim().is_empty())
+            || (id == "png_compressor" && !fields[0].trim().is_empty())
+            || (id == "image_converter" && batch_paths(&fields[0]).len() > 1);
         if long_task {
             if self.toolkit.simple_cancel.is_some() {
                 self.toolkit.message = Some(ToolMessage {
@@ -3585,6 +3663,155 @@ impl App {
     /// 输入框内容变化后触发自动执行（由字段编辑逻辑调用）。
     pub(crate) fn simple_field_edited(&mut self) {
         self.simple_auto_run();
+    }
+
+    /// Markdown 粘贴图片资源：把剪贴板图片保存到应用数据目录 `markdown-assets/` 并插入链接。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：资源写入应用自己的数据目录"
+    )]
+    pub(super) fn markdown_paste_asset(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let Some(png) = self.clipboard.png() else {
+            self.toolkit.message = Some(toolkit_error(
+                "clipboard has no image (copy a screenshot first)".to_owned(),
+            ));
+            self.request_redraw();
+            return;
+        };
+        let base = self
+            .toolkit
+            .prefs_path
+            .as_ref()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::env::temp_dir().join("winc-toolkit"));
+        let dir = base.join("markdown-assets");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.toolkit.message = Some(toolkit_error(format!("create assets dir: {error}")));
+            self.request_redraw();
+            return;
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let path = dir.join(format!("pasted-{stamp}.png"));
+        if let Err(error) = winc_config::files::write_private(&path, &png) {
+            self.toolkit.message = Some(toolkit_error(format!("save image asset: {error}")));
+            self.request_redraw();
+            return;
+        }
+        let mut text = self.toolkit_docs_text(tool).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!(
+            "![]({})",
+            path.display().to_string().replace('\\', "/")
+        ));
+        if let Some(input) = self.toolkit.generic.input {
+            self.doc_replace(input, &text);
+        }
+        self.toolkit.message = None;
+        self.simple_run();
+        self.request_redraw();
+    }
+
+    /// PDF 原位写回：把当前表单值 JSON 与标注 JSON 应用到源文件并覆盖保存。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：PDF 来自用户输入的本机路径"
+    )]
+    pub(super) fn pdf_save_in_place(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let values_json = self.toolkit.simple.fields[4].text().trim().to_owned();
+        let overlay_json = self.toolkit.simple.fields[5].text().trim().to_owned();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose a PDF file first".into());
+            }
+            let mut bytes = std::fs::read(&source).map_err(|error| format!("read PDF: {error}"))?;
+            let mut notes = Vec::new();
+            if !values_json.is_empty() {
+                let values: std::collections::BTreeMap<String, String> =
+                    serde_json::from_str(&values_json)
+                        .map_err(|error| format!("invalid form values JSON: {error}"))?;
+                let outcome = winc_toolkit::pdf_form::apply_values(&bytes, &values)?;
+                bytes = outcome.bytes;
+                if !outcome.errors.is_empty() {
+                    notes.push(format!("form errors: {}", outcome.errors.len()));
+                }
+            }
+            if !overlay_json.is_empty() {
+                let items = winc_toolkit::pdf_overlay::parse_overlay_json(&overlay_json)?;
+                let outcome = winc_toolkit::pdf_overlay::apply_overlays(&bytes, &items)?;
+                bytes = outcome.bytes;
+                if !outcome.errors.is_empty() {
+                    notes.push(format!("overlay skipped: {}", outcome.errors.len()));
+                }
+            }
+            winc_config::files::write_private(std::path::Path::new(&source), &bytes)
+                .map_err(|error| format!("write PDF: {error}"))?;
+            let suffix = if notes.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", notes.join("\n"))
+            };
+            Ok(format!("Saved in place: {source}{suffix}"))
+        })();
+        self.pdf_finish_action(tool, result);
+    }
+
+    /// Office 原位写回：xlsx 重建工作簿覆盖源文件，docx 由当前文本输出重建文档覆盖源文件。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：Office 文件来自用户输入的本机路径"
+    )]
+    pub(super) fn office_save_in_place(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let text = self
+            .toolkit
+            .generic
+            .output
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose an Office file first".into());
+            }
+            let path = std::path::Path::new(&source);
+            let ext = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let bytes = match ext.as_str() {
+                "xlsx" | "xlsm" => {
+                    let table = winc_preview::table::load_workbook(path)?;
+                    winc_preview::table::write_xlsx(&table)
+                        .ok_or_else(|| "failed to encode xlsx".to_owned())?
+                }
+                "docx" | "docm" | "dotx" => {
+                    if text.trim().is_empty() {
+                        return Err("no text output to save back".into());
+                    }
+                    winc_preview::docx::write_docx_from_markdown(&text)
+                        .ok_or_else(|| "failed to encode docx".to_owned())?
+                }
+                _ => return Err(format!("in-place save is not supported for .{ext}")),
+            };
+            winc_config::files::write_private(path, &bytes)
+                .map_err(|error| format!("write Office file: {error}"))?;
+            Ok(format!("Saved in place: {source}"))
+        })();
+        self.pdf_finish_action(tool, result);
     }
 
     /// PDF 页面导出为图片：按页面范围与倍率渲染并写到 PDF 同目录的 `-page-N.png/.jpg`。
@@ -4083,6 +4310,18 @@ impl App {
                 }
             }
             self.request_redraw();
+            return;
+        }
+        if tool.id() == "markdown_editor" && action.op == 2 {
+            self.markdown_paste_asset();
+            return;
+        }
+        if tool.id() == "office_editor" && action.op == 3 {
+            self.office_save_in_place();
+            return;
+        }
+        if tool.id() == "pdf_editor" && action.op == 7 {
+            self.pdf_save_in_place();
             return;
         }
         if tool.id() == "office_editor" && action.op == 1 {

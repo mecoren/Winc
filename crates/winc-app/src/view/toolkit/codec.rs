@@ -683,6 +683,31 @@ pub(super) fn draw_base64_preview(app: &mut App, frame: &mut Frame<'_>) {
             p.text_muted,
             card,
         );
+        if binary.mime.starts_with("audio/") || binary.mime.starts_with("video/") {
+            let label = t!("tools-base64-media-open");
+            let button_w =
+                (frame.measure(Font::ui(app.fonts.ui_small), label) + 20.0).min(card.w - 16.0);
+            let button = Rect::new(
+                card.x + (card.w - button_w) / 2.0,
+                card.y + card.h - 32.0,
+                button_w,
+                24.0,
+            );
+            frame.rect_clipped(button, RADIUS_ROW, p.accent_fill, card);
+            let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+            ui_text_small(
+                frame,
+                app,
+                button.x + (button.w - text_w) / 2.0,
+                button,
+                label,
+                p.text_on_accent,
+                card,
+            );
+            app.hits
+                .toolkit_overlay
+                .push((button, ToolkitHit::Base64MediaOpen));
+        }
     }
     app.hits
         .toolkit_overlay

@@ -1839,3 +1839,100 @@ fn generic_long_task_shows_cancel_action_and_sets_flag() {
     paint(&mut app);
     assert!(!has_hit(&app, ToolkitHit::SimpleCancel));
 }
+
+#[test]
+fn markdown_standalone_dark_theme_option_and_paste_action_present() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::SimpleAction(2)),
+        "粘贴图片资源动作"
+    );
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleOption(1, 1)),
+        "片段模式隐藏主题"
+    );
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleOption(1, 1)));
+    press(&mut app, ToolkitHit::SimpleOption(1, 1));
+    app.run(winc_editor::Command::Insert("# Hi".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Markdown 输出");
+    let html = text(&app, output);
+    assert!(html.contains("class=\"dark\""), "{html}");
+    assert!(html.contains("background:#0d1117"), "{html}");
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn pdf_editor_saves_form_and_annotations_in_place() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("doc.pdf");
+    std::fs::write(&source, super::pdf_preview::minimal_pdf()).expect("write pdf");
+    let before = std::fs::metadata(&source).expect("meta").len();
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(7)), "写回原文件动作");
+    app.toolkit.simple.fields[0].set_text(source.to_str().expect("path"));
+    app.toolkit.simple.fields[5]
+        .set_text(r#"[{"kind":"highlight","page":1,"x":0.1,"y":0.1,"width":0.3,"height":0.05}]"#);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(7));
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PDF 输出文档");
+    assert!(
+        text(&app, output).contains("Saved in place"),
+        "{}",
+        text(&app, output)
+    );
+    let after = std::fs::metadata(&source).expect("meta").len();
+    assert_ne!(before, after, "原文件应被覆盖写入新内容");
+    assert!(std::fs::read(&source).expect("bytes").starts_with(b"%PDF-"));
+}
+
+#[test]
+fn office_editor_saves_xlsx_and_docx_back_in_place() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let table = winc_preview::table::Table {
+        sheets: vec![winc_preview::table::read_delimited("a,b\n1,2", false)],
+    };
+    let xlsx = dir.path().join("book.xlsx");
+    std::fs::write(
+        &xlsx,
+        winc_preview::table::write_xlsx(&table).expect("xlsx"),
+    )
+    .expect("write xlsx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&xlsx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(3)));
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Saved in place"));
+    let reloaded = winc_preview::table::load_workbook(&xlsx).expect("reload xlsx");
+    assert!(reloaded.sheets[0].row(0).any(|cell| cell == "a"));
+
+    let docx = dir.path().join("note.docx");
+    std::fs::write(
+        &docx,
+        winc_preview::docx::write_docx_from_markdown("# Title\n\nBody").expect("docx"),
+    )
+    .expect("write docx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&docx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Saved in place"));
+    let converted = winc_preview::docx::load(&docx).expect("reload docx");
+    assert!(converted.markdown.contains("Title"));
+}

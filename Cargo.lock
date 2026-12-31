@@ -4989,6 +4989,7 @@ dependencies = [
  "flate2",
  "hmac",
  "image",
+ "image-webp",
  "jmespath",
  "jsonpath-rust",
  "lopdf",
@@ -5015,6 +5016,7 @@ dependencies = [
  "toml_edit 0.22.27",
  "uuid",
  "winc-editor",
+ "winc-preview",
  "x509-parser",
  "xsd-schema",
 ]

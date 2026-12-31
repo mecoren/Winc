@@ -247,3 +247,4 @@ tools-cancel-task = Cancel
 tools-task-running = Working… (cancellable)
 tools-task-cancelling = Cancelling…
 tools-task-progress = Working… { $done }/{ $total }
+tools-base64-media-open = Open in system player

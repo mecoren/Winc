@@ -1078,11 +1078,19 @@ fn search_walk(
     limit: usize,
     matches: &mut Vec<String>,
     truncated: &mut bool,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    cancelled: &mut bool,
+    scanned: &mut u64,
+    progress: Option<&dyn Fn(u64, u64)>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            *cancelled = true;
+            return;
+        }
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if !include_hidden && is_hidden_name(&name) {
@@ -1101,9 +1109,17 @@ fn search_walk(
                     limit,
                     matches,
                     truncated,
+                    cancel,
+                    cancelled,
+                    scanned,
+                    progress,
                 );
             }
             continue;
+        }
+        *scanned += 1;
+        if let Some(progress) = progress {
+            progress(*scanned, matches.len() as u64);
         }
         if !extensions.is_empty() {
             let ext = path
@@ -1158,6 +1174,61 @@ pub fn folder_search(
     include_hidden: bool,
     limit: usize,
 ) -> Result<String, String> {
+    folder_search_controlled(
+        root,
+        pattern,
+        regex_mode,
+        case_insensitive,
+        extensions,
+        include_hidden,
+        limit,
+        None,
+        None,
+    )
+}
+
+/// 可取消 / 可上报进度的文件夹搜索（进度参数为已扫描文件数、已匹配数）。
+///
+/// # Errors
+///
+/// 目录非法、模式为空或正则非法时返回错误。
+#[allow(clippy::too_many_arguments)]
+pub fn folder_search_cancellable(
+    root: &str,
+    pattern: &str,
+    regex_mode: bool,
+    case_insensitive: bool,
+    extensions: &str,
+    include_hidden: bool,
+    limit: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &dyn Fn(u64, u64),
+) -> Result<String, String> {
+    folder_search_controlled(
+        root,
+        pattern,
+        regex_mode,
+        case_insensitive,
+        extensions,
+        include_hidden,
+        limit,
+        Some(cancel),
+        Some(progress),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn folder_search_controlled(
+    root: &str,
+    pattern: &str,
+    regex_mode: bool,
+    case_insensitive: bool,
+    extensions: &str,
+    include_hidden: bool,
+    limit: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&dyn Fn(u64, u64)>,
+) -> Result<String, String> {
     let root = Path::new(root.trim());
     if !root.is_dir() {
         return Err(format!("not a directory: {}", root.display()));
@@ -1186,6 +1257,8 @@ pub fn folder_search(
     };
     let mut matches = Vec::new();
     let mut truncated = false;
+    let mut cancelled = false;
+    let mut scanned = 0_u64;
     search_walk(
         root,
         &matcher,
@@ -1194,12 +1267,17 @@ pub fn folder_search(
         limit,
         &mut matches,
         &mut truncated,
+        cancel,
+        &mut cancelled,
+        &mut scanned,
+        progress,
     );
     let mut out = format!(
-        "Root: {}\nPattern: {pattern}\nMatches: {}{}\n",
+        "Root: {}\nPattern: {pattern}\nMatches: {}{}{}\n",
         root.display(),
         matches.len(),
-        if truncated { " (limit reached)" } else { "" }
+        if truncated { " (limit reached)" } else { "" },
+        if cancelled { " (cancelled)" } else { "" }
     );
     for entry in matches {
         use std::fmt::Write as _;
@@ -1515,6 +1593,44 @@ mod tests {
                 .expect("full report");
         assert!(!full.contains("Cancelled"), "{full}");
         assert!(full.contains("Files: 1"));
+        assert_eq!(seen.get(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn folder_search_can_cancel_and_report_progress() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = test_dir("search-cancel");
+        std::fs::write(dir.join("a.txt"), "hello").expect("write");
+        let cancel = AtomicBool::new(true);
+        let seen = std::cell::Cell::new(0_u64);
+        let progress = |scanned: u64, _matches: u64| seen.set(scanned);
+        let report = folder_search_cancellable(
+            dir.to_str().expect("path"),
+            "hello",
+            false,
+            false,
+            "",
+            false,
+            10,
+            &cancel,
+            &progress,
+        )
+        .expect("cancelled search");
+        assert!(report.contains("(cancelled)"), "{report}");
+        cancel.store(false, Ordering::Relaxed);
+        let report = folder_search_cancellable(
+            dir.to_str().expect("path"),
+            "hello",
+            false,
+            false,
+            "",
+            false,
+            10,
+            &cancel,
+            &progress,
+        )
+        .expect("search");
+        assert!(report.contains("a.txt:1:1: hello"), "{report}");
         assert_eq!(seen.get(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
