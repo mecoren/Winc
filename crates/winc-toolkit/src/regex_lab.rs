@@ -85,7 +85,7 @@ pub struct RegexNamedGroup {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegexExplainNode {
-    /// 原始 token 文本(如 "(?P<year>\d{4})")
+    /// 原始 token 文本（例如 `(?P<year>\d{4})`）。
     pub token: String,
     /// 人类可读标题(如 "Named capturing group")
     pub title: String,
