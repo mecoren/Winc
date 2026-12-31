@@ -370,6 +370,9 @@ pub fn png_compress_with(
     let started = std::time::Instant::now();
     let source = Path::new(path.trim());
     let before = std::fs::metadata(source).map_or(0, |m| m.len());
+    if before > 64 * 1024 * 1024 {
+        return Err("PNG exceeds the 64 MB size limit".into());
+    }
     let mut image = image::open(source)
         .map_err(|e| format!("open png: {e}"))?
         .to_rgba8();
@@ -1070,5 +1073,19 @@ mod tests {
         let jpeg = encode_rgba_jpeg(2, 2, &rgba).expect("jpeg");
         assert!(jpeg.starts_with(&[0xFF, 0xD8]));
         assert!(encode_rgba_png(2, 2, &rgba[..8]).is_err());
+    }
+    #[test]
+    fn png_compressor_rejects_files_over_64mb() {
+        let dir = std::env::temp_dir().join(format!("winc-png-big-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("huge.png");
+        let file = std::fs::File::create(&path).expect("create");
+        file.set_len(64 * 1024 * 1024 + 1).expect("sparse len");
+        drop(file);
+        let error = png_compress_with(path.to_str().expect("path"), false, 1, 255, false)
+            .expect_err("over limit");
+        assert!(error.contains("64 MB"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
