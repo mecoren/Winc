@@ -818,10 +818,11 @@ struct FolderScanAcc {
     dirs: u64,
     bytes: u64,
     symlinks: u64,
+    truncated: bool,
     cancelled: bool,
     by_ext: std::collections::HashMap<String, (u64, u64)>,
     by_category: [(u64, u64); 8],
-    largest: Vec<(u64, String)>,
+    largest: std::collections::BinaryHeap<(std::cmp::Reverse<u64>, String)>,
     text_files: u64,
     text_skipped_large: u64,
     text_skipped_binary: u64,
@@ -833,6 +834,9 @@ struct FolderScanAcc {
 
 const FOLDER_MAX_TEXT_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const FOLDER_TOP_EXTENSIONS: usize = 100;
+const FOLDER_TOP_LARGEST: usize = 20;
+/// 扫描默认最多访问 20 万个目录项，与 qraft `ScanOptions::default().max_entries` 一致。
+pub const FOLDER_DEFAULT_MAX_ENTRIES: u64 = 200_000;
 
 impl FolderScanAcc {
     fn new() -> Self {
@@ -841,10 +845,11 @@ impl FolderScanAcc {
             dirs: 0,
             bytes: 0,
             symlinks: 0,
+            truncated: false,
             cancelled: false,
             by_ext: std::collections::HashMap::new(),
             by_category: [(0, 0); 8],
-            largest: Vec::new(),
+            largest: std::collections::BinaryHeap::new(),
             text_files: 0,
             text_skipped_large: 0,
             text_skipped_binary: 0,
@@ -870,7 +875,14 @@ impl FolderScanAcc {
         let ext_entry = self.by_ext.entry(ext.clone()).or_insert((0, 0));
         ext_entry.0 += 1;
         ext_entry.1 += size;
-        self.largest.push((size, path.display().to_string()));
+        let top = (std::cmp::Reverse(size), path.display().to_string());
+        if self.largest.len() < FOLDER_TOP_LARGEST {
+            self.largest.push(top);
+        } else if let Some(mut inner) = self.largest.peek_mut()
+            && top.0 < inner.0
+        {
+            *inner = top;
+        }
         if is_text_extension(&ext) {
             if size > FOLDER_MAX_TEXT_FILE_BYTES {
                 self.text_skipped_large += 1;
@@ -900,6 +912,7 @@ impl FolderScanAcc {
 fn folder_scan_tree(
     root: &Path,
     include_hidden: bool,
+    max_entries: u64,
     acc: &mut FolderScanAcc,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     progress: Option<&dyn Fn(u64, u64)>,
@@ -907,7 +920,8 @@ fn folder_scan_tree(
     use std::sync::atomic::Ordering;
     let mut stack = vec![root.to_path_buf()];
     let mut visited = 0_u64;
-    while let Some(dir) = stack.pop() {
+    let mut since_progress = 0_u64;
+    'outer: while let Some(dir) = stack.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if dir == root => {
@@ -916,6 +930,17 @@ fn folder_scan_tree(
             Err(_) => continue,
         };
         for entry in entries.flatten() {
+            visited += 1;
+            if max_entries > 0 && visited > max_entries {
+                acc.truncated = true;
+                break 'outer;
+            }
+            if visited.is_multiple_of(512)
+                && cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+            {
+                acc.cancelled = true;
+                break 'outer;
+            }
             if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
                 acc.cancelled = true;
                 if let Some(progress) = progress {
@@ -947,8 +972,8 @@ fn folder_scan_tree(
                 continue;
             };
             acc.visit_file(&path, metadata.len());
-            visited += 1;
-            if visited.is_multiple_of(64)
+            since_progress += 1;
+            if since_progress.is_multiple_of(64)
                 && let Some(progress) = progress
             {
                 progress(acc.files, acc.dirs);
@@ -1002,19 +1027,36 @@ fn folder_analyze_controlled(
     cancel: Option<&std::sync::atomic::AtomicBool>,
     progress: Option<&dyn Fn(u64, u64)>,
 ) -> Result<String, String> {
+    let start = std::time::Instant::now();
     let root = Path::new(root.trim());
     if !root.is_dir() {
         return Err(format!("not a directory: {}", root.display()));
     }
+    let max_entries = if max_entries == 0 {
+        FOLDER_DEFAULT_MAX_ENTRIES
+    } else {
+        u64::try_from(max_entries).unwrap_or(u64::MAX)
+    };
     let mut acc = FolderScanAcc::new();
-    folder_scan_tree(root, include_hidden, &mut acc, cancel, progress)?;
+    folder_scan_tree(
+        root,
+        include_hidden,
+        max_entries,
+        &mut acc,
+        cancel,
+        progress,
+    )?;
+    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut out = format!(
-        "Root: {}\nFiles: {}\nDirectories: {}\nBytes: {}",
+        "Root: {}\nFiles: {}\nDirectories: {}\nBytes: {}\nElapsed: {elapsed_ms} ms",
         root.display(),
         acc.files,
         acc.dirs,
         acc.bytes
     );
+    if acc.truncated {
+        out.push_str("\nTruncated: true (entry limit reached)");
+    }
     if acc.cancelled {
         out.push_str("\nCancelled: true (partial results)");
     }
@@ -1062,16 +1104,15 @@ fn folder_analyze_controlled(
             "  .{ext}: {count} files, {lines} lines, {words} words, {chars} chars"
         );
     }
-    acc.largest.sort_by_key(|item| std::cmp::Reverse(item.0));
-    let limit = if max_entries == 0 {
-        20
-    } else {
-        max_entries.min(20)
-    };
-    acc.largest.truncate(limit);
-    if !acc.largest.is_empty() {
+    let mut largest: Vec<(u64, String)> = acc
+        .largest
+        .into_iter()
+        .map(|(std::cmp::Reverse(size), path)| (size, path))
+        .collect();
+    largest.sort_by_key(|item| std::cmp::Reverse(item.0));
+    if !largest.is_empty() {
         out.push_str("Largest files:\n");
-        for (size, path) in acc.largest {
+        for (size, path) in largest {
             let _ = writeln!(out, "  {size} bytes  {path}");
         }
     }
@@ -1087,95 +1128,118 @@ pub fn folder_analyze(root: &str) -> Result<String, String> {
     folder_analyze_with(root, true, 0)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn search_walk(
-    dir: &Path,
-    matcher: &regex::Regex,
-    extensions: &[String],
+const FOLDER_SEARCH_MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const FOLDER_SEARCH_MAX_MATCHES_PER_FILE: usize = 200;
+const FOLDER_SEARCH_DEFAULT_LIMIT: usize = 5_000;
+const FOLDER_SEARCH_PREVIEW_CHARS: usize = 240;
+const FOLDER_MAX_ENTRIES: u64 = 200_000;
+
+/// 含 NUL 字节视为二进制（qraft `bytes_look_binary` 同口径）。
+fn bytes_look_binary(bytes: &[u8]) -> bool {
+    bytes.contains(&0)
+}
+
+/// 魔数嗅探（qraft `sniff_magic` 同口径）。
+fn sniff_magic(bytes: &[u8]) -> Option<&'static str> {
+    const SIGNS: &[(&[u8], &str)] = &[
+        (b"\x89PNG\r\n\x1a\n", "png"),
+        (b"\xff\xd8\xff", "jpeg"),
+        (b"GIF87a", "gif"),
+        (b"GIF89a", "gif"),
+        (b"%PDF-", "pdf"),
+        (b"PK\x03\x04", "zip"),
+        (b"\x1f\x8b", "gzip"),
+        (b"\x7fELF", "elf"),
+        (b"MZ", "pe"),
+        (b"\xca\xfe\xba\xbe", "java-class"),
+        (b"OggS", "ogg"),
+        (b"RIFF", "riff"),
+        (b"SQLite format 3\x00", "sqlite"),
+    ];
+    SIGNS
+        .iter()
+        .find(|(sign, _)| bytes.starts_with(sign))
+        .map(|(_, name)| *name)
+}
+
+fn search_ext_selected(ext: &str, filters: &[String]) -> bool {
+    if !is_text_extension(ext) {
+        return false;
+    }
+    filters.is_empty() || filters.iter().any(|wanted| wanted == ext)
+}
+
+fn search_preview(line: &str) -> String {
+    if line.chars().count() <= FOLDER_SEARCH_PREVIEW_CHARS {
+        return line.to_owned();
+    }
+    let mut preview: String = line.chars().take(FOLDER_SEARCH_PREVIEW_CHARS - 1).collect();
+    preview.push('…');
+    preview
+}
+
+fn collect_search_candidates(
+    root: &Path,
     include_hidden: bool,
-    limit: usize,
-    matches: &mut Vec<String>,
-    truncated: &mut bool,
+    max_entries: u64,
     cancel: Option<&std::sync::atomic::AtomicBool>,
-    cancelled: &mut bool,
-    scanned: &mut u64,
-    progress: Option<&dyn Fn(u64, u64)>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
-            *cancelled = true;
-            return;
+) -> (Vec<std::path::PathBuf>, bool, bool) {
+    use std::sync::atomic::Ordering;
+    let mut out = Vec::new();
+    let mut truncated = false;
+    let mut cancelled = false;
+    let mut visited = 0_u64;
+    let mut stack = vec![root.to_path_buf()];
+    'outer: while let Some(dir) = stack.pop() {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            cancelled = true;
+            break;
         }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !include_hidden && is_hidden_name(&name) {
-            continue;
-        }
-        let Ok(metadata) = entry.metadata() else {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        if metadata.is_dir() {
-            if matches.len() < limit {
-                search_walk(
-                    &path,
-                    matcher,
-                    extensions,
-                    include_hidden,
-                    limit,
-                    matches,
-                    truncated,
-                    cancel,
-                    cancelled,
-                    scanned,
-                    progress,
-                );
+        for entry in entries.flatten() {
+            visited += 1;
+            if max_entries > 0 && visited > max_entries {
+                truncated = true;
+                break 'outer;
             }
-            continue;
-        }
-        *scanned += 1;
-        if let Some(progress) = progress {
-            progress(*scanned, matches.len() as u64);
-        }
-        if !extensions.is_empty() {
-            let ext = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            if !extensions.iter().any(|wanted| wanted == &ext) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                cancelled = true;
+                break 'outer;
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
                 continue;
             }
-        }
-        if metadata.len() > 2 * 1024 * 1024 {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        for (line_index, line) in text.lines().enumerate() {
-            if let Some(found) = matcher.find(line) {
-                if matches.len() >= limit {
-                    *truncated = true;
-                    return;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let visible = include_hidden || !is_hidden_name(&name);
+            if file_type.is_dir() {
+                if visible {
+                    stack.push(entry.path());
                 }
-                let column = line[..found.start()].chars().count() + 1;
-                let preview: String = line.chars().take(200).collect();
-                matches.push(format!(
-                    "{}:{}:{}: {preview}",
-                    path.display(),
-                    line_index + 1,
-                    column
-                ));
-                if matches.len() >= limit {
-                    *truncated = true;
-                    return;
-                }
+                continue;
+            }
+            if file_type.is_file() && visible {
+                out.push(entry.path());
             }
         }
     }
+    (out, truncated, cancelled)
+}
+
+struct SearchMatch {
+    line_number: u64,
+    column: u32,
+    preview: String,
+}
+
+struct SearchFileResult {
+    path: String,
+    match_count: u64,
+    matches: Vec<SearchMatch>,
 }
 
 /// 文件夹内容搜索（对齐 qraft：普通/正则、大小写、扩展名过滤、隐藏文件、数量上限）。
@@ -1269,110 +1333,201 @@ fn folder_search_controlled(
         .filter(|ext| !ext.is_empty())
         .collect();
     let limit = if limit == 0 {
-        200
+        FOLDER_SEARCH_DEFAULT_LIMIT
     } else {
-        limit.clamp(1, 1000)
+        limit.max(1)
     };
-    let mut matches = Vec::new();
-    let mut truncated = false;
-    let mut cancelled = false;
+    let (candidates, walk_truncated, walk_cancelled) =
+        collect_search_candidates(root, include_hidden, FOLDER_MAX_ENTRIES, cancel);
+    let mut results = Vec::new();
+    let mut total_matches = 0_u64;
+    let mut files_with_matches = 0_u64;
     let mut scanned = 0_u64;
-    search_walk(
-        root,
-        &matcher,
-        &extensions,
-        include_hidden,
-        limit,
-        &mut matches,
-        &mut truncated,
-        cancel,
-        &mut cancelled,
-        &mut scanned,
-        progress,
-    );
-    let mut out = format!(
-        "Root: {}\nPattern: {pattern}\nMatches: {}{}{}\n",
-        root.display(),
-        matches.len(),
+    let mut skipped_large = 0_u64;
+    let mut truncated = walk_truncated;
+    let mut cancelled = walk_cancelled;
+    for path in candidates {
+        if total_matches >= limit as u64 {
+            truncated = true;
+            break;
+        }
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            cancelled = true;
+            break;
+        }
+        let ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !search_ext_selected(&ext, &extensions) {
+            continue;
+        }
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.len() > FOLDER_SEARCH_MAX_FILE_BYTES {
+            skipped_large += 1;
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes_look_binary(&bytes[..bytes.len().min(8192)]) {
+            continue;
+        }
+        let (text, _) = decode_text_best_effort(&bytes);
+        scanned += 1;
+        if let Some(progress) = progress {
+            progress(scanned, total_matches);
+        }
+        let mut file_matches = Vec::new();
+        let mut file_count = 0_u64;
+        for (line_index, raw_line) in text.split('\n').enumerate() {
+            if file_count >= FOLDER_SEARCH_MAX_MATCHES_PER_FILE as u64 {
+                break;
+            }
+            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let mut counted_end = 0_usize;
+            let mut counted_chars = 0_usize;
+            for matched in matcher.find_iter(line) {
+                let column_chars =
+                    counted_chars + line[counted_end..matched.start()].chars().count();
+                counted_chars = column_chars + line[matched.start()..matched.end()].chars().count();
+                counted_end = matched.end();
+                let column = u32::try_from(column_chars).unwrap_or(u32::MAX);
+                file_matches.push(SearchMatch {
+                    line_number: u64::try_from(line_index + 1).unwrap_or(u64::MAX),
+                    column,
+                    preview: search_preview(line),
+                });
+                file_count += 1;
+                total_matches += 1;
+                if total_matches >= limit as u64 {
+                    truncated = true;
+                    break;
+                }
+            }
+            if truncated || file_count >= FOLDER_SEARCH_MAX_MATCHES_PER_FILE as u64 {
+                break;
+            }
+        }
+        if !file_matches.is_empty() {
+            files_with_matches += 1;
+            results.push(SearchFileResult {
+                path: path.to_string_lossy().into_owned(),
+                match_count: file_count,
+                matches: file_matches,
+            });
+        }
+        if truncated {
+            break;
+        }
+    }
+    if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+        cancelled = true;
+    }
+    if let Some(progress) = progress {
+        progress(scanned, total_matches);
+    }
+    let markers = format!(
+        "{}{}",
         if truncated { " (limit reached)" } else { "" },
         if cancelled { " (cancelled)" } else { "" }
     );
-    for entry in matches {
+    let mut out = format!(
+        "Root: {}\nPattern: {pattern}\nMatches: {total_matches}{markers}\nFiles with matches: {files_with_matches}\nFiles scanned: {scanned}\nFiles skipped large: {skipped_large}\n",
+        root.display(),
+    );
+    if truncated {
+        out.push_str("Truncated: true\n");
+    }
+    if cancelled {
+        out.push_str("Cancelled: true\n");
+    }
+    if !results.is_empty() {
         use std::fmt::Write as _;
-        let _ = writeln!(out, "{entry}");
+        out.push_str("Results:\n");
+        for file in results {
+            let _ = writeln!(out, "{} ({} matches):", file.path, file.match_count);
+            for matched in file.matches {
+                let _ = writeln!(
+                    out,
+                    "  {}:{}: {}",
+                    matched.line_number, matched.column, matched.preview
+                );
+            }
+        }
     }
     Ok(out)
 }
 
-/// 单文件检查（魔数分类、编码、行/词/字符、SHA-256、预览）。
+/// 单文件检查（扩展名分类、魔数、编码、行/词/字符、SHA-256、预览）。
+///
+/// 上限 64 MiB；仅文本/代码文件统计行词字符并给出前 30 行预览，二进制文件不统计文本指标。
 ///
 /// # Errors
 ///
-/// 文件无法读取时返回错误。
+/// 文件无法读取或超过 64 MiB 时返回错误。
 #[allow(
     clippy::disallowed_methods,
     reason = "只访问本机：文件路径来自本机文件对话框/拖放"
 )]
 pub fn file_inspect(path: &str) -> Result<String, String> {
+    const MAX_INSPECT_BYTES: u64 = 64 * 1024 * 1024;
+    const PREVIEW_LINES: usize = 30;
+
+    let start = std::time::Instant::now();
     let path = Path::new(path.trim());
     let metadata = std::fs::metadata(path).map_err(|e| format!("stat file: {e}"))?;
+    let size = metadata.len();
+    if size > MAX_INSPECT_BYTES {
+        return Err(format!(
+            "file too large: {size} bytes (max {MAX_INSPECT_BYTES} bytes)"
+        ));
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("read file: {e}"))?;
-    let category = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "PNG image"
-    } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        "JPEG image"
-    } else if bytes.starts_with(b"GIF8") {
-        "GIF image"
-    } else if bytes.starts_with(b"%PDF-") {
-        "PDF document"
-    } else if bytes.starts_with(b"PK\x03\x04") {
-        "ZIP archive / Office"
-    } else if bytes.starts_with(b"\x7fELF") {
-        "ELF binary"
-    } else if bytes.starts_with(b"MZ") {
-        "PE/Windows binary"
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
-        "WebP image"
-    } else if bytes.iter().take(4096).all(|byte| {
-        *byte == 0 || *byte >= 0x20 || *byte == b'\n' || *byte == b'\r' || *byte == b'\t'
-    }) {
-        "Text"
-    } else {
-        "Binary"
-    };
+    let magic = sniff_magic(&bytes);
+    let is_text = magic.is_none() && !bytes_look_binary(&bytes);
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let category = folder_category(&ext);
+    let file_name = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     use sha2::Digest as _;
     let sha256: String = sha2::Sha256::digest(&bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
+    use std::fmt::Write as _;
     let mut out = format!(
-        "Path: {}\nSize: {} bytes\nCategory: {category}\nSHA-256: {sha256}\n",
+        "Path: {}\nFile name: {file_name}\nExtension: {ext}\nCategory: {}\nMagic: {}\nSize: {size} bytes\nIs text: {is_text}\nSHA-256: {sha256}\n",
         path.display(),
-        metadata.len()
+        category.label(),
+        magic.unwrap_or("none"),
     );
-    if category == "Text" || category == "Binary" {
+    if is_text {
         let (text, encoding) = decode_text_best_effort(&bytes);
         let (lines, words, chars) = text_metrics(&text);
-        use std::fmt::Write as _;
         let _ = writeln!(
             out,
-            "Encoding: {encoding}\nLines: {lines}\nWords: {words}\nChars: {chars}\nPreview:"
+            "Encoding: {encoding}\nLines: {lines}\nWords: {words}\nChars: {chars}"
         );
-        if category == "Text" {
-            for line in text.lines().take(40) {
+        let preview: Vec<&str> = text.lines().take(PREVIEW_LINES).collect();
+        if !preview.is_empty() {
+            out.push_str("Preview:\n");
+            for line in preview {
                 let _ = writeln!(out, "{line}");
             }
-        } else {
-            let hex: String = bytes
-                .iter()
-                .take(64)
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let _ = writeln!(out, "{hex}");
         }
     }
-    Ok(out.trim_end().to_owned())
+    let elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let _ = write!(out, "Duration: {elapsed_ms} ms");
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1581,8 +1736,9 @@ mod tests {
             100,
         )
         .expect("search");
-        assert!(report.contains("a.txt:1:1: Hello World"));
-        assert!(report.contains("a.txt:2:8: second hello"));
+        assert!(report.contains("a.txt (2 matches):"), "{report}");
+        assert!(report.contains("1:0: Hello World"), "{report}");
+        assert!(report.contains("2:7: second hello"), "{report}");
         assert!(!report.contains("b.rs"));
         assert!(!report.contains("h.txt"));
         let hidden = folder_search(
@@ -1598,13 +1754,68 @@ mod tests {
         assert!(hidden.contains("h.txt"));
         assert!(hidden.contains("b.rs"));
         let inspect = file_inspect(dir.join("a.txt").to_str().expect("path")).expect("inspect");
-        assert!(inspect.contains("Category: Text"));
-        assert!(inspect.contains("SHA-256:"));
-        assert!(inspect.contains("Lines: 2"));
+        assert!(inspect.contains("Category: Document"), "{inspect}");
+        assert!(inspect.contains("Magic: none"), "{inspect}");
+        assert!(inspect.contains("SHA-256:"), "{inspect}");
+        assert!(inspect.contains("Lines: 2"), "{inspect}");
+        assert!(inspect.contains("Duration:"), "{inspect}");
         let analysis =
             folder_analyze_with(dir.to_str().expect("path"), false, 10).expect("analyze");
         assert!(analysis.contains("Files: 2"));
+        assert!(analysis.contains("Elapsed:"));
         assert!(analysis.contains("Largest files:"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_scan_truncates_at_entry_limit_and_reports_elapsed() {
+        let dir = test_dir("folder-truncate");
+        for index in 0..6 {
+            std::fs::write(dir.join(format!("f{index}.txt")), "hello\n").expect("write");
+        }
+        let report = folder_analyze_with(dir.to_str().expect("path"), false, 3).expect("analyze");
+        assert!(report.contains("Truncated: true"), "{report}");
+        assert!(report.contains("Elapsed:"), "{report}");
+        assert!(report.contains("Files: 3"), "{report}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_search_finds_every_match_decodes_gbk_and_skips_binary() {
+        let dir = test_dir("search-multi");
+        std::fs::write(dir.join("multi.txt"), "foo foo foo\n").expect("write");
+        // GBK 编码的「你好 hello」
+        let mut gbk = vec![0xC4, 0xE3, 0xBA, 0xC3, b' '];
+        gbk.extend_from_slice(b"hello\n");
+        std::fs::write(dir.join("gbk.txt"), gbk).expect("write");
+        std::fs::write(dir.join("bin.txt"), b"foo\0hello").expect("write");
+        let report = folder_search(
+            dir.to_str().expect("path"),
+            "foo",
+            false,
+            false,
+            "",
+            false,
+            100,
+        )
+        .expect("search");
+        assert!(report.contains("multi.txt (3 matches):"), "{report}");
+        assert!(report.contains("1:0: foo foo foo"), "{report}");
+        assert!(report.contains("1:4: foo foo foo"), "{report}");
+        assert!(report.contains("1:8: foo foo foo"), "{report}");
+        assert!(!report.contains("bin.txt"), "{report}");
+        let gbk_report = folder_search(
+            dir.to_str().expect("path"),
+            "hello",
+            false,
+            false,
+            "txt",
+            false,
+            100,
+        )
+        .expect("search gbk");
+        assert!(gbk_report.contains("gbk.txt (1 matches):"), "{gbk_report}");
+        assert!(gbk_report.contains("1:3: 你好 hello"), "{gbk_report}");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
@@ -1663,7 +1874,8 @@ mod tests {
             &progress,
         )
         .expect("search");
-        assert!(report.contains("a.txt:1:1: hello"), "{report}");
+        assert!(report.contains("a.txt (1 matches):"), "{report}");
+        assert!(report.contains("1:0: hello"), "{report}");
         assert_eq!(seen.get(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1139,7 +1139,7 @@ const FOLDER: SimpleSpec = SimpleSpec {
                 zh: "匹配上限",
                 en: "Match limit",
             },
-            default: "200",
+            default: "5000",
         },
     ],
 };
@@ -3666,7 +3666,7 @@ fn run_with_hooks(
             winc_toolkit::utility_tools::cron_schedule(expression, count, timezone)
         }
         "folder_analyzer" => {
-            let limit = fields[3].trim().parse::<usize>().unwrap_or(200);
+            let limit = fields[3].trim().parse::<usize>().unwrap_or(0);
             match choices[0] {
                 1 => match (cancel, progress) {
                     (Some(cancel), Some(progress)) => {
@@ -3690,12 +3690,10 @@ fn run_with_hooks(
                             progress(files as usize, dirs as usize);
                         };
                         winc_toolkit::file_tools::folder_analyze_cancellable(
-                            &fields[0], toggles[0], limit, cancel, &callback,
+                            &fields[0], toggles[0], 0, cancel, &callback,
                         )
                     }
-                    _ => {
-                        winc_toolkit::file_tools::folder_analyze_with(&fields[0], toggles[0], limit)
-                    }
+                    _ => winc_toolkit::file_tools::folder_analyze_with(&fields[0], toggles[0], 0),
                 },
             }
         }

@@ -1165,7 +1165,9 @@ fn image_and_folder_tools_use_new_options() {
     app.toolkit_file_opened(dir.path());
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
-    assert!(text(&app, output).contains("note.txt:1:1: hello search"));
+    let report = text(&app, output);
+    assert!(report.contains("note.txt (1 matches):"), "{report}");
+    assert!(report.contains("1:0: hello search"), "{report}");
 }
 
 #[test]
