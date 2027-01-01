@@ -1889,12 +1889,14 @@ fn pdf_editor_exports_page_images_with_range_format_and_scale() {
     let bytes = std::fs::read(&jpg).expect("读取 JPEG");
     assert!(bytes.starts_with(&[0xFF, 0xD8]));
 
+    // 越界页号按 qraft 口径截断到末页，而不是报错。
     app.toolkit.simple.fields[1].set_text("2");
     paint(&mut app);
     press(&mut app, ToolkitHit::SimpleAction(1));
     paint(&mut app);
     let report = text(&app, output);
-    assert!(report.contains("out of bounds"), "{report}");
+    assert!(report.contains("Exported: 1 image(s)"), "{report}");
+    assert!(report.contains("doc-page-1.jpg"), "{report}");
 }
 
 #[test]

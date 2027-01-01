@@ -23,6 +23,8 @@ pub fn extract_pages(bytes: &[u8], pages: &[u32]) -> Result<Vec<u8>, String> {
         .copied()
         .filter(|page| seen.insert(*page))
         .collect();
+    let mut selected = selected;
+    selected.sort_unstable();
     if selected.is_empty() {
         return Err("no pages selected".to_string());
     }
@@ -211,63 +213,72 @@ fn copy_dictionary(
     copied
 }
 
-/// 解析页码范围文本（1-based），支持 `1-3,5,8-`。
+/// 解析页码范围文本（1-based），支持 `1-3,5,8-`、`-3` 与空段。
 ///
-/// 空文本表示全部页；开放区间 `8-` 表示到末页。
+/// 对齐 qraft `parsePageRange`：空文本表示全部页；每段截断到 `[1, page_count]`
+/// （如 `0-2` → 1..=2、`8-12` 在 10 页文档 → 8..=10）；空段忽略；倒序段与
+/// 非法段令整体报错；结果去重并升序。
 ///
 /// # Errors
 ///
-/// 页码为 0、超出总页数、区间反向或文本无法解析时返回错误。
+/// 非空文本没有有效段、段格式非法或区间反向时返回错误。
 pub fn parse_page_range(input: &str, page_count: usize) -> Result<Vec<u32>, String> {
     let text = input.trim();
+    if page_count == 0 {
+        return if text.is_empty() {
+            Ok(Vec::new())
+        } else {
+            Err("document has no pages".to_string())
+        };
+    }
     if text.is_empty() {
         return Ok((1..=u32::try_from(page_count).unwrap_or(0)).collect());
     }
-    let mut pages = Vec::new();
-    for part in text.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            continue;
-        }
-        if let Some((start, end)) = part.split_once('-') {
-            let start = if start.trim().is_empty() {
-                1
-            } else {
-                start
-                    .trim()
-                    .parse::<u32>()
-                    .map_err(|_| format!("invalid page: {part}"))?
-            };
-            let end = if end.trim().is_empty() {
-                u32::try_from(page_count).unwrap_or(0)
-            } else {
-                end.trim()
-                    .parse::<u32>()
-                    .map_err(|_| format!("invalid page: {part}"))?
-            };
-            if start == 0 || end == 0 || start > end {
-                return Err(format!("invalid range: {part}"));
+    let parse_number = |value: &str| -> Option<usize> {
+        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| value.parse::<usize>().ok())
+            .flatten()
+    };
+    let mut pages = BTreeSet::new();
+    let mut segments = 0_usize;
+    for part in text
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        segments += 1;
+        let (raw_start, raw_end) = if let Some((start, end)) = part.split_once('-') {
+            if start.is_empty() && end.is_empty() {
+                return Err(format!("invalid page range: {part}"));
             }
-            for page in start..=end {
-                if page as usize > page_count {
-                    return Err(format!("page {page} out of range"));
-                }
-                pages.push(page);
-            }
+            let start = if start.is_empty() {
+                None
+            } else {
+                Some(parse_number(start).ok_or_else(|| format!("invalid page range: {part}"))?)
+            };
+            let end = if end.is_empty() {
+                None
+            } else {
+                Some(parse_number(end).ok_or_else(|| format!("invalid page range: {part}"))?)
+            };
+            (start, end)
         } else {
-            let page = part
-                .parse::<u32>()
-                .map_err(|_| format!("invalid page: {part}"))?;
-            if page == 0 || page as usize > page_count {
-                return Err(format!("page {page} out of range"));
-            }
-            pages.push(page);
+            let page = parse_number(part).ok_or_else(|| format!("invalid page range: {part}"))?;
+            (Some(page), Some(page))
+        };
+        let start = raw_start.unwrap_or(1).clamp(1, page_count);
+        let end = raw_end.unwrap_or(page_count).clamp(1, page_count);
+        if start > end {
+            return Err(format!("invalid page range: {part}"));
+        }
+        for page in start..=end {
+            pages.insert(u32::try_from(page).unwrap_or(u32::MAX));
         }
     }
-    if pages.is_empty() {
+    if segments == 0 || pages.is_empty() {
         return Err("no pages selected".to_string());
     }
-    Ok(pages)
+    Ok(pages.into_iter().collect())
 }
 
 #[cfg(test)]
@@ -358,15 +369,28 @@ mod tests {
             vec![1, 2, 3]
         );
         assert_eq!(parse_page_range("-2", 5).expect("open start"), vec![1, 2]);
+        assert_eq!(
+            parse_page_range(" 2 , 2 , 3 ", 5).expect("dedupe sort"),
+            vec![2, 3]
+        );
+        assert_eq!(
+            parse_page_range("8-12", 10).expect("clamped end"),
+            vec![8, 9, 10]
+        );
+        assert_eq!(
+            parse_page_range("0-2", 5).expect("clamped start"),
+            vec![1, 2]
+        );
+        assert_eq!(parse_page_range("4", 3).expect("clamped single"), vec![3]);
     }
 
     #[test]
-    fn page_range_rejects_zero_reversed_and_out_of_bounds() {
-        assert!(parse_page_range("0", 3).is_err());
+    fn page_range_rejects_reversed_and_malformed_segments() {
         assert!(parse_page_range("3-1", 3).is_err());
-        assert!(parse_page_range("4", 3).is_err());
         assert!(parse_page_range("a", 3).is_err());
         assert!(parse_page_range(",", 3).is_err());
+        assert!(parse_page_range("1-a", 3).is_err());
+        assert!(parse_page_range("-", 3).is_err());
     }
     #[test]
     fn extracts_text_layer_by_range() {

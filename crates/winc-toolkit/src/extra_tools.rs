@@ -196,55 +196,19 @@ pub fn encode_rgba_jpeg(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>,
     Ok(bytes.into_inner())
 }
 
-/// 解析页面范围（1 基，支持 `1-3,5,8-` 与空=全部），返回按给出顺序去重的 0 基页下标。
+/// 解析页面范围（1 基，支持 `1-3,5,8-`、`-3` 与空=全部），返回升序去重的 0 基页下标。
+///
+/// 与 [`crate::pdf_edit::parse_page_range`] 同一口径：越界段截断到有效范围，
+/// 空段忽略，倒序或非法段报错。
 ///
 /// # Errors
 ///
-/// 范围格式非法、包含 0 或超出总页数时返回错误。
+/// 范围格式非法、区间反向或文档没有页面时返回错误。
 pub fn parse_page_range(spec: &str, total: usize) -> Result<Vec<usize>, String> {
-    if total == 0 {
-        return Ok(Vec::new());
-    }
-    let trimmed = spec.trim();
-    if trimmed.is_empty() {
-        return Ok((0..total).collect());
-    }
-    let mut pages = Vec::new();
-    for part in trimmed.split(',') {
-        let part = part.trim();
-        if part.is_empty() {
-            return Err("invalid page range".into());
-        }
-        let (start, end) = if let Some((start, end)) = part.split_once('-') {
-            let start: usize = start
-                .trim()
-                .parse()
-                .map_err(|_| format!("invalid page number: {start}"))?;
-            let end = if end.trim().is_empty() {
-                total
-            } else {
-                end.trim()
-                    .parse()
-                    .map_err(|_| format!("invalid page number: {end}"))?
-            };
-            (start, end)
-        } else {
-            let page: usize = part
-                .parse()
-                .map_err(|_| format!("invalid page number: {part}"))?;
-            (page, page)
-        };
-        if start == 0 || start > end || end > total {
-            return Err(format!("page range out of bounds: {part} (total {total})"));
-        }
-        for page in start..=end {
-            let index = page - 1;
-            if !pages.contains(&index) {
-                pages.push(index);
-            }
-        }
-    }
-    Ok(pages)
+    Ok(crate::pdf_edit::parse_page_range(spec, total)?
+        .into_iter()
+        .map(|page| usize::try_from(page.saturating_sub(1)).unwrap_or(0))
+        .collect())
 }
 
 fn parse_hex_color(text: &str) -> Option<[u8; 3]> {
@@ -306,7 +270,7 @@ fn decode_image_for_conversion(source: &Path) -> Result<image::DynamicImage, Str
 }
 
 /// 图片格式转换（对齐 qraft：PNG/JPEG/WebP/BMP、精确宽度或缩放百分比、JPEG 质量、
-/// JPEG 透明背景合成）。
+/// JPEG/WebP 透明背景合成）。
 ///
 /// # Errors
 ///
@@ -318,6 +282,31 @@ pub fn image_convert_with(
     scale_percent: Option<u32>,
     quality: u8,
     background: Option<&str>,
+) -> Result<String, String> {
+    image_convert_with_options(
+        path,
+        format,
+        width,
+        scale_percent,
+        quality,
+        background,
+        true,
+    )
+}
+
+/// 与 [`image_convert_with`] 相同，`composite_webp` 控制 WebP 输出是否把透明像素合成到背景色。
+///
+/// # Errors
+///
+/// 读取、解码或编码目标格式失败时返回错误。
+pub fn image_convert_with_options(
+    path: &str,
+    format: usize,
+    width: Option<u32>,
+    scale_percent: Option<u32>,
+    quality: u8,
+    background: Option<&str>,
+    composite_webp: bool,
 ) -> Result<String, String> {
     let source = Path::new(path.trim());
     let mut image = decode_image_for_conversion(source)?;
@@ -340,21 +329,33 @@ pub fn image_convert_with(
     };
     let dest = output_for(source, suffix, ext);
     if format == 2 {
-        let rgba = image.to_rgba8();
         let mut out = Vec::new();
         let mut encoder = image_webp::WebPEncoder::new(&mut out);
         let mut params = image_webp::EncoderParams::default();
         params.use_lossy = true;
         params.lossy_quality = quality.clamp(1, 100);
         encoder.set_params(params);
-        encoder
-            .encode(
-                rgba.as_raw(),
-                rgba.width(),
-                rgba.height(),
-                image_webp::ColorType::Rgba8,
-            )
-            .map_err(|e| format!("encode webp: {e}"))?;
+        if composite_webp {
+            let rgb = flatten_on_background(&image, Some(background.unwrap_or("#ffffff")));
+            encoder
+                .encode(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    image_webp::ColorType::Rgb8,
+                )
+                .map_err(|e| format!("encode webp: {e}"))?;
+        } else {
+            let rgba = image.to_rgba8();
+            encoder
+                .encode(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                    image_webp::ColorType::Rgba8,
+                )
+                .map_err(|e| format!("encode webp: {e}"))?;
+        }
         std::fs::write(&dest, out).map_err(|e| format!("save image: {e}"))?;
     } else if format == 1 || (background.is_some() && format != 0) {
         let rgb = flatten_on_background(&image, background);
@@ -1164,10 +1165,11 @@ mod tests {
             vec![0, 1, 3]
         );
         assert_eq!(parse_page_range("3-", 4).expect("open end"), vec![2, 3]);
-        assert!(parse_page_range("0", 4).is_err());
+        assert_eq!(parse_page_range("0", 4).expect("clamped start"), vec![0]);
+        assert_eq!(parse_page_range("5", 4).expect("clamped end"), vec![3]);
         assert!(parse_page_range("2-1", 4).is_err());
-        assert!(parse_page_range("5", 4).is_err());
         assert!(parse_page_range("a", 4).is_err());
+        assert!(parse_page_range(",", 4).is_err());
 
         let rgba = [
             255_u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255,
@@ -1228,6 +1230,39 @@ mod tests {
                 .expect("webp")
                 .starts_with(b"RIFF")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn webp_background_compositing_respects_toggle() {
+        let dir = std::env::temp_dir().join(format!("winc-webp-bg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("alpha.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 0]))
+            .save(&source)
+            .expect("save png");
+        let path = source.to_str().expect("path");
+        image_convert_with_options(path, 2, None, None, 90, Some("#0000ff"), true)
+            .expect("webp with bg");
+        let pixels = image::load_from_memory(
+            &std::fs::read(dir.join("alpha-converted.webp")).expect("webp"),
+        )
+        .expect("decode webp")
+        .to_rgba8();
+        let pixel = pixels.get_pixel(0, 0).0;
+        assert!(
+            pixel[2] > 200 && pixel[0] < 40,
+            "composited pixel: {pixel:?}"
+        );
+
+        image_convert_with_options(path, 2, None, None, 90, Some("#0000ff"), false)
+            .expect("webp without bg");
+        let pixels = image::load_from_memory(
+            &std::fs::read(dir.join("alpha-converted.webp")).expect("webp"),
+        )
+        .expect("decode webp")
+        .to_rgba8();
+        assert_eq!(pixels.get_pixel(0, 0).0[3], 0, "alpha must be preserved");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

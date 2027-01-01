@@ -124,6 +124,7 @@ pub(crate) fn toggle_visible(
         "json_csv_converter" => index != 2,
         "json_minifier" => matches!(index, 2 | 3) || toggles[3],
         "json_array_table" if index == 1 => matrix,
+        "image_converter" if index == 0 => choices[0] != 0,
         _ => true,
     }
 }
@@ -159,6 +160,7 @@ pub(crate) fn field_visible(
         "json_minifier" => toggles[3],
         "regex_tester" => !(index == 2 && choices[1] != 4),
         "basic_auth_generator" => choices[0] == 0,
+        "image_converter" if index == 4 => choices[0] != 0,
         _ => true,
     }
 }
@@ -654,7 +656,7 @@ pub(crate) fn extras(tool_id: &str) -> SimpleExtras {
             save: None,
         },
         "image_converter" => SimpleExtras {
-            toggles: &[],
+            toggles: IMAGE_TOGGLES,
             pick: Some(SimplePick {
                 folder: false,
                 field: 0,
@@ -2934,6 +2936,14 @@ const PNG: SimpleSpec = SimpleSpec {
     ],
 };
 
+const IMAGE_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
+    label: Localized {
+        zh: "合成背景 (JPEG/WebP)",
+        en: "Composite background (JPEG/WebP)",
+    },
+    default: true,
+}];
+
 const PNG_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
     label: Localized {
         zh: "Floyd-Steinberg 抖动",
@@ -3720,6 +3730,7 @@ fn run_with_hooks(
             let scale = fields[2].trim().parse::<u32>().ok();
             let quality = fields[3].trim().parse::<u8>().unwrap_or(92);
             let background = (!fields[4].trim().is_empty()).then_some(fields[4].trim());
+            let composite_webp = toggles[0];
             let paths = batch_paths(&fields[0]);
             if paths.len() > 1 {
                 let mut lines = Vec::new();
@@ -3730,8 +3741,14 @@ fn run_with_hooks(
                         cancelled = true;
                         break;
                     }
-                    match winc_toolkit::extra_tools::image_convert_with(
-                        path, choices[0], width, scale, quality, background,
+                    match winc_toolkit::extra_tools::image_convert_with_options(
+                        path,
+                        choices[0],
+                        width,
+                        scale,
+                        quality,
+                        background,
+                        composite_webp,
                     ) {
                         Ok(report) => {
                             done += 1;
@@ -3757,8 +3774,14 @@ fn run_with_hooks(
                     lines.join("\n")
                 ))
             } else {
-                winc_toolkit::extra_tools::image_convert_with(
-                    &fields[0], choices[0], width, scale, quality, background,
+                winc_toolkit::extra_tools::image_convert_with_options(
+                    &fields[0],
+                    choices[0],
+                    width,
+                    scale,
+                    quality,
+                    background,
+                    composite_webp,
                 )
             }
         }
