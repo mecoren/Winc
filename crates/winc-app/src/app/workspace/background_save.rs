@@ -70,6 +70,9 @@ impl App {
 
     /// 在后台写出 `job`（文档 `id` 的保存），完成后由 [`App::poll_saves`] 收取。
     pub(in crate::app) fn save_in_background(&mut self, id: DocumentId, job: SaveJob, quiet: bool) {
+        if let Some(path) = self.editor.document(id).and_then(|doc| doc.path.clone()) {
+            self.snapshot_file_history_before_write(&path);
+        }
         self.disk.saves.running.insert(id);
         let sender = self.disk.saves.results.0.clone();
         let snapshot = self.config_snapshot(id);

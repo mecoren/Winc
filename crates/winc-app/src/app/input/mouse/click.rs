@@ -374,6 +374,16 @@ impl App {
             }
             return;
         }
+        // 本地历史版本对话框同样是模态弹窗。
+        if self.overlays.local_history.is_some() {
+            if button == MouseButton::Left {
+                let double = self.click_count(x, y) >= 2;
+                self.press_local_history_dialog(x, y, double);
+            } else {
+                self.close_local_history();
+            }
+            return;
+        }
 
         if self.picker_chooses_form_base() {
             match self.target_at(x, y) {

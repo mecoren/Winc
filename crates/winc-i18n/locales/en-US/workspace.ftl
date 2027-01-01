@@ -772,3 +772,14 @@ workspace-picker-snippets = { $count ->
 }
 workspace-picker-snippets-placeholder = Search snippets
 workspace-picker-no-matching-snippets = No matching snippets
+workspace-local-history-title = Local History
+workspace-local-history-desc = Local snapshots of "{ $name }" saved before overwriting
+workspace-local-history-empty = No local history yet
+workspace-local-history-version = Version { $num }
+workspace-local-history-size = Size { $size }
+workspace-local-history-compare = Compare
+workspace-local-history-restore = Restore
+workspace-local-history-clear = Clear history
+workspace-local-history-clear-confirm = Confirm clear
+workspace-local-history-snapshot-title = { $name } · { $time }
+workspace-local-history-load-failed = Failed to read local history: { $error }

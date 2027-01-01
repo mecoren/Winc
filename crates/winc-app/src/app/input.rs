@@ -130,6 +130,8 @@ pub(crate) struct Overlays {
     pub(crate) color_picker: Option<super::editor::color_picker::ColorPicker>,
     /// 项目图标选择对话框；未打开时为 `None`。
     pub(crate) project_icon_dialog: Option<super::workspace::project_icon::ProjectIconDialog>,
+    /// 文本编辑器的本地历史版本对话框；未打开时为 `None`。
+    pub(crate) local_history: Option<super::workspace::file_history::LocalHistoryDialog>,
     /// 本帧编辑区绘制的所有颜色色块命中矩形，供点击与悬停检测。
     pub(crate) swatch_hits: std::cell::RefCell<Vec<super::editor::color_picker::SwatchHit>>,
 }

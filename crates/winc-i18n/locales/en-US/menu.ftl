@@ -330,3 +330,4 @@ menu-md-block-callout-tip = Tip
 menu-md-block-callout-important = Important
 menu-md-block-callout-warning = Warning
 menu-md-block-callout-caution = Caution
+menu-tab-local-history = Local History

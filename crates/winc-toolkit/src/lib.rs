@@ -11,6 +11,7 @@ pub mod compare;
 pub mod converter_tools;
 pub mod crypto_tools;
 pub mod extra_tools;
+pub mod file_history;
 pub mod file_tools;
 pub mod formatter_tools;
 pub mod fuzzy;

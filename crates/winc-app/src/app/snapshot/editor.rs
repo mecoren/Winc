@@ -6,6 +6,7 @@ use super::*;
 mod compare;
 pub(super) mod cursors;
 pub(super) mod editing;
+mod file_history;
 mod hex;
 mod loading;
 mod snippet;

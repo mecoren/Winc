@@ -181,6 +181,7 @@ impl App {
     pub(in crate::app) fn touch_intercepted(&self) -> bool {
         self.overlays.alert.is_some()
             || self.popup().is_some()
+            || self.overlays.local_history.is_some()
             || self.overlays.has_dialog()
             || self.overlays.picker.open
             || self.panels.name_input.is_some()

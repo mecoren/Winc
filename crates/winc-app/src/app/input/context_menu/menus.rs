@@ -449,6 +449,8 @@ pub struct TabFileActions {
     pub relative: bool,
     /// 菜单作用的单个标签支持重命名。
     pub rename: bool,
+    /// 菜单作用的单个标签是本机磁盘文件，可打开本地历史版本。
+    pub local_history: bool,
     /// 系统文件管理器能显示它。
     pub reveal: bool,
 }
@@ -505,6 +507,7 @@ pub(super) fn tab_menu(
         Separator,
         Item(Save, file.save),
         Item(SaveAs, file.save_as),
+        Item(LocalHistory, file.local_history),
         Separator,
         Item(SplitRight, true),
         Item(SplitDown, true),

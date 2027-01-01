@@ -707,6 +707,8 @@ pub enum MenuCommand {
     GitRevertHunk,
     /// 文件树、标签上的文件：打开它的 Git 历史。
     FileHistory,
+    /// 标签上的本机文件：打开本地历史版本（保存前快照）。
+    LocalHistory,
     /// 状态栏的位置菜单：切换到第几个位置。
     StatusPlace(usize),
     /// 推送对话框的远程：远程列表里第几个。

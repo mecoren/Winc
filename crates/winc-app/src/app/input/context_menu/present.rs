@@ -689,6 +689,8 @@ impl App {
                         copy: file.is_some(),
                         relative: file.is_some_and(|p| self.relative_path(p).is_some()),
                         rename: targets.len() == 1 && App::can_rename_tab(doc),
+                        local_history: targets.len() == 1
+                            && path.is_some_and(|path| !winc_backend::is_remote(path)),
                         reveal: self.document_reveal_path(*id).is_some(),
                     },
                     movable,

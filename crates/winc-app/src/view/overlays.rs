@@ -14,10 +14,12 @@ use crate::app::{
 };
 use winc_layout::PickerParts;
 
+mod local_history;
 mod notice;
 mod plugin_rows;
 mod project_icon;
 
+pub(super) use local_history::draw_local_history_dialog;
 use notice::draw_notice;
 pub(super) use project_icon::draw_project_icon_dialog;
 

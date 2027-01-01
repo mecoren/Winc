@@ -235,6 +235,7 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
         MenuCommand::DiffCopyToRight => t!("cmd-diff-copy-to-right"),
         MenuCommand::GitRevertHunk => t!("menu-git-roll-back-change"),
         MenuCommand::FileHistory => t!("menu-git-file-history"),
+        MenuCommand::LocalHistory => t!("menu-tab-local-history"),
         MenuCommand::LogCheckout => t!("menu-log-checkout"),
         MenuCommand::LogNewBranch => t!("menu-log-new-branch"),
         MenuCommand::LogNewWorktree => t!("menu-log-new-worktree"),

@@ -46,6 +46,11 @@ impl App {
                     self.git_file_history(&path);
                 }
             }
+            MenuCommand::LocalHistory => {
+                if path.is_some() {
+                    self.open_local_history(id);
+                }
+            }
             MenuCommand::CompareWithPrevious => {
                 if let Some(path) = path {
                     self.git_compare_with_previous(path);

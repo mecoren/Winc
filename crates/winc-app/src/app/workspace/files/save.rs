@@ -197,6 +197,10 @@ impl App {
             return false;
         };
         let target = to.as_deref().or(doc.path.as_deref());
+        let history_store = self.file_history_store();
+        let history_path = target
+            .filter(|path| !winc_backend::is_remote(path))
+            .map(Path::to_path_buf);
         // 改名、移动或删除的结果尚未返回时文档仍对应原来的路径，立即写入会重新创建已经移走的文件。
         // 上一次保存因远端没有响应而未写完时，也不再提交一次。
         if !saved_as
@@ -275,6 +279,12 @@ impl App {
                     return false;
                 }
             }
+        }
+        if let (Some(store), Some(path)) = (&history_store, &history_path) {
+            let _ = store.snapshot_before_write(
+                path,
+                super::super::workspace::file_history::history_now_ms(),
+            );
         }
         let old_path = saved_as.then(|| doc.path.clone()).flatten();
         let result = if user_config {

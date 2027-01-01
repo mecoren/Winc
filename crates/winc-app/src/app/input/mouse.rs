@@ -233,6 +233,7 @@ impl App {
     fn covered_by_overlay(&self, x: f32, y: f32) -> bool {
         self.overlays.alert.is_some()
             || self.overlays.project_icon_dialog.is_some()
+            || self.overlays.local_history.is_some()
             || self.overlays.plugin_input.is_some()
             || self.popup().is_some()
             || self.overlays.form_dialog.is_some()
