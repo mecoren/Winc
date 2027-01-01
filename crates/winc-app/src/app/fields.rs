@@ -60,9 +60,14 @@ impl App {
                         .json_tab_rename
                         .as_mut()
                         .map(|(_, field)| field)
-                } else {
+                } else if self.toolkit.compare_tab_rename.is_some() {
                     self.toolkit
                         .compare_tab_rename
+                        .as_mut()
+                        .map(|(_, field)| field)
+                } else {
+                    self.toolkit
+                        .markdown_tab_rename
                         .as_mut()
                         .map(|(_, field)| field)
                 }

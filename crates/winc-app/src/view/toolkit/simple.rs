@@ -277,6 +277,10 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         draw_simple_file_tabs(app, frame, tool, label_x, max_x, y, area);
         y += SIMPLE_ROW_H;
     }
+    if tool == "markdown_editor" {
+        draw_markdown_doc_tabs(app, frame, label_x, max_x, y, area);
+        y += SIMPLE_ROW_H;
+    }
 
     // 时间戳转换器：每秒刷新的当前时间横幅与复制当前毫秒按钮。
     if tool == "timestamp_converter" {
@@ -502,6 +506,252 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
     let _ = y;
+}
+
+/// 绘制 Markdown 工具的多文档标签栏与「+」新建按钮。
+fn draw_markdown_doc_tabs(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    max_x: f32,
+    y: f32,
+    area: Rect,
+) {
+    let height = 24.0;
+    let top = y + (SIMPLE_ROW_H - height) / 2.0;
+    let active = app.markdown_active_index();
+    let tabs: Vec<(usize, String, bool, bool)> = app
+        .markdown_sorted_doc_indices()
+        .into_iter()
+        .filter_map(|index| {
+            app.toolkit
+                .markdown_docs
+                .get(index)
+                .map(|doc| (index, doc.title.clone(), doc.pinned, doc.is_dirty()))
+        })
+        .collect();
+    let plus_w = 26.0_f32;
+    let tab_limit = (max_x - plus_w - 4.0).max(x);
+    let mut cx = x;
+    for (index, title, pinned, dirty) in tabs {
+        if cx + 72.0 > tab_limit {
+            break;
+        }
+        let label = if dirty { format!("{title} ●") } else { title };
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &label);
+        let width = (text_w + 52.0).clamp(96.0, 190.0).min(tab_limit - cx);
+        let rect = Rect::new(cx, top, width, height);
+        let tab_hit = ToolkitHit::MarkdownTab(index);
+        let close_hit = ToolkitHit::MarkdownTabClose(index);
+        let is_active = active == Some(index);
+        let hovered = app.pointer.hover == Hover::Toolkit(tab_hit);
+        let close_hovered = app.pointer.hover == Hover::Toolkit(close_hit);
+        {
+            let p = &*app.palette;
+            let fill = if is_active {
+                p.selected
+            } else if hovered {
+                p.hover
+            } else {
+                p.sidebar_bg
+            };
+            frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+            let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+            frame.stroke(
+                &border,
+                1.0,
+                if is_active || hovered {
+                    p.accent
+                } else {
+                    p.border
+                },
+                area,
+            );
+        }
+        let close = Rect::new(rect.right() - 22.0, rect.y + 3.0, 18.0, 18.0);
+        let icon_x = rect.x + 12.0;
+        if pinned {
+            icons::pin(
+                frame,
+                (icon_x, rect.y + rect.h / 2.0),
+                app.palette.accent,
+                area,
+            );
+        }
+        let text_x = if pinned { rect.x + 24.0 } else { rect.x + 10.0 };
+        let room = (close.x - text_x - 4.0).max(1.0);
+        let renaming = app
+            .toolkit
+            .markdown_tab_rename
+            .as_ref()
+            .is_some_and(|(rename_index, _)| *rename_index == index);
+        if renaming {
+            if let Some((_, mut field)) = app.toolkit.markdown_tab_rename.take() {
+                let field_rect = Rect::new(text_x, rect.y, room, rect.h);
+                let caret = draw_bar_field(app, frame, field_rect, &mut field, "", true);
+                app.toolkit.markdown_tab_rename = Some((index, field));
+                if let Some(caret) = caret {
+                    app.ime.cursor = Some(caret);
+                }
+            }
+        } else {
+            let shown = ellipsize(frame, &label, app.fonts.ui_small, room);
+            let color = if is_active || hovered {
+                app.palette.text
+            } else {
+                app.palette.text_muted
+            };
+            ui_text_small(
+                frame,
+                app,
+                text_x,
+                Rect::new(text_x, rect.y, room, rect.h),
+                &shown,
+                color,
+                area,
+            );
+        }
+        if close_hovered {
+            frame.rect_clipped(close, RADIUS_ROW, app.palette.hover, area);
+        }
+        icons::close(
+            frame,
+            (close.x + close.w / 2.0, close.y + close.h / 2.0),
+            4.5,
+            if close_hovered {
+                app.palette.text
+            } else {
+                app.palette.text_muted
+            },
+            area,
+        );
+        let close_rect = close.intersect(area);
+        if close_rect.w > 0.0 && close_rect.h > 0.0 {
+            app.hits.toolkit.push((close_rect, close_hit));
+        }
+        let tab_rect =
+            Rect::new(rect.x, rect.y, (close.x - rect.x).max(0.0), rect.h).intersect(area);
+        if tab_rect.w > 0.0 && tab_rect.h > 0.0 {
+            app.hits.toolkit.push((tab_rect, tab_hit));
+        }
+        cx += width + 4.0;
+    }
+    if cx + plus_w <= max_x {
+        let plus = Rect::new(cx, top, plus_w, height);
+        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::MarkdownTabNew);
+        {
+            let p = &*app.palette;
+            frame.rect_clipped(
+                plus,
+                RADIUS_ROW,
+                if hovered { p.hover } else { p.sidebar_bg },
+                area,
+            );
+            let border = Stroke::rounded_rect(plus, RADIUS_ROW);
+            frame.stroke(
+                &border,
+                1.0,
+                if hovered { p.accent } else { p.border },
+                area,
+            );
+        }
+        let label = "+";
+        let w = frame.measure(Font::ui(app.fonts.ui_small), label);
+        let color = if hovered {
+            app.palette.text
+        } else {
+            app.palette.text_muted
+        };
+        ui_text_small(
+            frame,
+            app,
+            plus.x + (plus.w - w) / 2.0,
+            plus,
+            label,
+            color,
+            area,
+        );
+        app.hits
+            .toolkit
+            .push((plus.intersect(area), ToolkitHit::MarkdownTabNew));
+    }
+}
+
+/// 绘制 Markdown 文档标签的右键菜单（重命名 / 固定 / 关闭）。
+pub(super) fn draw_markdown_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(menu) = app.toolkit.markdown_tab_menu else {
+        return;
+    };
+    let Some(pinned) = app
+        .toolkit
+        .markdown_docs
+        .get(menu.index)
+        .map(|doc| doc.pinned)
+    else {
+        return;
+    };
+    let items = [
+        (
+            t!("tools-json-tab-rename").to_owned(),
+            ToolkitHit::MarkdownTabMenuRename(menu.index),
+        ),
+        (
+            if pinned {
+                t!("tools-json-tab-unpin").to_owned()
+            } else {
+                t!("tools-json-tab-pin").to_owned()
+            },
+            ToolkitHit::MarkdownTabMenuPin(menu.index),
+        ),
+        (
+            t!("tools-json-tab-close").to_owned(),
+            ToolkitHit::MarkdownTabMenuClose(menu.index),
+        ),
+    ];
+    let item_h = 28.0;
+    let pad = 4.0;
+    let separator = 9.0;
+    let widest = items
+        .iter()
+        .map(|(label, _)| frame.measure(Font::ui(app.fonts.ui_small), label))
+        .fold(0.0_f32, f32::max);
+    let width = (widest + 28.0).max(148.0);
+    let height = item_h * items.len() as f32 + pad * 2.0 + separator;
+    let window = app.layout.window;
+    let x = menu.x.min(window.right() - width).max(0.0);
+    let y = menu.y.min(window.bottom() - height).max(0.0);
+    let rect = Rect::new(x, y, width, height);
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, window);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, window);
+    let mut row_y = rect.y + pad;
+    for (index, (label, hit)) in items.iter().enumerate() {
+        if index == 2 {
+            frame.rect(
+                Rect::new(rect.x + 8.0, row_y + separator / 2.0, rect.w - 16.0, 1.0),
+                p.border,
+            );
+            row_y += separator;
+        }
+        let row = Rect::new(rect.x + 3.0, row_y, rect.w - 6.0, item_h);
+        row_y += item_h;
+        let hovered = app.pointer.hover == Hover::Toolkit(*hit);
+        if hovered {
+            frame.rect_clipped(row, RADIUS_ROW - 2.0, p.hover, window);
+        }
+        let color = if hovered { p.text } else { p.text_muted };
+        let row_clip = Rect::new(row.x, row.y, row.w, row.h);
+        ui_text_small(frame, app, row.x + 9.0, row_clip, label, color, window);
+        let hit_rect = row.intersect(window);
+        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+            app.hits.toolkit_overlay.push((hit_rect, *hit));
+        }
+    }
+    app.hits
+        .toolkit_overlay
+        .push((window, ToolkitHit::MarkdownTabMenuDismiss));
 }
 
 /// 绘制配置面板中的一个小按钮。

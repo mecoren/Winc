@@ -965,6 +965,156 @@ fn markdown_editor_opens_content_in_editor_preview() {
 }
 
 #[test]
+fn markdown_multidoc_open_save_close_and_persist() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(prefs.clone());
+    open_generic(&mut app, "markdown_editor");
+    assert_eq!(app.toolkit.markdown_docs.len(), 1);
+    assert_eq!(app.toolkit.markdown_docs[0].title, "md-1");
+    for action in 3..=7 {
+        assert!(has_hit(&app, ToolkitHit::SimpleAction(action)));
+    }
+    assert!(has_hit(&app, ToolkitHit::MarkdownTab(0)));
+    assert!(has_hit(&app, ToolkitHit::MarkdownTabNew));
+
+    // 输入标题后自动命名跟随，并生成 HTML。
+    let input = app.toolkit.generic.input.expect("Markdown 输入");
+    app.run(winc_editor::Command::Insert(
+        "# Hello Markdown\nbody".into(),
+    ));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs[0].title, "Hello Markdown");
+    assert!(app.toolkit.markdown_docs[0].is_dirty());
+    let output = app.toolkit.generic.output.expect("Markdown 输出");
+    assert!(text(&app, output).contains("<h1>Hello Markdown</h1>"));
+
+    // 「+」新建第二个文档并切换。
+    press(&mut app, ToolkitHit::MarkdownTabNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs.len(), 2);
+    assert_eq!(app.markdown_active_index(), Some(1));
+    assert_eq!(app.toolkit.markdown_docs[1].title, "md-2");
+    assert_eq!(text(&app, input), "");
+    press(&mut app, ToolkitHit::MarkdownTab(0));
+    paint(&mut app);
+    assert_eq!(app.markdown_active_index(), Some(0));
+    assert_eq!(text(&app, input), "# Hello Markdown\nbody");
+
+    // 另存为绑定路径并清除脏状态。
+    let saved = dir.path().join("note.md");
+    press(&mut app, ToolkitHit::SimpleAction(6));
+    assert!(app.toolkit.markdown_save_doc);
+    app.on_picked(
+        crate::app::Pick::ToolkitSave {
+            name: "note.md".into(),
+        },
+        Some(saved.clone()),
+    );
+    paint(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(&saved).expect("Markdown 文件"),
+        "# Hello Markdown\nbody"
+    );
+    assert_eq!(app.toolkit.markdown_docs[0].title, "note.md");
+    assert_eq!(
+        app.toolkit.markdown_docs[0].path.as_deref(),
+        Some(saved.to_str().expect("路径"))
+    );
+    assert!(!app.toolkit.markdown_docs[0].is_dirty());
+
+    // 打开磁盘 .md 文件作为新文档（同路径复用另测）。
+    let other = dir.path().join("other.md");
+    std::fs::write(&other, "# Other\n").expect("写 other");
+    app.on_picked(
+        crate::app::Pick::ToolkitOpen {
+            extensions: Box::default(),
+        },
+        Some(other.clone()),
+    );
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs.len(), 3);
+    assert_eq!(app.markdown_active_index(), Some(2));
+    assert_eq!(app.toolkit.markdown_docs[2].title, "other.md");
+    assert_eq!(text(&app, input), "# Other\n");
+
+    // 修改后直接保存写回路径；关闭时未保存则弹出「保存 / 不保存 / 取消」。
+    app.run(winc_editor::Command::Insert("# Other changed\n".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    press(&mut app, ToolkitHit::MarkdownTabClose(2));
+    paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "脏文档关闭应先确认");
+    press_alert_button(&mut app, 0);
+    paint(&mut app);
+    assert_eq!(
+        std::fs::read_to_string(&other).expect("保存后的 other"),
+        "# Other\n# Other changed\n"
+    );
+    assert_eq!(app.toolkit.markdown_docs.len(), 2, "保存并关闭应移除标签");
+    assert_eq!(app.markdown_active_index(), Some(1));
+
+    // 偏好写回后重新加载，文档与内容恢复。
+    app.toolkit_flush_prefs();
+    let mut reloaded = toolkit_app();
+    reloaded.toolkit.prefs_path = Some(prefs);
+    reloaded.toolkit_load_prefs();
+    assert_eq!(reloaded.toolkit.markdown_docs.len(), 2);
+    assert_eq!(reloaded.toolkit.markdown_docs[0].title, "note.md");
+    assert_eq!(
+        reloaded.toolkit.markdown_docs[0].content,
+        "# Hello Markdown\nbody"
+    );
+    assert_eq!(reloaded.toolkit.markdown_docs[1].title, "md-2");
+}
+
+#[test]
+fn markdown_tab_context_menu_renames_and_pins() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    let point = at(&app, ToolkitHit::MarkdownTab(0));
+    assert!(app.toolkit_context_click(point.0, point.1));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::MarkdownTabMenuRename(0)));
+    assert!(has_hit(&app, ToolkitHit::MarkdownTabMenuPin(0)));
+    assert!(has_hit(&app, ToolkitHit::MarkdownTabMenuClose(0)));
+    press(&mut app, ToolkitHit::MarkdownTabMenuPin(0));
+    paint(&mut app);
+    assert!(app.toolkit.markdown_docs[0].pinned);
+
+    let point = at(&app, ToolkitHit::MarkdownTab(0));
+    assert!(app.toolkit_context_click(point.0, point.1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MarkdownTabMenuRename(0));
+    assert_eq!(app.focus, Focus::ToolkitTabRename);
+    if let Some((_, field)) = app.toolkit.markdown_tab_rename.as_mut() {
+        field.set_text("Renamed note");
+    }
+    app.finish_toolkit_tab_rename(true);
+    assert_eq!(app.toolkit.markdown_docs[0].title, "Renamed note");
+    assert!(app.toolkit.markdown_docs[0].auto_title.is_none());
+
+    // 固定的标签即使内容为空关闭前也会确认。
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MarkdownTabClose(0));
+    paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "固定标签关闭应先确认");
+    press_alert_button(&mut app, 0);
+    paint(&mut app);
+    assert!(app.toolkit.markdown_docs.is_empty());
+    assert_eq!(app.markdown_active_index(), None);
+}
+
+#[test]
 fn folder_analyzer_picker_matches_mode() {
     use crate::app::toolkit::simple::{MAX_CHOICES, picks_folder};
     let mut choices = [0_usize; MAX_CHOICES];

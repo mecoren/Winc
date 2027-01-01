@@ -707,7 +707,9 @@ impl App {
         if self.tabs.rename.is_some() && self.focus != Focus::TabRename {
             self.finish_tab_rename(true);
         }
-        if (self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some())
+        if (self.toolkit.json_tab_rename.is_some()
+            || self.toolkit.compare_tab_rename.is_some()
+            || self.toolkit.markdown_tab_rename.is_some())
             && self.focus != Focus::ToolkitTabRename
         {
             self.finish_toolkit_tab_rename(true);
@@ -725,6 +727,7 @@ impl App {
         if self.focus == Focus::ToolkitTabRename
             && self.toolkit.json_tab_rename.is_none()
             && self.toolkit.compare_tab_rename.is_none()
+            && self.toolkit.markdown_tab_rename.is_none()
         {
             self.focus = Focus::Editor;
         }
@@ -867,6 +870,10 @@ impl App {
             UserEvent::CopyError(text) => self.set_clipboard(text, false),
             UserEvent::ToolkitJsonClose(id) => self.toolkit_json_close_by_id(&id),
             UserEvent::ToolkitCompareClose(id) => self.toolkit_compare_close_by_id(&id),
+            UserEvent::ToolkitMarkdownClose(id) => self.toolkit_markdown_close_by_id(&id),
+            UserEvent::ToolkitMarkdownSaveClose(id) => {
+                self.toolkit_markdown_save_close_by_id(&id);
+            }
             UserEvent::ToolkitSimpleDone {
                 tool,
                 result,

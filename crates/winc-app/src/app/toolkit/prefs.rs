@@ -68,6 +68,9 @@ pub(crate) fn load_prefs(app: &mut App) {
         winc_toolkit::prefs::normalize_compare_docs(root.get("text_compare_docs_v1"));
     app.toolkit.compare_docs = docs;
     app.toolkit.compare_active = active;
+    let (docs, active) = winc_toolkit::prefs::normalize_markdown_docs(root.get("markdown_docs_v1"));
+    app.toolkit.markdown_docs = docs;
+    app.toolkit.markdown_active = active;
     let options =
         winc_toolkit::prefs::normalize_compare_options(root.get("text_compare_options_v1"));
     app.compare_apply_options(options);
@@ -104,6 +107,12 @@ pub(crate) fn save_prefs(app: &mut App) {
     if app.toolkit.compare_active.is_some() && app.toolkit.compare.input.is_some() {
         app.compare_sync_active_content();
     }
+    if app.toolkit.active == Some(ToolId::Generic("markdown_editor"))
+        && app.toolkit.markdown_active.is_some()
+        && app.toolkit.generic.input.is_some()
+    {
+        app.markdown_sync_active_content();
+    }
     let mut root = read_root(&path);
     let compare_docs: Vec<winc_toolkit::prefs::CompareDoc> = app
         .toolkit
@@ -132,6 +141,13 @@ pub(crate) fn save_prefs(app: &mut App) {
         winc_toolkit::prefs::json_docs_value(
             &app.toolkit.json_docs,
             app.toolkit.json_active.as_deref(),
+        ),
+    );
+    root.insert(
+        "markdown_docs_v1".into(),
+        winc_toolkit::prefs::markdown_docs_value(
+            &app.toolkit.markdown_docs,
+            app.toolkit.markdown_active.as_deref(),
         ),
     );
     root.insert(

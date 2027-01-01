@@ -288,6 +288,13 @@ impl App {
             return true;
         }
         if let Some(ToolId::Generic(id)) = self.toolkit_page() {
+            if id == "markdown_editor" {
+                if self.layout.editor.w > 0.0 && self.layout.editor.contains(x, y) {
+                    self.markdown_open_path(path);
+                    return true;
+                }
+                return false;
+            }
             let extras = super::simple::extras(id);
             if extras.pick.is_none()
                 || self.layout.editor.w <= 0.0

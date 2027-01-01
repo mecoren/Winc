@@ -98,6 +98,11 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     if app.toolkit_page() == Some(ToolId::TextCompare) && app.toolkit.compare_tab_menu.is_some() {
         draw_compare_tab_menu(app, frame);
     }
+    if app.toolkit_page() == Some(ToolId::Generic("markdown_editor"))
+        && app.toolkit.markdown_tab_menu.is_some()
+    {
+        simple::draw_markdown_tab_menu(app, frame);
+    }
     if app.toolkit_page() == Some(ToolId::Generic("regex_tester"))
         && app.toolkit.regex_panel.is_some()
     {

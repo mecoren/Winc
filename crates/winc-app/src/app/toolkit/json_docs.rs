@@ -341,8 +341,9 @@ impl App {
     ) {
         use winit::keyboard::{Key, NamedKey};
 
-        let editing =
-            self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some();
+        let editing = self.toolkit.json_tab_rename.is_some()
+            || self.toolkit.compare_tab_rename.is_some()
+            || self.toolkit.markdown_tab_rename.is_some();
         if self.focus != Focus::ToolkitTabRename || !editing {
             if self.focus == Focus::ToolkitTabRename {
                 self.set_focus(Focus::Editor);
@@ -362,6 +363,8 @@ impl App {
             self.json_finish_rename(commit);
         } else if self.toolkit.compare_tab_rename.is_some() {
             self.compare_finish_rename(commit);
+        } else if self.toolkit.markdown_tab_rename.is_some() {
+            self.markdown_finish_rename(commit);
         }
     }
 

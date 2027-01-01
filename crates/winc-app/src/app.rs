@@ -505,6 +505,10 @@ pub enum UserEvent {
     ToolkitJsonClose(String),
     /// 文本比较文档关闭确认框选择了关闭：文档标识。
     ToolkitCompareClose(String),
+    /// Markdown 文档关闭确认框选择了关闭：文档标识。
+    ToolkitMarkdownClose(String),
+    /// Markdown 文档关闭确认框选择了保存并关闭：文档标识。
+    ToolkitMarkdownSaveClose(String),
     /// 通用工具的长任务（文件夹扫描 / 批量图像处理）在后台完成。
     ToolkitSimpleDone {
         /// 触发任务的工具。

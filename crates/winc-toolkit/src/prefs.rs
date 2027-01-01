@@ -155,6 +155,160 @@ pub fn json_history_value(history: &[JsonHistoryEntry]) -> Value {
     serde_json::to_value(history).unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
+/// 摘要：Markdown 文档标题从首行标题或正文派生（与 qraft 的 `deriveMdTitle` 同口径）。
+#[must_use]
+pub fn derive_markdown_title(content: &str) -> Option<String> {
+    for line in content.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let heading = trimmed.trim_start_matches('#').trim();
+        let text = if trimmed.starts_with('#') && !heading.is_empty() {
+            heading
+        } else {
+            trimmed
+        };
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() <= 3 {
+            return None;
+        }
+        if chars.len() > 32 {
+            let mut title: String = chars[..32].iter().collect();
+            title.push('…');
+            return Some(title);
+        }
+        return Some(text.to_string());
+    }
+    None
+}
+
+/// Markdown 工具的一个文档（Tab）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkdownDoc {
+    /// 稳定唯一标识。
+    pub id: String,
+    /// Tab 显示名。
+    pub title: String,
+    /// 自动命名（`md-N`）：手工重命名或绑定路径后清除。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_title: Option<String>,
+    /// 是否固定（固定 Tab 排在最前）。
+    pub pinned: bool,
+    /// 当前文档内容。
+    pub content: String,
+    /// 绑定的磁盘路径（打开/另存为后写入）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// 与磁盘一致的最近一次内容快照。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_content: Option<String>,
+}
+
+impl MarkdownDoc {
+    /// 更新文档内容：未绑定路径且仍处于自动命名时按首个标题/非空行派生标题。
+    pub fn update_content(&mut self, content: &str) {
+        self.content = content.to_string();
+        if self.path.is_none() && (self.auto_title.is_some() || is_auto_title(&self.title, "md-")) {
+            let auto = self
+                .auto_title
+                .clone()
+                .unwrap_or_else(|| self.title.clone());
+            self.title = derive_markdown_title(content).unwrap_or_else(|| auto.clone());
+            self.auto_title = Some(auto);
+        }
+    }
+
+    /// 是否相对上次保存/打开存在未保存改动。
+    #[must_use]
+    pub fn is_dirty(&self) -> bool {
+        self.content != self.saved_content.clone().unwrap_or_default()
+    }
+
+    /// 标记内容已保存到 `path`，并把 Tab 名称更新为文件名。
+    pub fn mark_saved(&mut self, path: &str, content: &str) {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(path);
+        self.path = Some(path.to_string());
+        self.title = name.to_string();
+        self.auto_title = None;
+        self.saved_content = Some(content.to_string());
+    }
+
+    /// 手工重命名：清空自动标题，后续内容变化不再改写标题。
+    pub fn rename(&mut self, title: &str) {
+        let trimmed = title.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.title = trimmed.to_string();
+        self.auto_title = None;
+    }
+}
+
+/// 规整一条 Markdown 文档；结构非法时返回 `None`。
+fn normalize_markdown_doc(raw: &Value) -> Option<MarkdownDoc> {
+    let id = raw
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let title = raw
+        .get("title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let optional = |key: &str| {
+        raw.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    Some(MarkdownDoc {
+        id: id.to_owned(),
+        title: title.to_owned(),
+        auto_title: optional("autoTitle"),
+        pinned: raw.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        content: raw
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        path: optional("path"),
+        saved_content: optional("savedContent"),
+    })
+}
+
+/// 从持久化值还原 Markdown 文档工作区。
+#[must_use]
+pub fn normalize_markdown_docs(raw: Option<&Value>) -> (Vec<MarkdownDoc>, Option<String>) {
+    let Some(root) = raw.and_then(Value::as_object) else {
+        return (Vec::new(), None);
+    };
+    let docs: Vec<MarkdownDoc> = root
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(normalize_markdown_doc).collect())
+        .unwrap_or_default();
+    let active = root
+        .get("activeDocId")
+        .and_then(Value::as_str)
+        .filter(|id| docs.iter().any(|doc| doc.id == *id))
+        .map(str::to_owned);
+    (docs, active)
+}
+
+/// 序列化 Markdown 文档工作区。
+#[must_use]
+pub fn markdown_docs_value(docs: &[MarkdownDoc], active_doc_id: Option<&str>) -> Value {
+    json!({
+        "docs": docs,
+        "activeDocId": active_doc_id,
+    })
+}
+
 /// 文本比较的一个对比文档（Tab）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -416,6 +570,37 @@ mod tests {
         assert!(!docs[1].pinned);
         assert!(docs[1].indent_override.is_none());
         assert!(active.is_none());
+    }
+
+    #[test]
+    fn markdown_docs_roundtrip_titles_and_dirty_state() {
+        let mut doc = MarkdownDoc {
+            id: "m1".into(),
+            title: "md-1".into(),
+            auto_title: Some("md-1".into()),
+            pinned: false,
+            content: String::new(),
+            path: None,
+            saved_content: None,
+        };
+        doc.update_content("# Hello Markdown\nbody");
+        assert_eq!(doc.title, "Hello Markdown");
+        assert!(doc.is_dirty());
+        doc.mark_saved("C:/docs/note.md", "# Hello Markdown\nbody");
+        assert_eq!(doc.title, "note.md");
+        assert!(!doc.is_dirty());
+        doc.update_content("# Changed\nbody");
+        assert!(doc.is_dirty());
+        assert_eq!(doc.title, "note.md");
+        let value = markdown_docs_value(std::slice::from_ref(&doc), Some("m1"));
+        let (docs, active) = normalize_markdown_docs(Some(&value));
+        assert_eq!(docs, vec![doc]);
+        assert_eq!(active.as_deref(), Some("m1"));
+        assert_eq!(
+            derive_markdown_title("## 中文标题"),
+            Some("中文标题".to_owned())
+        );
+        assert_eq!(derive_markdown_title("ab"), None);
     }
 
     #[test]

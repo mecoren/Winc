@@ -159,6 +159,7 @@ impl App {
                 }
             },
             Some(ToolId::Generic("gzip_codec")) => self.gzip_open_file(path),
+            Some(ToolId::Generic("markdown_editor")) => self.markdown_open_path(path),
             Some(ToolId::Generic(id)) if super::simple::uses_file_tabs(id) => {
                 self.simple_file_tab_open(id, path);
             }
@@ -263,6 +264,10 @@ impl App {
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
         if let Some(ToolId::Generic(id)) = self.toolkit.active {
+            if id == "markdown_editor" && self.toolkit.markdown_save_doc {
+                self.markdown_file_saved(path);
+                return;
+            }
             // 表格预览「导出 CSV」：按当前排序与完整行写出，不经过输出文本。
             if self.toolkit.simple_table_export {
                 self.toolkit.simple_table_export = false;

@@ -15,6 +15,7 @@ mod files;
 mod history;
 mod json_docs;
 mod json_formatter;
+mod markdown_docs;
 pub(super) mod media;
 mod prefs;
 pub(crate) mod simple;
@@ -323,6 +324,20 @@ pub(crate) enum ToolkitHit {
     SimpleTableCopyMarkdown,
     /// 表格预览：按当前排序导出 CSV。
     SimpleTableExportCsv,
+    /// Markdown 文档标签：切换到对应文档。
+    MarkdownTab(usize),
+    /// Markdown 文档标签的关闭按钮。
+    MarkdownTabClose(usize),
+    /// Markdown 文档标签栏的「+」：新建文档。
+    MarkdownTabNew,
+    /// Markdown 标签右键菜单：重命名。
+    MarkdownTabMenuRename(usize),
+    /// Markdown 标签右键菜单：固定或取消固定。
+    MarkdownTabMenuPin(usize),
+    /// Markdown 标签右键菜单：关闭。
+    MarkdownTabMenuClose(usize),
+    /// Markdown 标签右键菜单：点击菜单外关闭。
+    MarkdownTabMenuDismiss,
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -780,6 +795,20 @@ pub(crate) struct ToolkitState {
     pub generic: ToolDocs,
     /// 各通用工具上次关闭时的输入、输出与配置，按工具标识隔离。
     pub generic_states: HashMap<&'static str, GenericToolSnapshot>,
+    /// Markdown 工具的多文档工作区。
+    pub markdown_docs: Vec<winc_toolkit::prefs::MarkdownDoc>,
+    /// 当前激活 Markdown 文档的标识。
+    pub markdown_active: Option<String>,
+    /// 新 Markdown 文档标识的递增序号。
+    pub markdown_doc_seq: u64,
+    /// 当前另存为是否用于保存 Markdown 文档内容（而非输出 HTML）。
+    pub markdown_save_doc: bool,
+    /// 保存完成后需要关闭的 Markdown 文档标识。
+    pub markdown_pending_close: Option<String>,
+    /// Markdown 文档标签的右键菜单。
+    pub markdown_tab_menu: Option<JsonTabMenu>,
+    /// 正在重命名的 Markdown 文档标签（下标与输入框）。
+    pub markdown_tab_rename: Option<(usize, TextField)>,
 }
 
 impl ToolkitState {
@@ -828,7 +857,18 @@ impl App {
             self.request_redraw();
             return true;
         }
+        if self.toolkit_page() == Some(ToolId::Generic("markdown_editor"))
+            && let Some(ToolkitHit::MarkdownTab(index)) = winc_layout::hit(&self.hits.toolkit, x, y)
+        {
+            self.toolkit.menu = None;
+            self.toolkit.markdown_tab_menu = Some(JsonTabMenu { index, x, y });
+            self.request_redraw();
+            return true;
+        }
         if self.toolkit.compare_tab_menu.take().is_some() {
+            self.request_redraw();
+        }
+        if self.toolkit.markdown_tab_menu.take().is_some() {
             self.request_redraw();
         }
         if self.tools_enabled()
@@ -1155,11 +1195,26 @@ impl App {
         {
             self.toolkit.compare_tab_menu = None;
         }
-        if self.focus == Focus::ToolkitTabRename
-            && (self.toolkit.json_tab_rename.is_some() || self.toolkit.compare_tab_rename.is_some())
+        if self.toolkit.markdown_tab_menu.is_some()
             && !matches!(
                 hit,
-                ToolkitHit::JsonTabMenuRename(_) | ToolkitHit::CompareTabMenuRename(_)
+                ToolkitHit::MarkdownTabMenuRename(_)
+                    | ToolkitHit::MarkdownTabMenuPin(_)
+                    | ToolkitHit::MarkdownTabMenuClose(_)
+                    | ToolkitHit::MarkdownTabMenuDismiss
+            )
+        {
+            self.toolkit.markdown_tab_menu = None;
+        }
+        if self.focus == Focus::ToolkitTabRename
+            && (self.toolkit.json_tab_rename.is_some()
+                || self.toolkit.compare_tab_rename.is_some()
+                || self.toolkit.markdown_tab_rename.is_some())
+            && !matches!(
+                hit,
+                ToolkitHit::JsonTabMenuRename(_)
+                    | ToolkitHit::CompareTabMenuRename(_)
+                    | ToolkitHit::MarkdownTabMenuRename(_)
             )
         {
             self.finish_toolkit_tab_rename(true);
@@ -1323,6 +1378,24 @@ impl App {
             ToolkitHit::SimpleTableCopyTsv => self.simple_table_copy(false),
             ToolkitHit::SimpleTableCopyMarkdown => self.simple_table_copy(true),
             ToolkitHit::SimpleTableExportCsv => self.simple_table_export_csv(),
+            ToolkitHit::MarkdownTab(index) => self.markdown_switch_doc(index),
+            ToolkitHit::MarkdownTabClose(index) => self.markdown_request_close_doc(index),
+            ToolkitHit::MarkdownTabNew => self.markdown_new_doc(),
+            ToolkitHit::MarkdownTabMenuRename(index) => {
+                self.toolkit.markdown_tab_menu = None;
+                self.markdown_start_rename(index);
+            }
+            ToolkitHit::MarkdownTabMenuPin(index) => {
+                self.toolkit.markdown_tab_menu = None;
+                self.markdown_toggle_pin_doc(index);
+            }
+            ToolkitHit::MarkdownTabMenuClose(index) => {
+                self.toolkit.markdown_tab_menu = None;
+                self.markdown_request_close_doc(index);
+            }
+            ToolkitHit::MarkdownTabMenuDismiss => {
+                self.toolkit.markdown_tab_menu = None;
+            }
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1771,6 +1844,9 @@ impl App {
         if tool == ToolId::TextCompare && self.compare_active_index().is_some() {
             self.compare_sync_active_content();
         }
+        if tool == ToolId::Generic("markdown_editor") && self.markdown_active_index().is_some() {
+            self.markdown_sync_active_content();
+        }
         self.toolkit_save_text(tool);
         let docs = self.docs(tool);
         for id in [docs.input, docs.aux, docs.output].into_iter().flatten() {
@@ -1783,6 +1859,8 @@ impl App {
             prefs::save_prefs(self);
         } else if tool == ToolId::TextCompare {
             self.compare_mark_synced();
+            prefs::save_prefs(self);
+        } else if tool == ToolId::Generic("markdown_editor") {
             prefs::save_prefs(self);
         }
         let docs_mut = self.docs_mut(tool);
@@ -1819,6 +1897,10 @@ impl App {
         self.toolkit.simple_table_export = false;
         self.toolkit.compare_tab_rect = None;
         self.toolkit.compare_tab_max_scroll = 0.0;
+        self.toolkit.markdown_save_doc = false;
+        self.toolkit.markdown_pending_close = None;
+        self.toolkit.markdown_tab_menu = None;
+        self.toolkit.markdown_tab_rename = None;
         self.toolkit.json_precision_open = false;
         self.toolkit.json_precision_anchor = None;
         if self.focus == Focus::Toolkit {
@@ -1828,6 +1910,9 @@ impl App {
 
     /// 把工具文档当前的内容存回状态，供下次打开时恢复。
     fn toolkit_save_text(&mut self, tool: ToolId) {
+        if tool == ToolId::Generic("markdown_editor") {
+            self.markdown_sync_active_content();
+        }
         let docs = self.docs(tool);
         let saved_input = docs.input.and_then(|id| self.doc_text(id));
         let saved_aux = docs.aux.and_then(|id| self.doc_text(id));

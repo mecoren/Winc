@@ -131,6 +131,10 @@ impl App {
             {
                 self.toolkit.simple_seen_revision = Some(revision);
                 self.toolkit.simple_auto_due = Some(now + super::json_docs::AUTO_FORMAT_DELAY);
+                if id == "markdown_editor" {
+                    self.markdown_sync_active_content();
+                    super::prefs::schedule_save(self);
+                }
                 if id == "json_array_table" {
                     let input = self
                         .toolkit
@@ -219,6 +223,7 @@ impl App {
             || !self.toolkit.history.is_empty()
             || !self.toolkit.json_docs.is_empty()
             || !self.toolkit.compare_docs.is_empty()
+            || !self.toolkit.markdown_docs.is_empty()
             || !self.toolkit.json.saved_input.is_empty()
             || !self.toolkit.json.saved_output.is_empty()
             || !self.toolkit.base64.saved_input.is_empty()

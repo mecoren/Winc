@@ -204,6 +204,7 @@ pub(crate) fn config_rows(
         + visible_fields.div_ceil(FIELDS_PER_ROW)
         + usize::from(tool_id == "color_converter")
         + usize::from(tool_id == "timestamp_converter")
+        + usize::from(tool_id == "markdown_editor")
         + usize::from(uses_file_tabs(tool_id))
 }
 
@@ -409,6 +410,41 @@ const MARKDOWN_ACTIONS: &[SimpleAction] = &[
             en: "Paste image asset",
         },
         op: 2,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "新建文档",
+            en: "New document",
+        },
+        op: 3,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "打开 Markdown",
+            en: "Open Markdown",
+        },
+        op: 4,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "保存",
+            en: "Save",
+        },
+        op: 5,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "另存为",
+            en: "Save as",
+        },
+        op: 6,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "关闭文档",
+            en: "Close document",
+        },
+        op: 7,
     },
 ];
 
@@ -4412,6 +4448,12 @@ impl App {
         self.toolkit.simple_table_rect = None;
         self.toolkit.simple_matrix = false;
         self.toolkit.simple_table_export = false;
+        if id == "markdown_editor" {
+            self.markdown_ensure_docs();
+            if let Some(doc) = self.markdown_active_doc() {
+                self.toolkit.generic.saved_input = doc.content.clone();
+            }
+        }
         if matches!(id, "list_comparer" | "xml_xsd_tester") {
             self.toolkit_open_three_pane(tool);
         } else {
@@ -5525,9 +5567,40 @@ impl App {
             self.request_redraw();
             return;
         }
-        if tool.id() == "markdown_editor" && action.op == 2 {
-            self.markdown_paste_asset();
-            return;
+        if tool.id() == "markdown_editor" {
+            match action.op {
+                2 => {
+                    self.markdown_paste_asset();
+                    return;
+                }
+                3 => {
+                    self.markdown_new_doc();
+                    return;
+                }
+                4 => {
+                    let extensions: Vec<String> =
+                        ["md", "markdown", "txt"].map(str::to_owned).to_vec();
+                    self.pick(crate::app::Pick::ToolkitOpen {
+                        extensions: extensions.into_boxed_slice(),
+                    });
+                    return;
+                }
+                5 => {
+                    self.markdown_save_active();
+                    return;
+                }
+                6 => {
+                    self.markdown_save_as_active();
+                    return;
+                }
+                7 => {
+                    if let Some(index) = self.markdown_active_index() {
+                        self.markdown_request_close_doc(index);
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
         if tool.id() == "office_editor" && action.op == 3 {
             self.office_save_in_place();
@@ -5771,6 +5844,7 @@ impl App {
         let Some(default_name) = extras(id).save else {
             return;
         };
+        self.toolkit.markdown_save_doc = false;
         // 方向/输出格式改变时默认文件名跟随扩展名，避免 CSV→JSON 仍保存为 .csv。
         let name: String = match id {
             "image_converter" => match self.toolkit.simple.choices[0] {
