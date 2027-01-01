@@ -156,6 +156,7 @@ pub(crate) fn field_visible(
         },
         "json_minifier" => toggles[3],
         "regex_tester" => !(index == 2 && choices[1] != 4),
+        "basic_auth_generator" => choices[0] == 0,
         _ => true,
     }
 }
@@ -3066,21 +3067,22 @@ fn password_strength_text(
         exclude_ambiguous: toggles[4],
     };
     let bits = winc_toolkit::generator_tools::password_entropy(options);
-    let label = if bits >= 128 {
-        t!("tools-password-very-strong")
+    let (label, percent) = if bits >= 128 {
+        (t!("tools-password-very-strong"), 100_u64)
     } else if bits >= 80 {
-        t!("tools-password-strong")
+        (t!("tools-password-strong"), 80)
     } else if bits >= 60 {
-        t!("tools-password-medium")
+        (t!("tools-password-medium"), 60)
     } else if bits >= 40 {
-        t!("tools-password-below-average")
+        (t!("tools-password-below-average"), 40)
     } else {
-        t!("tools-password-weak")
+        (t!("tools-password-weak"), 20)
     };
     Some(t!(
         "tools-password-strength",
         label = label,
-        bits = u64::from(bits)
+        bits = u64::from(bits),
+        percent = percent
     ))
 }
 
@@ -4180,7 +4182,13 @@ impl App {
             | "ip_parser"
             | "ipv4_subnet_calculator"
             | "timestamp_converter"
-            | "cron_parser" => {
+            | "cron_parser"
+            | "certificate_decoder"
+            | "public_key_decoder" => {
+                let rows = preview_field_rows(&output);
+                (!rows.is_empty()).then_some(SimplePreview::Rows { rows })
+            }
+            "basic_auth_generator" if self.toolkit.simple.choices[0] == 1 => {
                 let rows = preview_field_rows(&output);
                 (!rows.is_empty()).then_some(SimplePreview::Rows { rows })
             }

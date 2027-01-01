@@ -492,6 +492,23 @@ fn aligned_generator_security_and_converter_options() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     assert_eq!(text(&app, output), "Username: user\nPassword: pass");
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleField(0)),
+        "解码模式隐藏用户名 / 密码字段"
+    );
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Rows { rows }) => {
+            assert!(
+                rows.iter()
+                    .any(|(label, value)| label == "Username" && value == "user")
+            );
+            assert!(
+                rows.iter()
+                    .any(|(label, value)| label == "Password" && value == "pass")
+            );
+        }
+        _ => panic!("Basic Auth 解码应生成字段卡片"),
+    }
 
     let mut app = toolkit_app();
     open_generic(&mut app, "hmac_generator");
