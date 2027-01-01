@@ -284,3 +284,7 @@ tools-password-strong = 强
 tools-password-medium = 中
 tools-password-below-average = 较弱
 tools-password-weak = 弱
+tools-list-a = 列表 A
+tools-list-b = 列表 B
+tools-list-result = 结果 · { $mode }
+tools-list-result-title = 结果

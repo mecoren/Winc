@@ -4063,6 +4063,7 @@ impl App {
             self.toolkit.simple.tool = Some(id);
             self.toolkit.generic = ToolDocs {
                 saved_input: snapshot.saved_input,
+                saved_aux: snapshot.saved_aux,
                 saved_output: snapshot.saved_output,
                 ..ToolDocs::default()
             };
@@ -4077,7 +4078,11 @@ impl App {
         self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
-        self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);
+        if id == "list_comparer" {
+            self.toolkit_open_list_compare(tool);
+        } else {
+            self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);
+        }
         if auto_run(id) && config_only(id) {
             self.simple_run_impl(false);
         }
@@ -4106,6 +4111,15 @@ impl App {
             self.toolkit.simple_preview = None;
             self.toolkit.simple_meta = None;
             return;
+        };
+        let aux_text = if id == "list_comparer" {
+            self.toolkit
+                .generic
+                .aux
+                .and_then(|id| self.doc_text(id))
+                .unwrap_or_default()
+        } else {
+            String::new()
         };
         let started = Instant::now();
         let choices = self.toolkit.simple.choices;
@@ -4191,7 +4205,11 @@ impl App {
             });
             return;
         }
-        let result = if id == "video_to_gif" {
+        let result = if id == "list_comparer" {
+            Ok(winc_toolkit::extra_tools::list_compare_with(
+                &input, &aux_text, choices[0], toggles[0], toggles[1], toggles[2],
+            ))
+        } else if id == "video_to_gif" {
             match video_to_gif_media(&fields, None, None) {
                 Some(result) => result,
                 None => run(id, &input, &choices, &fields, &toggles, action),
@@ -4865,6 +4883,11 @@ impl App {
         };
         if let Some(input) = self.toolkit.generic.input {
             self.doc_replace(input, "");
+        }
+        if tool.id() == "list_comparer"
+            && let Some(aux) = self.toolkit.generic.aux
+        {
+            self.doc_replace(aux, "");
         }
         // 密钥、文件路径类字段随 Ctrl/Cmd+L 一并清空，避免残留敏感信息。
         match tool.id() {

@@ -442,6 +442,8 @@ pub(crate) struct JsonReport {
 pub(crate) struct GenericToolSnapshot {
     /// 上次关闭时的输入文本。
     pub saved_input: String,
+    /// 上次关闭时的第二输入文本（列表比较的 B 列表）。
+    pub saved_aux: String,
     /// 上次关闭时的输出文本。
     pub saved_output: String,
     /// 分段选项、单行输入与开关状态。
@@ -451,12 +453,16 @@ pub(crate) struct GenericToolSnapshot {
 /// 工具及其输入、输出文档，以及文档关闭后保留的文本。
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ToolDocs {
-    /// 输入文档（文本比较为左侧的文本 A）。
+    /// 输入文档（文本比较为左侧的文本 A；列表比较为列表 A）。
     pub input: Option<DocumentId>,
-    /// 输出文档（文本比较为右侧的文本 B）。
+    /// 附加输入文档（列表比较为列表 B），其余工具为 `None`。
+    pub aux: Option<DocumentId>,
+    /// 输出文档（文本比较为右侧的文本 B；列表比较为结果）。
     pub output: Option<DocumentId>,
     /// 上次关闭时的输入文本。
     pub saved_input: String,
+    /// 上次关闭时的附加输入文本。
+    pub saved_aux: String,
     /// 上次关闭时的输出文本。
     pub saved_output: String,
 }
@@ -718,8 +724,8 @@ pub(crate) struct ToolkitState {
     pub simple: SimpleToolState,
     /// 通用工具输入变化后等待自动执行的时刻（400ms 防抖）。
     pub simple_auto_due: Option<Instant>,
-    /// 最近一次已同步的通用工具输入文档修订号。
-    pub simple_seen_revision: Option<u64>,
+    /// 最近一次已同步的通用工具输入文档修订号（输入 + 附加输入）。
+    pub simple_seen_revision: Option<(u64, u64)>,
     /// 正在运行的后台长任务取消标记。
     pub simple_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// 后台长任务的进度文本（后台线程更新，tick 同步到提示）。
@@ -886,12 +892,19 @@ impl App {
         let docs = self.docs(tool);
         let live = |id: Option<DocumentId>| id.is_some_and(|id| self.editor.index_of(id).is_some());
         let active_id = self.editor.active().map(|d| d.id);
-        let on_tool_doc =
-            active_id.is_some_and(|id| docs.input == Some(id) || docs.output == Some(id));
-        if live(docs.input) && live(docs.output) && on_tool_doc {
+        let on_tool_doc = active_id.is_some_and(|id| {
+            docs.input == Some(id) || docs.aux == Some(id) || docs.output == Some(id)
+        });
+        if live(docs.input)
+            && (docs.aux.is_none() || live(docs.aux))
+            && live(docs.output)
+            && on_tool_doc
+        {
             return;
         }
-        let keep = active_id.filter(|&id| docs.input != Some(id) && docs.output != Some(id));
+        let keep = active_id.filter(|&id| {
+            docs.input != Some(id) && docs.aux != Some(id) && docs.output != Some(id)
+        });
         self.toolkit_dismiss(keep);
     }
 
@@ -1615,6 +1628,59 @@ impl App {
         self.toolkit_compare_refresh();
     }
 
+    /// 打开列表比较页：列表 A、列表 B 两篇可编辑文档与只读结果三栏并排。
+    fn toolkit_open_list_compare(&mut self, tool: ToolId) {
+        let docs = self.docs(tool);
+        let a_index = self
+            .editor
+            .open_untitled_with(t!("tools-list-a"), &docs.saved_input);
+        let a = self.editor.documents[a_index].id;
+        let front = self.editor.panes.focused;
+        let second = self.editor.split(Axis::Row);
+        let b_index = self
+            .editor
+            .open_untitled_with(t!("tools-list-b"), &docs.saved_aux);
+        let b = self.editor.documents[b_index].id;
+        if let Some(second) = second {
+            self.editor.focus_pane(front);
+            self.editor.remove_from_pane(second, a);
+        }
+        let mut result = None;
+        if let Some(second) = second {
+            self.editor.focus_pane(second);
+            let third = self.editor.split(Axis::Row);
+            let output =
+                self.editor
+                    .show_output_at(None, t!("tools-list-result-title"), &docs.saved_output);
+            if third.is_some()
+                && let Some(index) = self
+                    .editor
+                    .index_of(b)
+                    .filter(|index| *index < self.editor.tab_count())
+            {
+                // 新结果窗格是前台窗格，`remove_from_pane` 只处理后台窗格；在前台关掉 B 的
+                // 重复标签即可，B 仍留在中间窗格。
+                self.editor.close(index);
+            }
+            result = Some(output);
+            self.editor.focus_pane(front);
+        }
+        // 三栏拆分失败（窗口宽度不足等）时退化为普通双栏，至少保留 A 与结果。
+        let output = result.unwrap_or_else(|| {
+            self.editor
+                .show_output_at(None, t!("tools-list-result-title"), &docs.saved_output)
+        });
+        if let Some(index) = self.editor.index_of(a) {
+            self.editor.active = Some(index);
+        }
+        *self.docs_mut(tool) = ToolDocs {
+            input: Some(a),
+            aux: Some(b),
+            output: Some(output),
+            ..docs
+        };
+    }
+
     /// 关闭当前工具页：保存并关闭工具文档，活动标签恢复为 `keep`（若仍在编辑器中）。
     fn toolkit_dismiss(&mut self, keep: Option<DocumentId>) {
         let Some(tool) = self.toolkit.active.take() else {
@@ -1628,7 +1694,7 @@ impl App {
         }
         self.toolkit_save_text(tool);
         let docs = self.docs(tool);
-        for id in [docs.input, docs.output].into_iter().flatten() {
+        for id in [docs.input, docs.aux, docs.output].into_iter().flatten() {
             if self.editor.index_of(id).is_some() {
                 self.editor.close_everywhere(id);
             }
@@ -1642,10 +1708,12 @@ impl App {
         }
         let docs_mut = self.docs_mut(tool);
         docs_mut.input = None;
+        docs_mut.aux = None;
         docs_mut.output = None;
         if let ToolId::Generic(id) = tool {
             let snapshot = GenericToolSnapshot {
                 saved_input: self.toolkit.generic.saved_input.clone(),
+                saved_aux: self.toolkit.generic.saved_aux.clone(),
                 saved_output: self.toolkit.generic.saved_output.clone(),
                 simple: self.toolkit.simple.clone(),
             };
@@ -1683,6 +1751,7 @@ impl App {
     fn toolkit_save_text(&mut self, tool: ToolId) {
         let docs = self.docs(tool);
         let saved_input = docs.input.and_then(|id| self.doc_text(id));
+        let saved_aux = docs.aux.and_then(|id| self.doc_text(id));
         let saved_output = docs.output.and_then(|id| self.doc_text(id));
         if tool == ToolId::JsonFormatter {
             self.json_sync_active_content();
@@ -1693,6 +1762,9 @@ impl App {
         let docs_mut = self.docs_mut(tool);
         if let Some(text) = saved_input {
             docs_mut.saved_input = text;
+        }
+        if let Some(text) = saved_aux {
+            docs_mut.saved_aux = text;
         }
         if let Some(text) = saved_output {
             docs_mut.saved_output = text;

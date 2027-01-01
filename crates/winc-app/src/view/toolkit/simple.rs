@@ -31,30 +31,57 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
         Rect::new(l.top_bar.x, l.top_bar.bottom(), l.top_bar.w, TOOL_HEADER_H)
     };
     draw_chrome_strip(app, frame, strip);
-    let mid = pane_mid(app);
-    let left = Rect::new(strip.x, strip.y, (mid - strip.x).max(0.0), strip.h);
-    let right = Rect::new(mid, strip.y, (strip.right() - mid).max(0.0), strip.h);
-    draw_header_title(app, frame, left, t!("tools-input"));
-    draw_header_title(app, frame, right, t!("tools-output"));
-
-    let mut actions = Vec::new();
-    if app.toolkit.simple_cancel.is_some() {
+    let list_compare = tool == "list_comparer";
+    let (result_rect, mut actions) = if list_compare {
+        let headers = list_compare_headers(app, strip);
+        let english = winc_i18n::locale() == Locale::EnUs;
+        let mode = spec("list_comparer")
+            .and_then(|spec| spec.options.first())
+            .and_then(|option| option.labels.get(app.toolkit.simple.choices[0]))
+            .map_or("", |label| label.text(english));
+        let titles = [
+            t!("tools-list-a").to_owned(),
+            t!("tools-list-b").to_owned(),
+            t!("tools-list-result", mode = mode),
+        ];
+        for (rect, title) in headers.iter().zip(titles) {
+            draw_header_title(app, frame, *rect, &title);
+        }
+        let result = headers.last().copied().unwrap_or(strip);
+        let mut actions = Vec::new();
         actions.push(HeaderAction::new(
-            t!("tools-cancel-task"),
-            icons::stop,
-            Some(ToolkitHit::SimpleCancel),
+            t!("tools-copy-text"),
+            icons::copy,
+            Some(ToolkitHit::Copy),
         ));
-    }
-    actions.push(HeaderAction::new(
-        t!("tools-execute"),
-        icons::sparkle,
-        Some(ToolkitHit::Run),
-    ));
-    actions.push(HeaderAction::new(
-        t!("tools-copy-text"),
-        icons::copy,
-        Some(ToolkitHit::Copy),
-    ));
+        (result, actions)
+    } else {
+        let mid = pane_mid(app);
+        let left = Rect::new(strip.x, strip.y, (mid - strip.x).max(0.0), strip.h);
+        let right = Rect::new(mid, strip.y, (strip.right() - mid).max(0.0), strip.h);
+        draw_header_title(app, frame, left, t!("tools-input"));
+        draw_header_title(app, frame, right, t!("tools-output"));
+        let mut actions = Vec::new();
+        if app.toolkit.simple_cancel.is_some() {
+            actions.push(HeaderAction::new(
+                t!("tools-cancel-task"),
+                icons::stop,
+                Some(ToolkitHit::SimpleCancel),
+            ));
+        }
+        actions.push(HeaderAction::new(
+            t!("tools-execute"),
+            icons::sparkle,
+            Some(ToolkitHit::Run),
+        ));
+        actions.push(HeaderAction::new(
+            t!("tools-copy-text"),
+            icons::copy,
+            Some(ToolkitHit::Copy),
+        ));
+        (right, actions)
+    };
+
     let has_source = !app.toolkit.simple.fields[0].text().trim().is_empty();
     let save_ready = if matches!(
         tool,
@@ -64,7 +91,7 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         tool != "gzip_codec" || app.toolkit.gzip_result.is_some()
     };
-    if extras(tool).save.is_some() && save_ready {
+    if !list_compare && extras(tool).save.is_some() && save_ready {
         actions.push(HeaderAction::new(
             t!("tools-save-result"),
             icons::download,
@@ -81,22 +108,36 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
             Some(ToolkitHit::SendMenu),
         ));
     }
-    if let Some(meta) = app.toolkit.simple_meta.clone() {
+    if !list_compare && let Some(meta) = app.toolkit.simple_meta.clone() {
         let title_w = frame.measure(Font::ui(app.fonts.ui_small), t!("tools-output"));
-        let x = right.x + 12.0 + title_w + 14.0;
+        let x = result_rect.x + 12.0 + title_w + 14.0;
         let actions_w = actions
             .iter()
             .map(|action| header_action_width(app, frame, &action.label, action.chevron))
             .sum::<f32>()
             + HEADER_ACTION_GAP * actions.len().saturating_sub(1) as f32;
-        let room = (right.right() - 8.0 - actions_w - x).max(0.0);
+        let room = (result_rect.right() - 8.0 - actions_w - x).max(0.0);
         if room > 24.0 {
             let text = ellipsize(frame, &meta, app.fonts.ui_small, room);
             let p = &*app.palette;
-            ui_text_small(frame, app, x, right, &text, p.text_dim, right);
+            ui_text_small(frame, app, x, result_rect, &text, p.text_dim, result_rect);
         }
     }
-    draw_header_actions_right(app, frame, right, &actions);
+    draw_header_actions_right(app, frame, result_rect, &actions);
+}
+
+/// 返回列表比较三栏各自的头部区域；窗格尚未排版时按三等分退化。
+fn list_compare_headers(app: &App, strip: Rect) -> [Rect; 3] {
+    let mut panes: Vec<&crate::app::workspace::panes::PaneRects> = app.panes.rects.iter().collect();
+    panes.sort_by(|a, b| a.whole.x.total_cmp(&b.whole.x));
+    if panes.len() >= 3 {
+        return std::array::from_fn(|index| {
+            let pane = panes[index];
+            Rect::new(pane.whole.x, strip.y, pane.whole.w, strip.h)
+        });
+    }
+    let width = strip.w / 3.0;
+    std::array::from_fn(|index| Rect::new(strip.x + index as f32 * width, strip.y, width, strip.h))
 }
 
 /// 绘制通用工具的配置面板。

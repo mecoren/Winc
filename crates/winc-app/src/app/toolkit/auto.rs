@@ -120,12 +120,12 @@ impl App {
             && let Some(ToolId::Generic(id)) = self.toolkit.active
             && super::simple::auto_run(id)
         {
-            let revision = self
-                .toolkit
-                .generic
-                .input
-                .and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
-                .map(|doc| doc.revision);
+            let revision = |id: Option<DocumentId>| {
+                id.and_then(|id| self.editor.documents.iter().find(|doc| doc.id == id))
+                    .map(|doc| doc.revision)
+            };
+            let revision = revision(self.toolkit.generic.input)
+                .map(|input| (input, revision(self.toolkit.generic.aux).unwrap_or(0)));
             if let Some(revision) = revision
                 && self.toolkit.simple_seen_revision != Some(revision)
             {

@@ -9,6 +9,28 @@ fn open_generic(app: &mut App, id: &'static str) -> ToolId {
     tool
 }
 
+/// 把含 `doc` 的窗格切到前台，便于在快照测试里继续向该文档输入。
+fn focus_tool_doc(app: &mut App, doc: winc_editor::DocumentId) {
+    if app
+        .editor
+        .pane_tabs(app.editor.panes.focused)
+        .0
+        .contains(&doc)
+    {
+        return;
+    }
+    if let Some(pane) = app
+        .editor
+        .panes
+        .others
+        .iter()
+        .find(|pane| pane.tabs.contains(&doc))
+    {
+        let id = pane.id;
+        app.focus_pane(id);
+    }
+}
+
 #[test]
 fn gzip_tool_encodes_and_decodes_through_generic_page() {
     let mut app = toolkit_app();
@@ -257,11 +279,28 @@ fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
 
     let mut app = toolkit_app();
     open_generic(&mut app, "list_comparer");
-    app.run(winc_editor::Command::Insert("a\nb\n---\nb\nc".into()));
+    let list_a = app.toolkit.generic.input.expect("列表 A 文档");
+    let list_b = app.toolkit.generic.aux.expect("列表 B 文档");
+    let output = app.toolkit.generic.output.expect("结果文档");
     paint(&mut app);
-    press(&mut app, ToolkitHit::Run);
+    assert_eq!(app.panes.rects.len(), 3, "列表比较应为三栏工作区");
+    app.run(winc_editor::Command::Insert("a\nb".into()));
     paint(&mut app);
-    let output = app.toolkit.generic.output.expect("输出文档");
+    focus_tool_doc(&mut app, list_b);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().map(|doc| doc.id),
+        Some(list_b),
+        "应切到列表 B 窗格"
+    );
+    app.run(winc_editor::Command::Insert("b\nc".into()));
+    paint(&mut app);
+    let now = std::time::Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + std::time::Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, list_a), "a\nb");
+    assert_eq!(text(&app, list_b), "b\nc");
     assert_eq!(text(&app, output), "b");
     press(&mut app, ToolkitHit::SimpleOption(0, 2));
     paint(&mut app);
@@ -271,9 +310,60 @@ fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
     assert_eq!(text(&app, output), "c");
     press(&mut app, ToolkitHit::SimpleOption(0, 0));
     press(&mut app, ToolkitHit::SimpleToggle(2));
-    press(&mut app, ToolkitHit::Run);
     paint(&mut app);
     assert_eq!(text(&app, output), "b\t1");
+    assert!(
+        !has_hit(&app, ToolkitHit::Run),
+        "列表比较自动执行，不再显示独立执行按钮"
+    );
+}
+
+#[test]
+fn list_comparer_three_panes_close_and_restore_both_inputs() {
+    let mut app = toolkit_app();
+    let tool = open_generic(&mut app, "list_comparer");
+    paint(&mut app);
+    let list_a = app.toolkit.generic.input.expect("列表 A 文档");
+    let list_b = app.toolkit.generic.aux.expect("列表 B 文档");
+    let output = app.toolkit.generic.output.expect("结果文档");
+    app.run(winc_editor::Command::Insert("alpha\nbeta".into()));
+    paint(&mut app);
+    focus_tool_doc(&mut app, list_b);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("alpha\ngamma".into()));
+    paint(&mut app);
+    let now = std::time::Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + std::time::Duration::from_millis(450));
+    paint(&mut app);
+    assert_eq!(text(&app, output), "alpha");
+
+    // 关闭工具页：三篇文档全部关闭，避免残留窗格；再次打开恢复 A/B 与结果。
+    press(&mut app, ToolkitHit::Tool(tool));
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, None);
+    assert_eq!(app.panes.rects.len(), 0, "关闭后应收起工具页拆分");
+    for doc in [list_a, list_b, output] {
+        assert!(
+            app.editor.index_of(doc).is_none(),
+            "工具文档 {doc:?} 应已关闭"
+        );
+    }
+    open_tool(&mut app, tool);
+    paint(&mut app);
+    assert_eq!(app.panes.rects.len(), 3);
+    assert_eq!(
+        text(&app, app.toolkit.generic.input.expect("恢复 A")),
+        "alpha\nbeta"
+    );
+    assert_eq!(
+        text(&app, app.toolkit.generic.aux.expect("恢复 B")),
+        "alpha\ngamma"
+    );
+    assert_eq!(
+        text(&app, app.toolkit.generic.output.expect("恢复结果")),
+        "alpha"
+    );
 }
 
 #[test]

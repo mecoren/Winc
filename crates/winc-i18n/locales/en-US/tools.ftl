@@ -284,3 +284,7 @@ tools-password-strong = Strong
 tools-password-medium = Medium
 tools-password-below-average = Below average
 tools-password-weak = Weak
+tools-list-a = List A
+tools-list-b = List B
+tools-list-result = Result · { $mode }
+tools-list-result-title = Result
