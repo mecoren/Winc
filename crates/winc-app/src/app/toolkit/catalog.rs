@@ -169,6 +169,9 @@ impl App {
 
     /// 在新窗口中打开工具。
     pub(crate) fn toolkit_open_in_new_window(&mut self, tool: ToolId) {
+        if self.toolkit.standalone {
+            return;
+        }
         self.link
             .shared
             .request(crate::winc::Request::NewWindowTool(tool));

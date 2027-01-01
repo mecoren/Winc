@@ -39,6 +39,8 @@ const SIDEBAR_INDENT: f32 = 16.0;
 pub(super) const CONFIG_LABEL_GAP: f32 = 96.0;
 /// 分段选择控件的高度（逻辑像素）。
 pub(super) const SEGMENT_H: f32 = 24.0;
+/// 顶栏右侧为当前工具标识与弹出按钮预留的宽度（逻辑像素）。
+const TOOL_IDENTITY_RESERVE: f32 = 164.0;
 
 /// 绘制工具页的顶部：工具标签栏、配置面板与输入、输出头部。模块关闭时没有工具页。
 pub(in crate::view) fn draw_page_chrome(app: &mut App, frame: &mut Frame<'_>) {
@@ -58,6 +60,69 @@ pub(in crate::view) fn draw_page_chrome(app: &mut App, frame: &mut Frame<'_>) {
         Some(ToolId::Generic(_)) => simple::draw_simple_chrome(app, frame),
         None => {}
     }
+    draw_tool_identity(app, frame);
+}
+
+/// 绘制顶栏右侧的当前工具图标、名称与「在新窗口打开」按钮（独立窗口只显示标识）。
+fn draw_tool_identity(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(tool) = app.toolkit_page() else {
+        return;
+    };
+    let l = app.layout;
+    let p = &*app.palette;
+    let right = if l.controls.w > 0.0 {
+        l.controls.x - TAB_GAP
+    } else {
+        l.top_bar.right() - 8.0
+    };
+    let rect = Rect::new(
+        (right - TOOL_IDENTITY_RESERVE).max(l.top_bar.x),
+        l.top_bar.y,
+        TOOL_IDENTITY_RESERVE.min(l.top_bar.w),
+        l.top_bar.h,
+    );
+    if rect.w <= 24.0 {
+        return;
+    }
+    let clip = rect;
+    let show_popout = !app.toolkit.standalone;
+    let button_w = if show_popout { 24.0 } else { 0.0 };
+    let mut text_right = rect.right() - 4.0;
+    if show_popout {
+        let button = Rect::new(
+            rect.right() - button_w - 4.0,
+            rect.y + (rect.h - 24.0) / 2.0,
+            button_w,
+            24.0,
+        );
+        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::PopOutTool);
+        if hovered {
+            frame.rect_clipped(button, RADIUS_ROW, p.hover, clip);
+        }
+        let color = if hovered { p.text } else { p.text_muted };
+        icons::external(
+            frame,
+            (button.x + button.w / 2.0, button.y + button.h / 2.0),
+            color,
+            clip,
+        );
+        let hit = button.intersect(clip);
+        if hit.w > 0.0 && hit.h > 0.0 {
+            app.hits.toolkit.push((hit, ToolkitHit::PopOutTool));
+        }
+        text_right = button.x - 4.0;
+    }
+    let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
+    let label =
+        winc_toolkit::catalog::find(tool.id()).map_or(tool.id(), |entry| entry.name.text(english));
+    let icon_x = rect.x + 10.0;
+    let text_x = icon_x + 18.0;
+    let text_w = (text_right - text_x).max(0.0);
+    let label = ellipsize(frame, label, app.fonts.ui_small, text_w);
+    let color = p.text_muted;
+    let icon = sidebar::tool_icon(tool);
+    icon(frame, (icon_x, center(rect).1), color, clip);
+    ui_text_small(frame, app, text_x, rect, &label, color, clip);
 }
 
 /// 绘制工具页上的浮层（Base64 输出格式菜单、工具箱右键菜单），在窗格与分隔线之后绘制。
@@ -222,13 +287,18 @@ fn draw_toolkit_menu(app: &mut App, frame: &mut Frame<'_>) {
         .push((l.window, ToolkitHit::MenuDismiss));
 }
 
-/// 返回工具页顶栏可用的右边界（逻辑像素）：避开右上角的窗口控制按钮。
+/// 返回工具页顶栏可用的右边界（逻辑像素）：避开右上角的窗口控制按钮与当前工具标识。
 pub(super) fn toolbar_right(app: &App) -> f32 {
     let l = &app.layout;
-    if l.controls.w > 0.0 {
+    let base = if l.controls.w > 0.0 {
         l.controls.x - TAB_GAP
     } else {
         l.top_bar.right() - 8.0
+    };
+    if app.toolkit_page().is_some() {
+        base - TOOL_IDENTITY_RESERVE
+    } else {
+        base
     }
 }
 /// 在头部行右端排开一组动作按钮，放不下时从标题右侧依次排开并裁掉超出部分。

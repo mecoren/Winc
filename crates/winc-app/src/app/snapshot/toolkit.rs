@@ -684,14 +684,15 @@ fn closing_tool_page_returns_to_editor_and_restores_text() {
 }
 
 #[test]
-fn clicking_active_tool_again_returns_to_editor() {
+fn clicking_active_tool_again_keeps_it_open() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::Base64Codec);
     assert_eq!(app.toolkit_page(), Some(ToolId::Base64Codec));
+    let input = app.toolkit.base64.input.expect("Base64 输入");
     press(&mut app, ToolkitHit::Tool(ToolId::Base64Codec));
     paint(&mut app);
-    assert_eq!(app.toolkit_page(), None);
-    assert_eq!(app.toolkit.base64.input, None);
+    assert_eq!(app.toolkit_page(), Some(ToolId::Base64Codec));
+    assert_eq!(app.toolkit.base64.input, Some(input));
 }
 
 #[test]

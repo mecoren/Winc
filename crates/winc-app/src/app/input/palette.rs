@@ -215,6 +215,9 @@ impl App {
 
     /// 切换命令面板（`⇧⌘P`、F1）：已显示命令列表时关闭，否则打开。
     pub(super) fn toggle_palette(&mut self) {
+        if self.toolkit.standalone {
+            return;
+        }
         if self.overlays.picker.open && self.picker_lists_commands() {
             self.close_picker();
         } else {

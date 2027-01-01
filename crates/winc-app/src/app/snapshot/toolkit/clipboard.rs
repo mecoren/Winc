@@ -8,6 +8,7 @@ fn json_clipboard_suggestion_fills_empty_document_and_dismisses() {
     app.config.tools_smart_detection = Some(true);
     app.set_clipboard("{\"a\":1}".into(), false);
     open_tool(&mut app, ToolId::JsonFormatter);
+    app.toolkit_check_clipboard();
     paint(&mut app);
     assert_eq!(
         app.json_clipboard_candidate(),

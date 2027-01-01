@@ -38,7 +38,7 @@ impl App {
 
     /// 在快速打开面板中列出统一执行历史，支持按工具名与输入/输出摘要筛选。
     pub(in crate::app) fn open_tool_history(&mut self) {
-        if !self.tools_enabled() {
+        if !self.tools_enabled() || self.toolkit.standalone {
             return;
         }
         self.finish_name_input();

@@ -463,6 +463,9 @@ impl App {
     /// 显示或隐藏时保留终端及其输入框的焦点。其他情况下，显示时焦点交给当前侧栏视图，
     /// 隐藏时焦点回到编辑区。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
+        if self.toolkit.standalone {
+            return;
+        }
         self.set_sidebar(!self.panels.sidebar.visible);
         self.remember_session();
         if self.focus.in_terminal() {

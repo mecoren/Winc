@@ -212,6 +212,9 @@ impl App {
     ///
     /// 文件表由 `picker_refresh` 在需要时建立；通常已在打开目录时由 `index_folder` 预先建好。
     pub(in crate::app) fn open_picker(&mut self) {
+        if self.toolkit.standalone {
+            return;
+        }
         self.open_file_picker(false);
     }
 

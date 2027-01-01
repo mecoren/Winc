@@ -71,8 +71,9 @@ impl App {
         doc.content.trim().is_empty().then_some(candidate)
     }
 
-    /// 窗口获得焦点或打开工具时读取剪贴板：刷新全局建议工具条；JSON 工具空文档时
+    /// 窗口获得焦点或设置重新探测时读取剪贴板：刷新全局建议工具条；JSON 工具空文档时
     /// 同时保留容器内容作为显式填充候选。智能检测关闭时不读取剪贴板。
+    /// 切换工具不重新读取剪贴板，也不重置已关闭状态（与 qraft 一致）。
     pub(in crate::app) fn toolkit_check_clipboard(&mut self) {
         self.toolkit.json_clipboard_fill = None;
         self.toolkit.detect_tools.clear();

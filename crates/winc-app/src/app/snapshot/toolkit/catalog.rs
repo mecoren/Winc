@@ -81,6 +81,25 @@ fn standalone_tool_window_hides_sidebar_and_keeps_tool_active() {
     assert_eq!(app.toolkit_page(), Some(ToolId::Base64Codec));
     assert!(app.is_tool_window(ToolId::Base64Codec));
     assert!(!app.panels.sidebar.visible, "独立工具窗口不显示侧栏");
+    assert!(!has_hit(&app, ToolkitHit::PopOutTool));
+
+    // 独立窗口不能被命令面板/快速打开/侧栏开关导航离开当前工具。
+    app.toolkit_open_tool(ToolId::JsonFormatter);
+    assert_eq!(app.toolkit.active, Some(ToolId::Base64Codec));
+    app.toolkit_click(ToolkitHit::Editor);
+    assert_eq!(app.toolkit.active, Some(ToolId::Base64Codec));
+    app.toggle_sidebar();
+    assert!(!app.panels.sidebar.visible);
+    app.open_picker();
+    assert!(!app.overlays.picker.open);
+}
+
+#[test]
+fn tool_page_shows_tool_identity_and_popout_button() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Base64Codec);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::PopOutTool));
 }
 
 #[test]

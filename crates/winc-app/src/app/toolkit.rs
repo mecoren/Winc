@@ -285,6 +285,8 @@ pub(crate) enum ToolkitHit {
     ClipboardDismiss,
     /// 全局剪贴板检测条的空白区域：遮挡下方内容，不触发动作。
     ClipboardBar,
+    /// 工具页顶部当前工具标识旁的新窗口打开按钮。
+    PopOutTool,
     /// 通用工具页的分段选项：选项下标与选中项。
     SimpleOption(usize, usize),
     /// 通用工具页的单行文本选项。
@@ -1280,6 +1282,9 @@ impl App {
             }
             ToolkitHit::MenuDismiss => {}
             ToolkitHit::Editor => {
+                if self.toolkit.standalone {
+                    return;
+                }
                 if self.toolkit.active.is_some() {
                     self.toolkit_dismiss(None);
                     self.relayout();
@@ -1298,6 +1303,11 @@ impl App {
                 prefs::schedule_save(self);
             }
             ToolkitHit::Tool(tool) => self.toolkit_open(tool),
+            ToolkitHit::PopOutTool => {
+                if let Some(tool) = self.toolkit_page() {
+                    self.toolkit_open_in_new_window(tool);
+                }
+            }
             ToolkitHit::JsonDocTab(index) => self.json_switch_doc(index),
             ToolkitHit::JsonDocClose(index) => self.json_request_close_doc(index),
             ToolkitHit::JsonDocNew => self.json_new_doc(""),
@@ -1594,11 +1604,16 @@ impl App {
         if !self.tools_enabled() {
             return;
         }
+        // 独立工具窗口固定显示启动时指定的工具，不接受外部导航或关闭。
+        if self.toolkit.standalone {
+            if self.toolkit.active == Some(tool) {
+                self.set_focus(Focus::Editor);
+            }
+            return;
+        }
         if self.toolkit.active == Some(tool) {
-            // 再次点击当前工具：关闭工具页，回到编辑器。
-            self.toolkit_dismiss(None);
+            // 再次点击当前工具保持打开，避免误触关闭工具页。
             self.set_focus(Focus::Editor);
-            self.relayout();
             return;
         }
         if self.toolkit.active.is_some() {
@@ -1688,7 +1703,6 @@ impl App {
             ToolId::TextCompare => self.toolkit_open_compare(),
             ToolId::Generic(_) => self.simple_open(tool),
         }
-        self.toolkit_check_clipboard();
         self.set_focus(Focus::Editor);
         self.relayout();
     }
@@ -1848,6 +1862,9 @@ impl App {
 
     /// 关闭当前工具页：保存并关闭工具文档，活动标签恢复为 `keep`（若仍在编辑器中）。
     fn toolkit_dismiss(&mut self, keep: Option<DocumentId>) {
+        if self.toolkit.standalone {
+            return;
+        }
         let Some(tool) = self.toolkit.active.take() else {
             return;
         };

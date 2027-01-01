@@ -339,7 +339,7 @@ fn list_comparer_three_panes_close_and_restore_both_inputs() {
     assert_eq!(text(&app, output), "alpha");
 
     // 关闭工具页：三篇文档全部关闭，避免残留窗格；再次打开恢复 A/B 与结果。
-    press(&mut app, ToolkitHit::Tool(tool));
+    press(&mut app, ToolkitHit::Editor);
     paint(&mut app);
     assert_eq!(app.toolkit.active, None);
     assert_eq!(app.panes.rects.len(), 0, "关闭后应收起工具页拆分");
