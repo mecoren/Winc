@@ -193,6 +193,7 @@ cmd-jump-to-bracket = 转到括号
 cmd-transform-to-uppercase = 转换为大写
 cmd-transform-to-lowercase = 转换为小写
 cmd-transform-toggle-case = 切换大小写
+cmd-transform-cycle-naming-case = 循环切换命名风格
 cmd-transform-to-titlecase = 转换为词首字母大写
 cmd-sort-lines-ascending = 按升序排列行
 cmd-sort-lines-descending = 按降序排列行

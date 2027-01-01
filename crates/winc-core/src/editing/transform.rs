@@ -25,6 +25,8 @@ pub enum Case {
     Title,
     /// 切换大小写：含小写字母时全部转为大写，否则全部转为小写。
     Toggle,
+    /// 按 qraft 默认顺序循环切换命名风格（`snake_case` → `camelCase` → `SNAKE_CASE` → `CamelCase`）。
+    NamingCycle,
 }
 
 impl Case {
@@ -38,8 +40,198 @@ impl Case {
                 let upper = s.to_uppercase();
                 if upper != s { upper } else { s.to_lowercase() }
             }
+            Case::NamingCycle => cycle_naming_case(s),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NamingConvention {
+    Kebab,
+    SnakeUpper,
+    CamelSpaced,
+    Pascal,
+    Camel,
+    SnakeLower,
+    Space,
+}
+
+impl NamingConvention {
+    fn matches(self, text: &str) -> bool {
+        let parts = |separator: char| -> Vec<&str> {
+            text.split(separator)
+                .filter(|part| !part.is_empty())
+                .collect()
+        };
+        let lower_digits = |part: &str| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+        };
+        let upper_digits = |part: &str| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+        };
+        match self {
+            NamingConvention::Kebab => {
+                let segments = parts('-');
+                segments.len() >= 2
+                    && segments.iter().all(|part| lower_digits(part))
+                    && text.matches('-').count() == segments.len() - 1
+            }
+            NamingConvention::SnakeUpper => {
+                let segments = parts('_');
+                segments.len() >= 2
+                    && segments.iter().all(|part| upper_digits(part))
+                    && text.matches('_').count() == segments.len() - 1
+            }
+            NamingConvention::CamelSpaced => {
+                let segments = parts(' ');
+                segments.len() >= 2
+                    && segments.iter().all(|part| {
+                        let mut chars = part.chars();
+                        chars.next().is_some_and(|ch| ch.is_ascii_uppercase())
+                            && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+                    })
+                    && text.matches(' ').count() == segments.len() - 1
+            }
+            NamingConvention::Pascal => {
+                text.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_uppercase())
+                    && text.chars().all(|ch| ch.is_ascii_alphanumeric())
+                    && text.chars().skip(1).any(|ch| ch.is_ascii_uppercase())
+            }
+            NamingConvention::Camel => {
+                text.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_lowercase())
+                    && text.chars().all(|ch| ch.is_ascii_alphanumeric())
+                    && text.chars().skip(1).any(|ch| ch.is_ascii_uppercase())
+            }
+            NamingConvention::SnakeLower => {
+                let segments = parts('_');
+                segments.len() >= 2
+                    && segments.iter().all(|part| lower_digits(part))
+                    && text.matches('_').count() == segments.len() - 1
+            }
+            NamingConvention::Space => {
+                let segments = parts(' ');
+                segments.len() >= 2
+                    && segments.iter().all(|part| lower_digits(part))
+                    && text.matches(' ').count() == segments.len() - 1
+            }
+        }
+    }
+
+    fn convert(self, words: &[String]) -> String {
+        let capitalize = |word: &String| -> String {
+            let mut chars = word.chars();
+            let Some(first) = chars.next() else {
+                return String::new();
+            };
+            first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase()
+        };
+        match self {
+            NamingConvention::Kebab => words
+                .iter()
+                .map(|word| word.to_lowercase())
+                .collect::<Vec<_>>()
+                .join("-"),
+            NamingConvention::SnakeUpper => words
+                .iter()
+                .map(|word| word.to_uppercase())
+                .collect::<Vec<_>>()
+                .join("_"),
+            NamingConvention::CamelSpaced => {
+                words.iter().map(capitalize).collect::<Vec<_>>().join(" ")
+            }
+            NamingConvention::Pascal => words.iter().map(capitalize).collect::<String>(),
+            NamingConvention::Camel => words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| {
+                    if index == 0 {
+                        word.to_lowercase()
+                    } else {
+                        capitalize(word)
+                    }
+                })
+                .collect::<String>(),
+            NamingConvention::SnakeLower => words
+                .iter()
+                .map(|word| word.to_lowercase())
+                .collect::<Vec<_>>()
+                .join("_"),
+            NamingConvention::Space => words
+                .iter()
+                .map(|word| word.to_lowercase())
+                .collect::<Vec<_>>()
+                .join(" "),
+        }
+    }
+}
+
+fn split_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for segment in text.split(|ch: char| ch.is_whitespace() || ch == '_' || ch == '-') {
+        if segment.is_empty() {
+            continue;
+        }
+        let chars: Vec<char> = segment.chars().collect();
+        let mut start = 0_usize;
+        for index in 1..chars.len() {
+            let prev = chars[index - 1];
+            let current = chars[index];
+            let next = chars.get(index + 1).copied();
+            let camel_boundary = (prev.is_ascii_lowercase() || prev.is_ascii_digit())
+                && current.is_ascii_uppercase();
+            let acronym_boundary = prev.is_ascii_uppercase()
+                && current.is_ascii_uppercase()
+                && next.is_some_and(|ch| ch.is_ascii_lowercase());
+            if camel_boundary || acronym_boundary {
+                words.push(chars[start..index].iter().collect());
+                start = index;
+            }
+        }
+        words.push(chars[start..].iter().collect());
+    }
+    words
+}
+
+/// 按 qraft 默认启用风格循环切换命名：`snake_case` → `camelCase` → `SNAKE_CASE` → `CamelCase`。
+/// 无法识别当前风格时从 `snake_case` 开始；没有可拆分单词时退回大小写切换。
+#[must_use]
+pub fn cycle_naming_case(text: &str) -> String {
+    const ORDER: [NamingConvention; 4] = [
+        NamingConvention::SnakeLower,
+        NamingConvention::Camel,
+        NamingConvention::SnakeUpper,
+        NamingConvention::Pascal,
+    ];
+    const DETECT: [NamingConvention; 7] = [
+        NamingConvention::Kebab,
+        NamingConvention::SnakeUpper,
+        NamingConvention::CamelSpaced,
+        NamingConvention::Pascal,
+        NamingConvention::Camel,
+        NamingConvention::SnakeLower,
+        NamingConvention::Space,
+    ];
+    let words = split_words(text);
+    if words.is_empty() {
+        return Case::Toggle.apply(text);
+    }
+    let current = DETECT
+        .into_iter()
+        .find(|convention| convention.matches(text));
+    let next = current
+        .and_then(|convention| ORDER.iter().position(|item| *item == convention))
+        .map_or(0, |index| (index + 1) % ORDER.len());
+    ORDER[next].convert(&words)
 }
 
 /// 把 `s` 转为每个词首字母大写、其余小写的形式。

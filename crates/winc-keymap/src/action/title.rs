@@ -207,6 +207,7 @@ impl Action {
             TransformToUppercase => t!("cmd-transform-to-uppercase"),
             TransformToLowercase => t!("cmd-transform-to-lowercase"),
             TransformToggleCase => t!("cmd-transform-toggle-case"),
+            TransformCycleNamingCase => t!("cmd-transform-cycle-naming-case"),
             TransformToTitlecase => t!("cmd-transform-to-titlecase"),
             SortLinesAscending => t!("cmd-sort-lines-ascending"),
             SortLinesDescending => t!("cmd-sort-lines-descending"),

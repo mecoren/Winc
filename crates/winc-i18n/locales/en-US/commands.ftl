@@ -193,6 +193,7 @@ cmd-jump-to-bracket = Go to Bracket
 cmd-transform-to-uppercase = Transform to Uppercase
 cmd-transform-to-lowercase = Transform to Lowercase
 cmd-transform-toggle-case = Toggle Case
+cmd-transform-cycle-naming-case = Cycle Naming Case
 cmd-transform-to-titlecase = Transform to Title Case
 cmd-sort-lines-ascending = Sort Lines Ascending
 cmd-sort-lines-descending = Sort Lines Descending

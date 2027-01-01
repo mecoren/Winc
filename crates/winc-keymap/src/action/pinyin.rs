@@ -222,6 +222,7 @@ impl Action {
             TransformToUppercase => "zhuanhuanweidaxie zhwdx",
             TransformToLowercase => "zhuanhuanweixiaoxie zhwxx",
             TransformToggleCase => "qiehuandaxiaoxie qhdxx",
+            TransformCycleNamingCase => "xunhuanqiehuanmingmingfengge xhqhmmsg",
             TransformToTitlecase => "zhuanhuanweicishouzimudaxie zhwcszmdx",
             SortLinesAscending => "anshengxupailiehang asxplh",
             SortLinesDescending => "anjiangxupailiehang ajxplh",

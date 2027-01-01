@@ -286,13 +286,15 @@ pub(super) const COMMON: &[PresetRow] = &[
         &["alt+shift+cmd+v"],
         &["ctrl+alt+shift+v"],
     ),
-    // 切换选中文本或光标所在词的大小写（与 IDEA 的 Toggle Case 快捷键一致）。
+    // 循环切换选中文本或光标所在词的命名风格（与 qraft 的 Ctrl+Shift+U 一致）；
+    // 大小写切换用 Ctrl+Alt+U，避开其余命令占用的组合键。
     row(
-        TransformToggleCase,
+        TransformCycleNamingCase,
         Editor,
         &["shift+cmd+u"],
         &["ctrl+shift+u"],
     ),
+    row(TransformToggleCase, Editor, &["alt+cmd+u"], &["ctrl+alt+u"]),
     // 日志视图中刷新提交日志、分支、工作树与未提交的更改（焦点在日志视图外时不生效）。
     row(GitRefreshLog, Editor, &["cmd+r"], &["f5"]),
     // 两套方案在 macOS 上都用 ⌃⌘F，与菜单栏「窗口」菜单中的「进入全屏幕」相同。Windows、Linux

@@ -193,6 +193,7 @@ impl Action {
             TransformToUppercase => "Transform to Uppercase",
             TransformToLowercase => "Transform to Lowercase",
             TransformToggleCase => "Toggle Case",
+            TransformCycleNamingCase => "Cycle Naming Case",
             TransformToTitlecase => "Transform to Title Case",
             SortLinesAscending => "Sort Lines Ascending",
             SortLinesDescending => "Sort Lines Descending",

@@ -46,6 +46,26 @@ fn toggle_case_switches_selection_or_word_between_upper_and_lower() {
 }
 
 #[test]
+fn naming_cycle_rotates_enabled_conventions_and_falls_back_from_unknown() {
+    assert_eq!(cycle_naming_case("hello_world"), "helloWorld");
+    assert_eq!(cycle_naming_case("helloWorld"), "HELLO_WORLD");
+    assert_eq!(cycle_naming_case("HELLO_WORLD"), "HelloWorld");
+    assert_eq!(cycle_naming_case("HelloWorld"), "hello_world");
+    // 未启用风格识别后从 snake_case 开始；缩写按词边界拆分。
+    assert_eq!(cycle_naming_case("hello-world"), "hello_world");
+    assert_eq!(cycle_naming_case("hello world"), "hello_world");
+    assert_eq!(cycle_naming_case("HTTPServer"), "http_server");
+    // 无选区时作用于光标所在词。
+    let (out, _) = run(
+        "let snake_case = 1;",
+        Selection::point(8),
+        |text, selection| change_case(text, selection, Case::NamingCycle),
+    )
+    .expect("naming cycle");
+    assert_eq!(out, "let snakeCase = 1;");
+}
+
+#[test]
 fn sorting_sorts_the_selected_lines_or_the_whole_file() {
     let sort = |t: &Rope, s| sort_lines(t, s, false);
     // 选区在一行之内：排整个文件，末尾的空行不动；比较时忽略大小写，相同时小写在前。

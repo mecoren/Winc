@@ -220,6 +220,7 @@ pub const ACTIONS: &[Action] = {
         TransformToUppercase,
         TransformToLowercase,
         TransformToggleCase,
+        TransformCycleNamingCase,
         TransformToTitlecase,
         SortLinesAscending,
         SortLinesDescending,
