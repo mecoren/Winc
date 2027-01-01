@@ -2007,7 +2007,79 @@ const REGEX_TOGGLES: &[SimpleToggle] = &[
         },
         default: false,
     },
+    SimpleToggle {
+        label: Localized {
+            zh: "Unicode (u)",
+            en: "Unicode (u)",
+        },
+        default: false,
+    },
+    SimpleToggle {
+        label: Localized {
+            zh: "粘滞匹配 (y)",
+            en: "Sticky (y)",
+        },
+        default: false,
+    },
 ];
+
+/// 把标志开关拼成 qraft 风格的 flags 字符串（全局搜索恒开）。
+pub(crate) fn regex_flags(toggles: &[bool; MAX_TOGGLES]) -> String {
+    let mut flags = String::from("g");
+    for (index, flag) in ['i', 'm', 's', 'x', 'U', 'R', 'u', 'y'].iter().enumerate() {
+        if toggles[index] {
+            flags.push(*flag);
+        }
+    }
+    flags
+}
+
+impl App {
+    /// 返回当前正则工具输入文档的匹配区间；表达式、标志或文本变化时重算。
+    pub(crate) fn toolkit_regex_highlights(&mut self, doc_id: DocumentId) -> Vec<Selection> {
+        let active = self.toolkit_page() == Some(ToolId::Generic("regex_tester"))
+            && self.toolkit.generic.input == Some(doc_id);
+        if !active {
+            self.toolkit.regex_highlight_key = None;
+            self.toolkit.regex_highlight_marks.clear();
+            return Vec::new();
+        }
+        let Some(index) = self.editor.index_of(doc_id) else {
+            return Vec::new();
+        };
+        let revision = self.editor.documents[index].revision;
+        let pattern = self.toolkit.simple.fields[0].text().to_owned();
+        let flags = regex_flags(&self.toolkit.simple.toggles);
+        let key = (doc_id, revision, pattern.clone(), flags.clone());
+        if self.toolkit.regex_highlight_key.as_ref() == Some(&key) {
+            return self.toolkit.regex_highlight_marks.clone();
+        }
+        self.toolkit.regex_highlight_key = Some(key);
+        self.toolkit.regex_highlight_marks.clear();
+        if pattern.is_empty() {
+            return Vec::new();
+        }
+        let Some(text) = self.doc_text(doc_id) else {
+            return Vec::new();
+        };
+        let live =
+            winc_toolkit::regex_lab::regex_live_inner(&winc_toolkit::regex_lab::RegexLiveInput {
+                pattern,
+                flags,
+                test_text: text,
+                substitution: String::new(),
+            });
+        if live.ok {
+            self.toolkit.regex_highlight_marks = live
+                .matches
+                .iter()
+                .filter(|found| found.range.1 > found.range.0)
+                .map(|found| Selection::new(found.range.0, found.range.1))
+                .collect();
+        }
+        self.toolkit.regex_highlight_marks.clone()
+    }
+}
 
 const REGEX: SimpleSpec = SimpleSpec {
     options: &[
@@ -3140,12 +3212,7 @@ fn run_with_hooks(
             if fields[0].is_empty() {
                 return Ok(String::new());
             }
-            let mut flags = String::from("g");
-            for (index, flag) in ['i', 'm', 's', 'x', 'U', 'R'].iter().enumerate() {
-                if toggles[index] {
-                    flags.push(*flag);
-                }
-            }
+            let flags = regex_flags(toggles);
             match choices[1] {
                 1 => winc_toolkit::regex_lab::explain_text(&fields[0], &flags),
                 2 => winc_toolkit::regex_lab::debug_text(&fields[0], &flags, input),

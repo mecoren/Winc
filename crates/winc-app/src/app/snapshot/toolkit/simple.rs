@@ -2490,3 +2490,51 @@ fn batch_image_results_save_all_outputs() {
         app.toolkit.message
     );
 }
+
+#[test]
+fn regex_tester_flags_and_inline_match_highlights() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "regex_tester");
+    app.run(winc_editor::Command::Insert("a1 b22 AB".into()));
+    app.toolkit.simple.fields[0].set_text(r"\d+");
+    app.toolkit.simple.fields[1].set_text("#");
+    paint(&mut app);
+    let marks: Vec<(usize, usize)> = app
+        .toolkit
+        .regex_highlight_marks
+        .iter()
+        .map(|mark| (mark.from(), mark.to()))
+        .collect();
+    assert_eq!(marks, vec![(1, 2), (4, 6)], "应高亮两处数字匹配");
+
+    // 忽略大小写切换后缓存失效，只命中末尾的 AB。
+    app.toolkit.simple.fields[0].set_text("ab");
+    paint(&mut app);
+    assert!(app.toolkit.regex_highlight_marks.is_empty());
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    let marks: Vec<(usize, usize)> = app
+        .toolkit
+        .regex_highlight_marks
+        .iter()
+        .map(|mark| (mark.from(), mark.to()))
+        .collect();
+    assert_eq!(marks, vec![(7, 9)]);
+
+    // u / y 开关存在并进入 flags；运行不报错。
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(6)));
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(7)));
+    press(&mut app, ToolkitHit::SimpleToggle(6));
+    press(&mut app, ToolkitHit::SimpleToggle(7));
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .regex_highlight_key
+            .as_ref()
+            .is_some_and(|key| key.3.contains('u') && key.3.contains('y'))
+    );
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Matches: 1"));
+}

@@ -163,6 +163,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
     };
 
     let mut scratch = Scratch::new();
+    let regex_marks = app.toolkit_regex_highlights(app.editor.documents[index].id);
 
     {
         let app = &*app;
@@ -291,6 +292,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             selection,
             replacing,
             extra: &extra,
+            regex_marks: &regex_marks,
             caret_line,
             caret_col,
             text_drop,
@@ -488,6 +490,8 @@ struct Screen<'a> {
     selection: Selection,
     replacing: Option<Selection>,
     extra: &'a [Selection],
+    /// 正则测试工具在输入文档中高亮的匹配区间。
+    regex_marks: &'a [Selection],
     caret_line: usize,
     caret_col: usize,
     /// 拖动选中的文字时将放下的位置（行，列）；没有在拖动时为 `None`。
@@ -1017,6 +1021,10 @@ impl Screen<'_> {
                 );
             }
         };
+        let regex_style = SelectionStyle::Fill(palette.search_overlay(false));
+        for &mark in self.regex_marks {
+            draw((mark, regex_style), &mut held);
+        }
         if let Some(selection) = primary {
             draw((selection, style), &mut held);
         }

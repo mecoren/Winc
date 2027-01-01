@@ -1931,7 +1931,7 @@ pub fn regex_lab(
                     inline.push(flag);
                 }
             }
-            'u' => {}
+            'u' | 'y' => {}
             other => return Err(format!("invalid regex flag: {other}")),
         }
     }
@@ -2219,6 +2219,10 @@ mod tests {
         assert_eq!(substituted, "a[1] b[22]");
         let insensitive = regex_lab("abc", "gi", "ABC abc", None).expect("i");
         assert!(insensitive.contains("Matches: 2"));
+        assert!(
+            regex_lab("a", "gyu", "a", None).is_ok(),
+            "JS-only flags ignored"
+        );
         assert!(regex_lab("x", "z", "x", None).is_err());
         assert!(regex_lab("(", "g", "x", None).is_err());
     }

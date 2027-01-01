@@ -632,6 +632,10 @@ pub(crate) struct ToolkitState {
     pub regex_panel_max_scroll: f32,
     /// Regex Lab 面板的矩形（绘制时更新，滚轮命中用）。
     pub regex_panel_rect: Option<Rect>,
+    /// 输入区匹配高亮的缓存键：文档、修订号、表达式与标志。
+    pub regex_highlight_key: Option<(DocumentId, u64, String, String)>,
+    /// 输入区当前匹配区间（字符偏移），供编辑器绘制高亮。
+    pub regex_highlight_marks: Vec<Selection>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
     /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
