@@ -32,23 +32,39 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     };
     draw_chrome_strip(app, frame, strip);
     let list_compare = tool == "list_comparer";
-    let (result_rect, mut actions) = if list_compare {
-        let headers = list_compare_headers(app, strip);
-        let english = winc_i18n::locale() == Locale::EnUs;
-        let mode = spec("list_comparer")
-            .and_then(|spec| spec.options.first())
-            .and_then(|option| option.labels.get(app.toolkit.simple.choices[0]))
-            .map_or("", |label| label.text(english));
-        let titles = [
-            t!("tools-list-a").to_owned(),
-            t!("tools-list-b").to_owned(),
-            t!("tools-list-result", mode = mode),
-        ];
+    let three_pane = matches!(tool, "list_comparer" | "xml_xsd_tester");
+    let (result_rect, mut actions) = if three_pane {
+        let headers = three_pane_headers(app, strip);
+        let titles = if list_compare {
+            let english = winc_i18n::locale() == Locale::EnUs;
+            let mode = spec("list_comparer")
+                .and_then(|spec| spec.options.first())
+                .and_then(|option| option.labels.get(app.toolkit.simple.choices[0]))
+                .map_or("", |label| label.text(english));
+            [
+                t!("tools-list-a").to_owned(),
+                t!("tools-list-b").to_owned(),
+                t!("tools-list-result", mode = mode),
+            ]
+        } else {
+            [
+                t!("tools-xsd-xml").to_owned(),
+                t!("tools-xsd-schema").to_owned(),
+                t!("tools-xsd-result").to_owned(),
+            ]
+        };
         for (rect, title) in headers.iter().zip(titles) {
             draw_header_title(app, frame, *rect, &title);
         }
         let result = headers.last().copied().unwrap_or(strip);
         let mut actions = Vec::new();
+        if !list_compare {
+            actions.push(HeaderAction::new(
+                t!("tools-execute"),
+                icons::sparkle,
+                Some(ToolkitHit::Run),
+            ));
+        }
         actions.push(HeaderAction::new(
             t!("tools-copy-text"),
             icons::copy,
@@ -91,7 +107,7 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         tool != "gzip_codec" || app.toolkit.gzip_result.is_some()
     };
-    if !list_compare && extras(tool).save.is_some() && save_ready {
+    if !three_pane && extras(tool).save.is_some() && save_ready {
         actions.push(HeaderAction::new(
             t!("tools-save-result"),
             icons::download,
@@ -108,7 +124,7 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
             Some(ToolkitHit::SendMenu),
         ));
     }
-    if !list_compare && let Some(meta) = app.toolkit.simple_meta.clone() {
+    if !three_pane && let Some(meta) = app.toolkit.simple_meta.clone() {
         let title_w = frame.measure(Font::ui(app.fonts.ui_small), t!("tools-output"));
         let x = result_rect.x + 12.0 + title_w + 14.0;
         let actions_w = actions
@@ -126,8 +142,8 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
     draw_header_actions_right(app, frame, result_rect, &actions);
 }
 
-/// 返回列表比较三栏各自的头部区域；窗格尚未排版时按三等分退化。
-fn list_compare_headers(app: &App, strip: Rect) -> [Rect; 3] {
+/// 返回三栏工具（列表比较 / XML-XSD）各自的头部区域；窗格尚未排版时按三等分退化。
+fn three_pane_headers(app: &App, strip: Rect) -> [Rect; 3] {
     let mut panes: Vec<&crate::app::workspace::panes::PaneRects> = app.panes.rects.iter().collect();
     panes.sort_by(|a, b| a.whole.x.total_cmp(&b.whole.x));
     if panes.len() >= 3 {

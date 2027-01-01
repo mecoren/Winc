@@ -501,6 +501,7 @@ pub(crate) fn auto_run(tool_id: &str) -> bool {
             | "json_array_table"
             | "duplicate_detector"
             | "list_comparer"
+            | "xml_xsd_tester"
             | "cron_parser"
             | "markdown_editor"
             | "folder_analyzer"
@@ -4166,8 +4167,8 @@ impl App {
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
-        if id == "list_comparer" {
-            self.toolkit_open_list_compare(tool);
+        if matches!(id, "list_comparer" | "xml_xsd_tester") {
+            self.toolkit_open_three_pane(tool);
         } else {
             self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);
         }
@@ -4200,7 +4201,7 @@ impl App {
             self.toolkit.simple_meta = None;
             return;
         };
-        let aux_text = if id == "list_comparer" {
+        let aux_text = if matches!(id, "list_comparer" | "xml_xsd_tester") {
             self.toolkit
                 .generic
                 .aux
@@ -4297,6 +4298,8 @@ impl App {
             Ok(winc_toolkit::extra_tools::list_compare_with(
                 &input, &aux_text, choices[0], toggles[0], toggles[1], toggles[2],
             ))
+        } else if id == "xml_xsd_tester" && !aux_text.trim().is_empty() {
+            winc_toolkit::extra_tools::xml_xsd_validate(&input, &aux_text)
         } else if id == "video_to_gif" {
             match video_to_gif_media(&fields, None, None) {
                 Some(result) => result,
@@ -4998,6 +5001,11 @@ impl App {
             self.doc_replace(input, "");
         }
         if tool.id() == "list_comparer"
+            && let Some(aux) = self.toolkit.generic.aux
+        {
+            self.doc_replace(aux, "");
+        }
+        if tool.id() == "xml_xsd_tester"
             && let Some(aux) = self.toolkit.generic.aux
         {
             self.doc_replace(aux, "");

@@ -289,3 +289,6 @@ tools-list-b = 列表 B
 tools-list-result = 结果 · { $mode }
 tools-list-result-title = 结果
 tools-color-pick = 取色器
+tools-xsd-xml = XML
+tools-xsd-schema = XSD 模式
+tools-xsd-result = 校验结果

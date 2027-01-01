@@ -289,3 +289,6 @@ tools-list-b = List B
 tools-list-result = Result · { $mode }
 tools-list-result-title = Result
 tools-color-pick = Pick color
+tools-xsd-xml = XML
+tools-xsd-schema = XSD Schema
+tools-xsd-result = Validation result

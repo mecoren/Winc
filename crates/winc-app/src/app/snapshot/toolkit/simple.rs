@@ -2579,3 +2579,47 @@ fn color_converter_picker_writes_hex_and_auto_converts() {
     paint(&mut app);
     assert!(app.overlays.color_picker.is_none());
 }
+
+#[test]
+fn xml_xsd_tester_three_panes_auto_validate() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "xml_xsd_tester");
+    paint(&mut app);
+    assert_eq!(app.panes.rects.len(), 3, "XSD 测试器应有三栏工作区");
+    let xml = app.toolkit.generic.input.expect("XML 文档");
+    let xsd = app.toolkit.generic.aux.expect("XSD 文档");
+    let output = app.toolkit.generic.output.expect("结果文档");
+    app.run(winc_editor::Command::Insert("<qty>5</qty>".into()));
+    paint(&mut app);
+    focus_tool_doc(&mut app, xsd);
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert(
+        r#"<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="qty" type="xs:positiveInteger"/></xs:schema>"#.into(),
+    ));
+    paint(&mut app);
+    let now = std::time::Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + std::time::Duration::from_millis(450));
+    paint(&mut app);
+    assert!(
+        text(&app, output).contains("XML is valid"),
+        "自动校验应通过：{}",
+        text(&app, output)
+    );
+
+    focus_tool_doc(&mut app, xml);
+    paint(&mut app);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("<qty>0</qty>".into()));
+    paint(&mut app);
+    let now = std::time::Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + std::time::Duration::from_millis(450));
+    paint(&mut app);
+    assert!(
+        text(&app, output).contains("is invalid"),
+        "非法 XML 应报错：{}",
+        text(&app, output)
+    );
+    assert!(text(&app, xsd).contains("xs:schema"));
+}

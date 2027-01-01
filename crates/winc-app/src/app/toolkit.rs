@@ -1649,17 +1649,26 @@ impl App {
     }
 
     /// 打开列表比较页：列表 A、列表 B 两篇可编辑文档与只读结果三栏并排。
-    fn toolkit_open_list_compare(&mut self, tool: ToolId) {
+    fn toolkit_open_three_pane(&mut self, tool: ToolId) {
+        let (title_a, title_b, title_result) = if tool.id() == "xml_xsd_tester" {
+            (
+                t!("tools-xsd-xml"),
+                t!("tools-xsd-schema"),
+                t!("tools-xsd-result"),
+            )
+        } else {
+            (
+                t!("tools-list-a"),
+                t!("tools-list-b"),
+                t!("tools-list-result-title"),
+            )
+        };
         let docs = self.docs(tool);
-        let a_index = self
-            .editor
-            .open_untitled_with(t!("tools-list-a"), &docs.saved_input);
+        let a_index = self.editor.open_untitled_with(title_a, &docs.saved_input);
         let a = self.editor.documents[a_index].id;
         let front = self.editor.panes.focused;
         let second = self.editor.split(Axis::Row);
-        let b_index = self
-            .editor
-            .open_untitled_with(t!("tools-list-b"), &docs.saved_aux);
+        let b_index = self.editor.open_untitled_with(title_b, &docs.saved_aux);
         let b = self.editor.documents[b_index].id;
         if let Some(second) = second {
             self.editor.focus_pane(front);
@@ -1669,9 +1678,9 @@ impl App {
         if let Some(second) = second {
             self.editor.focus_pane(second);
             let third = self.editor.split(Axis::Row);
-            let output =
-                self.editor
-                    .show_output_at(None, t!("tools-list-result-title"), &docs.saved_output);
+            let output = self
+                .editor
+                .show_output_at(None, title_result, &docs.saved_output);
             if third.is_some()
                 && let Some(index) = self
                     .editor
@@ -1688,7 +1697,7 @@ impl App {
         // 三栏拆分失败（窗口宽度不足等）时退化为普通双栏，至少保留 A 与结果。
         let output = result.unwrap_or_else(|| {
             self.editor
-                .show_output_at(None, t!("tools-list-result-title"), &docs.saved_output)
+                .show_output_at(None, title_result, &docs.saved_output)
         });
         if let Some(index) = self.editor.index_of(a) {
             self.editor.active = Some(index);
