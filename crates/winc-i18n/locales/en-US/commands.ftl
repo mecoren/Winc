@@ -17,6 +17,7 @@ cmd-find-references = Find References
 cmd-go-back = Back
 cmd-go-forward = Forward
 cmd-jump-history = Show Jump History
+cmd-tool-history = Show Tool History
 cmd-settings = Settings
 cmd-export-settings = Export Settings…
 cmd-open-config = Open Global Config File

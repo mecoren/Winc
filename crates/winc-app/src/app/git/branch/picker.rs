@@ -85,6 +85,8 @@ pub enum PickerPart {
     ForgetRemote(usize),
     /// 命令面板某一行右侧的配置快捷键按钮（`hits` 中的下标）。
     ConfigureShortcut(usize),
+    /// 工具箱执行历史面板右上角的「清空」按钮。
+    ToolHistoryClear,
 }
 
 /// 选择面板最小、最大的宽度（逻辑像素）：平时和 Git 上下文的行一样宽，两边对齐。最小宽度放得下
@@ -562,6 +564,7 @@ impl App {
             PickerPart::RemoveBookmarks(item) => self.remove_picker_bookmarks(item),
             PickerPart::ForgetRemote(row) => self.forget_remote_row(row),
             PickerPart::ConfigureShortcut(hit) => self.open_palette_shortcut(hit),
+            PickerPart::ToolHistoryClear => self.toolkit_clear_history(),
         }
         self.request_redraw();
     }

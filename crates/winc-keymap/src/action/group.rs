@@ -24,6 +24,7 @@ impl Action {
             | GoBack
             | GoForward
             | JumpHistory
+            | ToolHistory
             | Settings
             | ExportSettings
             | OpenConfigFile

@@ -27,6 +27,7 @@ impl Action {
             GoBack => "houtui ht",
             GoForward => "qianjin qj",
             JumpHistory => "xianshitiaozhuanlishi xstzls",
+            ToolHistory => "xianshigongjuzhixinglishi xsgjzxls",
             Settings => "shezhi sz",
             ExportSettings => "daochushezhi dcsz",
             OpenConfigFile => "dakaiquanjupeizhiwenjian dkqjpzwj",

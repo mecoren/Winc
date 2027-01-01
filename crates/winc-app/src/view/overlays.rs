@@ -248,6 +248,8 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.notices() {
             let count = app_mut.notices.history().len();
             t!("workspace-picker-notices", count = count)
+        } else if app_mut.overlays.picker.tool_history() {
+            String::new()
         } else if app_mut.picker_lists_commands() {
             t!(
                 "workspace-picker-commands",
@@ -280,6 +282,10 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
         };
         let mut area = picker_input_area(app_mut, frame, bar, &total);
         area.w = area.w.min((bar.w - PICKER_TEXT_X - 100.0).max(0.0));
+        if app_mut.overlays.picker.tool_history() {
+            let button_x = bar.right() - 14.0 - 56.0;
+            area.w = area.w.min((button_x - 8.0 - area.x).max(0.0));
+        }
         area
     };
 
@@ -344,6 +350,38 @@ fn draw_picker_card(app: &mut App, frame: &mut Frame<'_>) {
 
     if rect.h <= BAR_HEIGHT {
         return;
+    }
+
+    if app.overlays.picker.tool_history() {
+        let p = &*app.palette;
+        let enabled = !app.toolkit.history.is_empty();
+        let button = Rect::new(bar.right() - 14.0 - 56.0, bar.y + 4.0, 56.0, bar.h - 8.0);
+        let hovered =
+            enabled && app.pointer.hover == Hover::PickerPart(PickerPart::ToolHistoryClear);
+        draw_button(frame, p, button, bar, hovered, false);
+        let color = if !enabled {
+            p.text_dim
+        } else if hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let label = t!("tools-history-clear-short");
+        let width = frame.measure(Font::ui(app.fonts.ui_small), label);
+        ui_text_small(
+            frame,
+            app,
+            button.x + (button.w - width) / 2.0,
+            button,
+            label,
+            color,
+            bar,
+        );
+        if enabled {
+            app.hits
+                .picker_parts
+                .push((button, PickerPart::ToolHistoryClear));
+        }
     }
 
     let p = &*app.palette;
@@ -1089,9 +1127,18 @@ fn draw_tool_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts)
         draw_pick_row(app, frame, row, i, clip);
         let title = winc_toolkit::catalog::find(&entry.tool_id)
             .map_or(entry.tool_id.as_str(), |entry| entry.name.text(english));
-        let duration = format!("{} ms", entry.duration_ms);
-        let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), &duration);
-        ui_text_small(frame, app, right, row, &duration, p.text_dim, clip);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| {
+                u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+            });
+        let right_text = format!(
+            "{} · {} ms",
+            tool_history_ago(now_ms, entry.timestamp),
+            entry.duration_ms
+        );
+        let right = row.right() - 14.0 - frame.measure(Font::ui(app.fonts.ui_small), &right_text);
+        ui_text_small(frame, app, right, row, &right_text, p.text_dim, clip);
         let room = (right - 16.0 - row.x - PICKER_TEXT_X).max(0.0);
         let title = ellipsize(frame, title, app.fonts.ui, room);
         let marked = app.palette_matched(&title);
@@ -1103,6 +1150,16 @@ fn draw_tool_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts)
             let small_row = baseline_aligned_small(app, row);
             ui_text_small(frame, app, x + 8.0, small_row, &summary, p.text_dim, clip);
         }
+    }
+}
+
+/// 工具箱执行历史的相对时间：刚刚、几分钟前或几小时前。
+fn tool_history_ago(now_ms: u64, then_ms: u64) -> String {
+    let minutes = now_ms.saturating_sub(then_ms) / 60_000;
+    match minutes {
+        0 => t!("workspace-notices-just-now").to_owned(),
+        1..60 => t!("workspace-notices-minutes-ago", count = minutes),
+        _ => t!("workspace-notices-hours-ago", count = minutes / 60),
     }
 }
 

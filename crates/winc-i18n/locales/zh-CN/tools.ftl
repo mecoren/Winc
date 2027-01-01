@@ -230,6 +230,7 @@ tools-detect-bar-dismiss = 关闭提示
 tools-markdown-editor-document = Markdown 文档
 tools-history-open = 执行历史
 tools-history-clear = 清空执行历史
+tools-history-clear-short = 清空
 tools-history-empty = 暂无执行历史
 tools-history-no-matches = 没有匹配的执行历史
 

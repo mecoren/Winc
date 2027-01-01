@@ -149,6 +149,7 @@ impl App {
             GoBack => self.navigate_history(false),
             GoForward => self.navigate_history(true),
             JumpHistory => self.list_jump_history(),
+            ToolHistory => self.open_tool_history(),
             Settings => self.open_settings(),
             ExportSettings => self.pick(Pick::ExportSettings),
             OpenConfigFile => self.open_global_config(),
@@ -973,6 +974,9 @@ impl App {
                 return false;
             }
             Action::GitFocusChanges if self.git.root.is_none() => return false,
+            Action::ToolHistory if !self.tools_enabled() || self.toolkit.standalone => {
+                return false;
+            }
             Action::ToggleProblems if !self.lsp_problems_enabled() => return false,
             Action::RunConfiguration
             | Action::EditProjectSnippets

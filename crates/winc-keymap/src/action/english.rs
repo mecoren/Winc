@@ -24,6 +24,7 @@ impl Action {
             GoBack => "Go Back",
             GoForward => "Go Forward",
             JumpHistory => "Show Jump History",
+            ToolHistory => "Show Tool History",
             Settings => "Settings",
             ExportSettings => "Export Settings",
             OpenConfigFile => "Open Global Config File",

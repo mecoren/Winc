@@ -26,6 +26,7 @@ impl Action {
             GoBack => t!("cmd-go-back"),
             GoForward => t!("cmd-go-forward"),
             JumpHistory => t!("cmd-jump-history"),
+            ToolHistory => t!("cmd-tool-history"),
             Settings => t!("cmd-settings"),
             ExportSettings => t!("cmd-export-settings"),
             OpenConfigFile => t!("cmd-open-config"),

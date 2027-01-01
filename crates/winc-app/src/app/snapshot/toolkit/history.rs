@@ -91,6 +91,28 @@ fn palette_opens_unified_history_and_selecting_entry_opens_tool() {
 }
 
 #[test]
+fn tool_history_picker_has_clear_button() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":1}".into()));
+    paint(&mut app);
+    assert!(app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
+    paint(&mut app);
+    assert_eq!(app.toolkit.history.len(), 1);
+    app.open_tool_history();
+    paint(&mut app);
+    assert!(
+        app.hits
+            .picker_parts
+            .iter()
+            .any(|(_, part)| *part == crate::app::PickerPart::ToolHistoryClear),
+        "执行历史面板应提供清空按钮"
+    );
+    app.press_picker_part(crate::app::PickerPart::ToolHistoryClear);
+    assert!(app.toolkit.history.is_empty());
+}
+
+#[test]
 fn palette_clear_history_action_empties_stored_entries() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::JsonFormatter);

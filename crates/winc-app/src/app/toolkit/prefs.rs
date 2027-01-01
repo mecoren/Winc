@@ -68,7 +68,10 @@ pub(crate) fn load_prefs(app: &mut App) {
         winc_toolkit::prefs::normalize_compare_docs(root.get("text_compare_docs_v1"));
     app.toolkit.compare_docs = docs;
     app.toolkit.compare_active = active;
-    let (docs, active) = winc_toolkit::prefs::normalize_markdown_docs(root.get("markdown_docs_v1"));
+    let (docs, active) = winc_toolkit::prefs::normalize_markdown_docs(
+        root.get("markdown_preview_docs_v1")
+            .or_else(|| root.get("markdown_docs_v1")),
+    );
     app.toolkit.markdown_docs = docs;
     app.toolkit.markdown_active = active;
     let options =
@@ -144,12 +147,13 @@ pub(crate) fn save_prefs(app: &mut App) {
         ),
     );
     root.insert(
-        "markdown_docs_v1".into(),
+        "markdown_preview_docs_v1".into(),
         winc_toolkit::prefs::markdown_docs_value(
             &app.toolkit.markdown_docs,
             app.toolkit.markdown_active.as_deref(),
         ),
     );
+    root.remove("markdown_docs_v1");
     root.insert(
         "json_formatter_history_v1".into(),
         winc_toolkit::prefs::json_history_value(&app.toolkit.json_history),

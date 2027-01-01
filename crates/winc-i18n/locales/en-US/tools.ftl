@@ -230,6 +230,7 @@ tools-detect-bar-dismiss = Dismiss
 tools-markdown-editor-document = Markdown Document
 tools-history-open = Tool History
 tools-history-clear = Clear Tool History
+tools-history-clear-short = Clear
 tools-history-empty = No tool history yet
 tools-history-no-matches = No matching tool history
 

@@ -24,6 +24,7 @@ pub const ACTIONS: &[Action] = {
         GoBack,
         GoForward,
         JumpHistory,
+        ToolHistory,
         ShowCommands,
         Settings,
         ExportSettings,

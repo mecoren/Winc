@@ -17,6 +17,7 @@ cmd-find-references = 查找引用
 cmd-go-back = 后退
 cmd-go-forward = 前进
 cmd-jump-history = 显示跳转历史
+cmd-tool-history = 显示工具执行历史
 cmd-settings = 设置
 cmd-export-settings = 导出设置…
 cmd-open-config = 打开全局配置文件

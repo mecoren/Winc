@@ -41,6 +41,8 @@ pub enum Action {
     GoForward,
     /// 显示近期跳转历史浮窗（借鉴 IDEA Recent Locations）。
     JumpHistory,
+    /// 显示开发者工具箱的统一执行历史。
+    ToolHistory,
     Settings,
     ExportSettings,
     /// 打开全局配置文件（`config.json`）。
