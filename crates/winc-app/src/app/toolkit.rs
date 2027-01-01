@@ -1826,11 +1826,17 @@ impl App {
             .flatten()
             .unwrap_or_default();
         let started = Instant::now();
-        match tool {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match tool {
             ToolId::JsonFormatter => self.toolkit_format(false),
             ToolId::Base64Codec => self.toolkit_base64_run(),
             ToolId::TextCompare => self.toolkit_compare(),
             ToolId::Generic(_) => self.simple_run(),
+        }));
+        if let Err(payload) = outcome {
+            let text = format!("internal error: {}", panic_text(payload.as_ref()));
+            self.toolkit.message = Some(toolkit_error(text));
+            self.request_redraw();
+            return;
         }
         let failed = self
             .toolkit
@@ -1860,4 +1866,15 @@ fn now_millis() -> i64 {
 /// 一条错误提示。
 fn toolkit_error(text: String) -> ToolMessage {
     ToolMessage { text, error: true }
+}
+
+/// 从 `catch_unwind` 捕获的 panic 载荷中提取可读消息。
+pub(crate) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        (*message).to_owned()
+    } else if let Some(message) = payload.downcast_ref::<String>() {
+        message.clone()
+    } else {
+        "unknown panic".to_owned()
+    }
 }

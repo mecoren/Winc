@@ -3117,6 +3117,16 @@ pub(crate) fn run(
     run_with_hooks(tool_id, input, choices, fields, toggles, action, None, None)
 }
 
+/// 在 panic 隔离中执行工具逻辑，对齐 qraft 执行器的 `catch_unwind` 语义。
+fn run_isolated(f: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        Err(format!(
+            "internal error: {}",
+            super::panic_text(payload.as_ref())
+        ))
+    })
+}
+
 /// 带进度回调与取消标记的通用工具执行（长任务在后台线程调用）。
 #[allow(clippy::too_many_arguments)]
 fn run_with_hooks(
@@ -4293,10 +4303,24 @@ impl App {
                         );
                     }
                 };
-                let result = if id == "video_to_gif" {
-                    match video_to_gif_media(&fields, Some(&cancel_worker), Some(&progress_cb)) {
-                        Some(result) => result,
-                        None => run_with_hooks(
+                let result = run_isolated(|| {
+                    if id == "video_to_gif" {
+                        match video_to_gif_media(&fields, Some(&cancel_worker), Some(&progress_cb))
+                        {
+                            Some(result) => result,
+                            None => run_with_hooks(
+                                id,
+                                &input,
+                                &choices,
+                                &fields,
+                                &toggles,
+                                action,
+                                Some(&cancel_worker),
+                                Some(&progress_cb),
+                            ),
+                        }
+                    } else {
+                        run_with_hooks(
                             id,
                             &input,
                             &choices,
@@ -4305,40 +4329,31 @@ impl App {
                             action,
                             Some(&cancel_worker),
                             Some(&progress_cb),
-                        ),
+                        )
                     }
-                } else {
-                    run_with_hooks(
-                        id,
-                        &input,
-                        &choices,
-                        &fields,
-                        &toggles,
-                        action,
-                        Some(&cancel_worker),
-                        Some(&progress_cb),
-                    )
-                };
+                });
                 if let Ok(mut guard) = slot.lock() {
                     *guard = Some(result);
                 }
             });
             return;
         }
-        let result = if id == "list_comparer" {
-            Ok(winc_toolkit::extra_tools::list_compare_with(
-                &input, &aux_text, choices[0], toggles[0], toggles[1], toggles[2],
-            ))
-        } else if id == "xml_xsd_tester" && !aux_text.trim().is_empty() {
-            winc_toolkit::extra_tools::xml_xsd_validate(&input, &aux_text)
-        } else if id == "video_to_gif" {
-            match video_to_gif_media(&fields, None, None) {
-                Some(result) => result,
-                None => run(id, &input, &choices, &fields, &toggles, action),
+        let result = run_isolated(|| {
+            if id == "list_comparer" {
+                Ok(winc_toolkit::extra_tools::list_compare_with(
+                    &input, &aux_text, choices[0], toggles[0], toggles[1], toggles[2],
+                ))
+            } else if id == "xml_xsd_tester" && !aux_text.trim().is_empty() {
+                winc_toolkit::extra_tools::xml_xsd_validate(&input, &aux_text)
+            } else if id == "video_to_gif" {
+                match video_to_gif_media(&fields, None, None) {
+                    Some(result) => result,
+                    None => run(id, &input, &choices, &fields, &toggles, action),
+                }
+            } else {
+                run(id, &input, &choices, &fields, &toggles, action)
             }
-        } else {
-            run(id, &input, &choices, &fields, &toggles, action)
-        };
+        });
         match result {
             Ok(output) => {
                 // 重复检测的去重动作写回输入文档，随后用去重后的输入刷新统计表格。
@@ -5574,5 +5589,18 @@ impl App {
             _ => default_name.to_owned(),
         };
         self.pick(crate::app::Pick::ToolkitSave { name: name.into() });
+    }
+}
+
+#[cfg(test)]
+mod isolation_tests {
+    use super::*;
+
+    #[test]
+    fn run_isolated_catches_panics_and_preserves_results() {
+        let failed = run_isolated(|| panic!("boom")).expect_err("panic should become error");
+        assert_eq!(failed, "internal error: boom");
+        let ok = run_isolated(|| Ok("ok".to_owned())).expect("success should pass through");
+        assert_eq!(ok, "ok");
     }
 }

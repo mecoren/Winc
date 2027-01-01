@@ -1158,6 +1158,10 @@ impl App {
     /// 关闭而删除），关闭所有标签和目录，停止后台运行的插件命令，隐藏窗口。以后从最近列表打开
     /// 该目录时，标签和未保存的内容都恢复。
     fn close_window_now(&mut self) {
+        self.toolkit_flush_prefs();
+        self.link
+            .shared
+            .request(crate::winc::Request::ToolkitPrefsChanged(self.link.key));
         self.vim_persist();
         self.remember_window();
         self.stage_closed_workspace();

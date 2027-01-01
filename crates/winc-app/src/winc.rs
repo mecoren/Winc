@@ -132,6 +132,8 @@ pub enum Request {
     NewWindowTool(winc_toolkit::ToolId),
     /// 新建一个窗口并直接打开空白文本编辑器标签。
     NewWindowEditor,
+    /// 窗口 `.0` 写入了 `tool_prefs.json`：其他窗口重新加载工具箱偏好。
+    ToolkitPrefsChanged(Option<WindowKey>),
     /// 打开或聚焦全局单例的独立「设置」窗口。
     OpenSettings(SettingsTarget),
     /// 设置窗口撤销了某个（或全部）Git 仓库的信任，同步通知所有打开的编辑窗口立即生效。
@@ -800,6 +802,15 @@ impl Winc {
                 self.sync_plugin_grants(*from);
                 false
             }
+            Request::ToolkitPrefsChanged(from) => {
+                for slot in &mut self.windows {
+                    if Some(slot.key) != *from {
+                        slot.app.toolkit_load_prefs();
+                        slot.app.request_redraw();
+                    }
+                }
+                false
+            }
             Request::RiskFeedLoaded(from) => {
                 for slot in &mut self.windows {
                     if Some(slot.key) != *from {
@@ -1133,6 +1144,7 @@ impl Winc {
                     Request::Recent(..)
                     | Request::LspProjectsExcluded(..)
                     | Request::PluginGrantsChanged(..)
+                    | Request::ToolkitPrefsChanged(..)
                     | Request::RiskFeedLoaded(..)
                     | Request::RestartCodePlugin(..)
                     | Request::ProgramsInstalled(..)
