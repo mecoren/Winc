@@ -842,11 +842,49 @@ fn security_fields_are_masked_and_aes_otp_auto_run() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("OTP 输出");
     let totp = text(&app, output);
-    assert!(totp.contains("Remaining:"));
+    assert_eq!(totp.lines().next().map(str::len), Some(6), "{totp}");
+    assert!(!totp.contains("Remaining:"), "倒计时文案应本地化");
+    assert!(totp.lines().count() >= 2, "{totp}");
     let now = Instant::now();
     app.toolkit_tick(now + Duration::from_secs(1));
     let updated = text(&app, output);
-    assert!(updated.contains("Remaining:"));
+    assert!(!updated.contains("Remaining:"));
+    assert!(updated.lines().count() >= 2);
+
+    // HOTP 空计数器按 0 计算（对齐 qraft 数字输入框语义）。
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.toolkit.simple.fields[0].set_text("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    app.toolkit.simple.fields[1].set_text("");
+    app.toolkit.simple.fields[1].set_text("x");
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(text(&app, output).contains("non-negative integer"));
+    app.toolkit.simple.fields[1].set_text("");
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let blank = text(&app, output);
+    assert_eq!(blank.lines().next(), Some("755224"), "{blank}");
+}
+
+#[test]
+fn gzip_text_mode_reports_compression_ratio() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "gzip_codec");
+    let text_input = "hello gzip ratio ".repeat(40);
+    app.run(winc_editor::Command::Insert(text_input));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    let meta = app.toolkit.simple_meta.as_deref().expect("压缩率元信息");
+    assert!(meta.contains('%'), "{meta}");
+    assert!(meta.contains('→'), "{meta}");
+    assert!(
+        !meta.contains("bytes"),
+        "文本压缩率不显示原始字节 meta：{meta}"
+    );
 }
 
 #[test]
@@ -1110,6 +1148,15 @@ fn timestamp_now_action_fills_current_millis() {
     open_generic(&mut app, "timestamp_converter");
     paint(&mut app);
     assert!(has_hit(&app, ToolkitHit::SimpleAction(0)));
+    assert!(has_hit(&app, ToolkitHit::TimestampCopyNow));
+    press(&mut app, ToolkitHit::TimestampCopyNow);
+    paint(&mut app);
+    let copied: i64 = app
+        .clipboard_text()
+        .expect("当前时间戳已复制")
+        .parse()
+        .expect("毫秒时间戳");
+    assert!(copied > 1_700_000_000_000, "copied: {copied}");
     press(&mut app, ToolkitHit::SimpleAction(0));
     paint(&mut app);
     let input = app.toolkit.generic.input.expect("时间戳输入文档");

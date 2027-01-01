@@ -816,6 +816,17 @@ fn relative_description(utc: DateTime<Utc>) -> String {
     unit(days / 365, "years")
 }
 
+/// 把 Unix 毫秒格式化为本地时间（`YYYY-MM-DD HH:MM:SS`）。
+#[must_use]
+pub fn format_local_datetime(millis: i64) -> String {
+    use chrono::{Local, TimeZone as _};
+    Local
+        .timestamp_millis_opt(millis)
+        .single()
+        .map(|time| time.format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_default()
+}
+
 /// 时间戳/日期字符串转换（与 qraft 后端一致）：自动识别 now、秒/毫秒/微秒/纳秒、
 /// 浮点、负数、ISO 8601 与常见日期字符串；按 `timezone`（local / IANA / ±HH:MM）输出。
 ///

@@ -277,6 +277,48 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
+    // 时间戳转换器：每秒刷新的当前时间横幅与复制当前毫秒按钮。
+    if tool == "timestamp_converter" {
+        let millis = crate::app::toolkit::now_millis();
+        let seconds = millis / 1000;
+        let local = winc_toolkit::generator_tools::format_local_datetime(millis);
+        let line = t!(
+            "tools-timestamp-now-line",
+            seconds = seconds,
+            millis = millis,
+            local = local.as_str()
+        );
+        let button_label = t!("tools-copy-text");
+        let button_w = (frame.measure(Font::ui(app.fonts.ui_small), button_label) + 24.0).max(56.0);
+        let button = Rect::new(
+            (max_x - button_w).max(label_x),
+            y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
+            button_w.min((max_x - label_x).max(1.0)),
+            SEGMENT_H,
+        );
+        let text_w = (button.x - label_x - 10.0).max(1.0);
+        let shown = ellipsize(frame, &line, app.fonts.ui_small, text_w);
+        let color = app.palette.text_muted;
+        ui_text_small(
+            frame,
+            app,
+            label_x,
+            Rect::new(label_x, y, text_w, SIMPLE_ROW_H),
+            &shown,
+            color,
+            area,
+        );
+        draw_simple_button(
+            app,
+            frame,
+            button,
+            button_label,
+            ToolkitHit::TimestampCopyNow,
+            area,
+        );
+        y += SIMPLE_ROW_H;
+    }
+
     // 每个分段选项一行（特定模式下隐藏无关选项，如 HTML 解码时的转义级别）。
     for (option_index, option) in spec.options.iter().enumerate() {
         if !option_visible(tool, option_index, &app.toolkit.simple.choices) {

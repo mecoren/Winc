@@ -200,6 +200,7 @@ pub(crate) fn config_rows(
         + usize::from(extras.pick.is_some())
         + visible_fields.div_ceil(FIELDS_PER_ROW)
         + usize::from(tool_id == "color_converter")
+        + usize::from(tool_id == "timestamp_converter")
         + usize::from(uses_file_tabs(tool_id))
 }
 
@@ -3026,6 +3027,28 @@ fn output_meta_text(
     )
 }
 
+/// `GZip` 文本压缩率：输入字节 → gzip 字节（Base64 解码后的真实压缩长度）。
+fn gzip_ratio_text(input: &str, output: &str) -> Option<String> {
+    if input.is_empty() {
+        return None;
+    }
+    let trimmed = output.trim().trim_end_matches('=');
+    let compressed = trimmed.len() / 4 * 3
+        + match trimmed.len() % 4 {
+            2 => 1,
+            3 => 2,
+            _ => 0,
+        };
+    let before = input.len();
+    let percent = (1.0 - compressed as f64 / before as f64) * 100.0;
+    Some(t!(
+        "tools-gzip-ratio",
+        before = format_bytes(before as u64),
+        after = format_bytes(compressed as u64),
+        pct = format!("{percent:.1}")
+    ))
+}
+
 /// 密码生成器强度文字：`很强 · 128 位`（分级与 qraft 一致）。
 /// 解析 `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` 为 RGBA；非 HEX 返回 `None`。
 fn parse_hex_rgba(text: &str) -> Option<[u8; 4]> {
@@ -3754,10 +3777,14 @@ fn run_with_hooks(
             let code = if choices[0] == 0 {
                 winc_toolkit::crypto_tools::totp_now_with(secret, 0, digits)?
             } else {
-                let counter = fields[1]
-                    .trim()
-                    .parse::<u64>()
-                    .map_err(|_| "HOTP counter must be a non-negative integer".to_owned())?;
+                let raw_counter = fields[1].trim();
+                let counter = if raw_counter.is_empty() {
+                    0
+                } else {
+                    raw_counter
+                        .parse::<u64>()
+                        .map_err(|_| "HOTP counter must be a non-negative integer".to_owned())?
+                };
                 winc_toolkit::crypto_tools::hotp_with(secret, 0, counter, digits)?
             };
             let mut out = code.clone();
@@ -3765,8 +3792,11 @@ fn run_with_hooks(
                 use std::fmt::Write as _;
                 let _ = write!(
                     out,
-                    "\nRemaining: {}s",
-                    winc_toolkit::crypto_tools::totp_remaining()
+                    "\n{}",
+                    t!(
+                        "tools-otp-remaining",
+                        seconds = winc_toolkit::crypto_tools::totp_remaining()
+                    )
                 );
             }
             if toggles[0] && !fields[2].trim().is_empty() {
@@ -3775,8 +3805,12 @@ fn run_with_hooks(
                 use std::fmt::Write as _;
                 let _ = write!(
                     out,
-                    "\n\nVerify: {}",
-                    if matched { "passed" } else { "failed" }
+                    "\n\n{}",
+                    if matched {
+                        t!("tools-otp-verify-pass")
+                    } else {
+                        t!("tools-otp-verify-fail")
+                    }
                 );
             }
             Ok(out)
@@ -4269,6 +4303,13 @@ impl App {
         self.request_redraw();
     }
 
+    /// 时间戳转换器当前时间横幅：复制当前毫秒时间戳。
+    pub(super) fn timestamp_copy_now(&mut self) {
+        self.set_clipboard(now_millis().to_string(), false);
+        self.flash(t!("tools-copied"));
+        self.request_redraw();
+    }
+
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
         let id = tool.id();
@@ -4462,6 +4503,8 @@ impl App {
                 let elapsed = started.elapsed();
                 self.toolkit.simple_meta = if id == "password_generator" {
                     password_strength_text(&fields, &toggles)
+                } else if id == "gzip_codec" && choices[0] == 0 {
+                    gzip_ratio_text(&input, &output)
                 } else {
                     Some(output_meta_text(&input, fields[0].trim(), &output, elapsed))
                 };

@@ -312,6 +312,8 @@ pub(crate) enum ToolkitHit {
     SimplePreviewPane,
     /// 颜色转换预览：点击取值行复制对应文本。
     SimplePreviewCopy(usize),
+    /// 时间戳转换器：复制当前毫秒时间戳。
+    TimestampCopyNow,
     /// 表格预览：点击第 `col` 列表头排序（升序 → 降序 → 取消）。
     SimpleTableSort(usize),
     /// JSON：保存当前输入到历史。
@@ -743,6 +745,8 @@ pub(crate) struct ToolkitState {
     pub detect_dismissed: bool,
     /// TOTP 倒计时刷新时间。
     pub otp_due: Option<Instant>,
+    /// 时间戳页面当前显示的墙钟秒（用于每秒重绘当前时间横幅）。
+    pub timestamp_second: Option<i64>,
     /// 通用纯文本工具页的当前状态。
     pub simple: SimpleToolState,
     /// 通用工具输入变化后等待自动执行的时刻（400ms 防抖）。
@@ -1293,6 +1297,7 @@ impl App {
             ToolkitHit::RegexPanelBlock => {}
             ToolkitHit::SimplePreviewPane => {}
             ToolkitHit::SimplePreviewCopy(index) => self.simple_preview_copy(index),
+            ToolkitHit::TimestampCopyNow => self.timestamp_copy_now(),
             ToolkitHit::SimpleTableSort(index) => self.simple_preview_sort(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
@@ -1865,7 +1870,7 @@ impl App {
 }
 
 /// 当前毫秒时间戳（用于历史记录）。
-fn now_millis() -> i64 {
+pub(crate) fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)

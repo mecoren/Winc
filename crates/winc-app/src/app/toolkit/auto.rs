@@ -168,6 +168,19 @@ impl App {
                 );
             }
         }
+        if self.tools_enabled()
+            && self.toolkit.active == Some(ToolId::Generic("timestamp_converter"))
+        {
+            let now_ms = now_millis();
+            let second = now_ms.div_euclid(1000);
+            if self.toolkit.timestamp_second != Some(second) {
+                self.toolkit.timestamp_second = Some(second);
+                self.request_redraw();
+            }
+            let next =
+                now + std::time::Duration::from_millis((1000 - now_ms.rem_euclid(1000)) as u64);
+            wake = Some(wake.map_or(next, |current| current.min(next)));
+        }
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);

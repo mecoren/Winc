@@ -203,7 +203,7 @@ fn gif_info(bytes: &[u8]) -> Option<String> {
             _ => break,
         }
     }
-    Some(format!(
+    let mut out = format!(
         "Format: GIF\nVersion: {}\nSize: {width}x{height}\nFrames: {frames}\nAnimated: {}\nTransparency: {transparent}\nGlobal colors: {}",
         std::str::from_utf8(&bytes[3..6]).ok()?,
         frames > 1,
@@ -212,7 +212,20 @@ fn gif_info(bytes: &[u8]) -> Option<String> {
         } else {
             "-".into()
         }
-    ))
+    );
+    let bg_index = usize::from(*bytes.get(11).unwrap_or(&0));
+    if gct_size > bg_index {
+        let base = 13 + bg_index * 3;
+        if let Some(rgb) = bytes.get(base..base + 3) {
+            use std::fmt::Write as _;
+            let _ = write!(
+                out,
+                "\nBackground: #{:02x}{:02x}{:02x}",
+                rgb[0], rgb[1], rgb[2]
+            );
+        }
+    }
+    Some(out)
 }
 
 fn bmp_info(bytes: &[u8]) -> Option<String> {
@@ -438,7 +451,12 @@ fn jpeg_info(bytes: &[u8]) -> Option<String> {
         if marker == 0xE1 && data.starts_with(b"Exif\0\0") {
             exif_fields = exif_parse(&data[6..]);
         }
-        if matches!(marker, 0xC0..=0xC3) && len >= 9 && at + 10 <= bytes.len() {
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) && len >= 9
+            && at + 10 <= bytes.len()
+        {
             height = u32::from(u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]));
             width = u32::from(u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]));
             components = bytes[at + 9];
@@ -1385,10 +1403,25 @@ mod tests {
     fn image_metadata_parses_gif_bmp_and_png_headers() {
         let dir = test_dir("image");
         let gif = dir.join("a.gif");
-        std::fs::write(&gif, b"GIF89a\x20\x00\x10\x00").expect("write");
+        let gif_bytes = b"GIF89a\x20\x00\x10\x00\x80\x00\x00\xff\x00\x00\x00\x00\x00\x3b";
+        std::fs::write(&gif, gif_bytes).expect("write");
         let report = image_metadata(gif.to_str().expect("path")).expect("gif");
         assert!(report.contains("Format: GIF"));
         assert!(report.contains("Size: 32x16"));
+        assert!(report.contains("Background: #ff0000"), "{report}");
+
+        // JPEG SOF5（0xC5）也携带帧尺寸，与 qraft 的 SOF 集合一致。
+        let jpeg = dir.join("a.jpg");
+        std::fs::write(
+            &jpeg,
+            [
+                0xFF, 0xD8, 0xFF, 0xC5, 0x00, 0x09, 0x00, 0x00, 0x10, 0x00, 0x20, 0x03, 0x00,
+            ],
+        )
+        .expect("write");
+        let report = image_metadata(jpeg.to_str().expect("path")).expect("jpeg");
+        assert!(report.contains("Size: 32x16"), "{report}");
+        assert!(report.contains("Components: 3"), "{report}");
 
         let bmp = dir.join("a.bmp");
         let mut bytes = vec![0_u8; 30];
