@@ -43,6 +43,23 @@ fn number_formats_follow_the_format_code() {
 }
 
 #[test]
+fn sheet_from_rows_preserves_cells_and_drops_trailing_empty_cells() {
+    let sheet = crate::table::Sheet::from_rows(
+        "Data",
+        &[
+            vec!["name".into(), "qty".into(), String::new()],
+            vec!["alpha".into(), "2".into(), String::new()],
+            vec![String::new(), String::new()],
+        ],
+    );
+    assert_eq!(sheet.name, "Data");
+    assert_eq!(sheet.row_count(), 2);
+    assert_eq!(sheet.row(0).collect::<Vec<_>>(), ["name", "qty"]);
+    assert_eq!(sheet.row(1).collect::<Vec<_>>(), ["alpha", "2"]);
+    assert_eq!(sheet.columns, 2);
+}
+
+#[test]
 fn delimited_text_handles_quotes_and_delimiters() {
     let sheet = read_delimited(
         "\u{feff}名称,备注\r\n\"a,b\",\"第一行\n第二行\"\n\"说\"\"好\"\"\",\n\n",

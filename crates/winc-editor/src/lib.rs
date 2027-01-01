@@ -553,6 +553,18 @@ impl Editor {
         index
     }
 
+    /// 把文档标识为 `id` 的输出标签改为可编辑（保留标题与输出身份）。
+    ///
+    /// 供需要在输出文本上继续编辑再写回源文件的工具（如 Office 文本/表格）使用。
+    /// 不是输出标签时不做事，返回是否修改成功。
+    pub fn make_output_editable(&mut self, id: DocumentId) -> bool {
+        let Some(index) = self.output_index(id) else {
+            return false;
+        };
+        self.documents[index].readonly = false;
+        true
+    }
+
     /// 更新文档标识为 `id` 的输出标签，不切换标签：标题改为 `title`，`more` 有值时接在末尾
     /// （光标和滚动位置不动），否则把内容换成 `text`。没有这个输出标签时不做事，返回是否有。
     pub fn refresh_output_at(

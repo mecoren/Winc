@@ -1714,6 +1714,10 @@ impl App {
         let output_id = self
             .editor
             .show_output_at(None, output_title, &docs.saved_output);
+        // Office 输出是可编辑的文本/TSV，编辑后再由保存/导出动作写回 docx/xlsx。
+        if tool == ToolId::Generic("office_editor") {
+            self.editor.make_output_editable(output_id);
+        }
         if let Some(right) = right {
             // 先切回原窗格，右侧新窗格才会进入 `others`，移除重复打开在右侧的输入文档。
             self.editor.focus_pane(front);

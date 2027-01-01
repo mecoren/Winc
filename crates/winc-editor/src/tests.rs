@@ -86,6 +86,19 @@ fn new_untitled_inserts_to_the_right_of_active_tab() {
     assert_eq!(order(&editor), [a, inserted, after_pinned, b, c, tail]);
 }
 
+/// 输出标签默认只读，显式开启后可编辑且仍保持输出身份。
+#[test]
+fn output_can_be_made_editable_while_keeping_its_identity() {
+    let mut editor = Editor::default();
+    let output = editor.show_output_at(None, "Office 输出", "a\tb\n1\t2");
+    assert!(editor.document(output).unwrap().readonly);
+    assert!(editor.make_output_editable(output));
+    let doc = editor.document(output).unwrap();
+    assert!(!doc.readonly);
+    assert!(doc.readonly_reason().is_none());
+    assert!(editor.refresh_output_at(output, "Office 输出", None, "updated"));
+}
+
 /// 输出标签通过独立的文档标识更新，同名页面的修改不能被替换。
 #[test]
 fn output_refresh_preserves_a_dirty_page_with_the_same_title() {

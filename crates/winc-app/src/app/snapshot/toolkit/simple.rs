@@ -2157,6 +2157,102 @@ fn office_editor_exports_xlsx_and_docx() {
 }
 
 #[test]
+fn office_editor_output_is_editable_and_writes_back_changes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let table = winc_preview::table::Table {
+        sheets: vec![winc_preview::table::Sheet::from_rows(
+            "Data",
+            &[
+                vec!["name".into(), "qty".into()],
+                vec!["alpha".into(), "2".into()],
+            ],
+        )],
+    };
+    let xlsx = dir.path().join("book.xlsx");
+    std::fs::write(
+        &xlsx,
+        winc_preview::table::write_xlsx(&table).expect("xlsx"),
+    )
+    .expect("write xlsx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&xlsx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(
+        !app.editor.document(output).expect("输出文档").readonly,
+        "Office 输出应可编辑"
+    );
+    assert!(text(&app, output).contains("alpha"));
+    focus_tool_doc(&mut app, output);
+    app.set_focus(Focus::Editor);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert(
+        "## Data\nname\tqty\nalpha\t9\nbeta\t3\n".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let report = text(&app, output);
+    assert!(report.contains("Saved:"), "{report}");
+    let exported = winc_preview::table::load_workbook(&dir.path().join("book-export.xlsx"))
+        .expect("reload exported xlsx");
+    assert_eq!(exported.sheets[0].name, "Data");
+    let rows: Vec<String> = exported.sheets[0].row(1).map(str::to_owned).collect();
+    assert_eq!(rows, vec!["alpha".to_owned(), "9".to_owned()]);
+    let rows: Vec<String> = exported.sheets[0].row(2).map(str::to_owned).collect();
+    assert_eq!(rows, vec!["beta".to_owned(), "3".to_owned()]);
+
+    // 保存回原文件：同样以可编辑输出为准，而不是无改动地复制原工作簿。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&xlsx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    focus_tool_doc(&mut app, output);
+    app.set_focus(Focus::Editor);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert(
+        "## Data\nname\tqty\nalpha\t7\nbeta\t3\n".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Saved in place"));
+    let reloaded = winc_preview::table::load_workbook(&xlsx).expect("reload xlsx");
+    let rows: Vec<String> = reloaded.sheets[0].row(1).map(str::to_owned).collect();
+    assert_eq!(rows, vec!["alpha".to_owned(), "7".to_owned()]);
+
+    // docx：编辑 Markdown 输出后保存回原文件，正文段落随输出更新。
+    let docx = dir.path().join("note.docx");
+    std::fs::write(
+        &docx,
+        winc_preview::docx::write_docx_from_markdown("# Title\n\nBody").expect("docx"),
+    )
+    .expect("write docx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&docx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(text(&app, output).contains("Body"));
+    focus_tool_doc(&mut app, output);
+    app.set_focus(Focus::Editor);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert("# Title\n\nChanged body".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Saved in place"));
+    let converted = winc_preview::docx::load(&docx).expect("reload docx");
+    assert!(
+        converted.markdown.contains("Changed body"),
+        "{}",
+        converted.markdown
+    );
+}
+
+#[test]
 fn generic_long_task_shows_cancel_action_and_sets_flag() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};

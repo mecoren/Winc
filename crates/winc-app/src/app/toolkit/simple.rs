@@ -3938,6 +3938,45 @@ fn pdf_view(path: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// 把 Office 输出文本还原为工作簿：每个 `## 工作表名` 起一张表，其余行按 Tab 分列。
+///
+/// 这是 [`office_view`] 写出 xlsx 时的逆操作，供编辑输出后导出或回写原文件。
+fn office_table_from_text(text: &str) -> Result<winc_preview::table::Table, String> {
+    use winc_preview::table::{Sheet, Table};
+
+    let mut sheets = Vec::new();
+    let mut name: Option<String> = None;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let flush =
+        |name: &mut Option<String>, rows: &mut Vec<Vec<String>>, sheets: &mut Vec<Sheet>| {
+            let Some(sheet_name) = name.take() else {
+                rows.clear();
+                return;
+            };
+            sheets.push(Sheet::from_rows(sheet_name, rows));
+            rows.clear();
+        };
+    for line in text.lines() {
+        if let Some(title) = line.strip_prefix("## ") {
+            flush(&mut name, &mut rows, &mut sheets);
+            name = Some(title.trim().to_owned());
+        } else {
+            if name.is_none() {
+                name = Some("Sheet1".to_owned());
+            }
+            rows.push(line.split('\t').map(str::to_owned).collect());
+        }
+    }
+    flush(&mut name, &mut rows, &mut sheets);
+    if sheets.is_empty() {
+        if text.trim().is_empty() {
+            return Err("no workbook data in output".into());
+        }
+        sheets.push(Sheet::from_rows("Sheet1", &[vec![text.to_owned()]]));
+    }
+    Ok(Table { sheets })
+}
+
 fn office_view(path: &str) -> Result<String, String> {
     let path = std::path::Path::new(path.trim());
     let ext = path
@@ -4888,7 +4927,7 @@ impl App {
         self.pdf_finish_action(tool, result);
     }
 
-    /// Office 原位写回：xlsx 重建工作簿覆盖源文件，docx 由当前文本输出重建文档覆盖源文件。
+    /// Office 原位写回：xlsx 由可编辑输出重建工作簿，docx 由可编辑文本输出重建文档。
     #[allow(
         clippy::disallowed_methods,
         reason = "只访问本机：Office 文件来自用户输入的本机路径"
@@ -4916,9 +4955,10 @@ impl App {
                 .to_ascii_lowercase();
             let bytes = match ext.as_str() {
                 "xlsx" | "xlsm" => {
-                    // 保留原工作簿包（样式、列宽、合并单元格等），校验可读后写回。
-                    let _ = winc_preview::table::load_workbook(path)?;
-                    std::fs::read(path).map_err(|error| format!("read xlsx: {error}"))?
+                    // 由当前可编辑输出重建工作簿，保留用户对单元格/工作表名的修改。
+                    let table = office_table_from_text(&text)?;
+                    winc_preview::table::write_xlsx(&table)
+                        .ok_or_else(|| "failed to encode xlsx".to_owned())?
                 }
                 "docx" | "docm" | "dotx" => {
                     if text.trim().is_empty() {
@@ -5221,12 +5261,17 @@ impl App {
         };
         let source = self.toolkit.simple.fields[0].text().trim().to_owned();
         let output = self.toolkit.simple.fields[1].text().trim().to_owned();
+        let text = self
+            .toolkit
+            .generic
+            .output
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
         let result: Result<String, String> = (|| {
             if source.is_empty() {
                 return Err("choose an Office file first".into());
             }
-            let path = std::path::Path::new(&source);
-            let table = winc_preview::table::load_workbook(path)?;
+            let table = office_table_from_text(&text)?;
             let bytes = winc_preview::table::write_xlsx(&table)
                 .ok_or_else(|| "failed to encode xlsx".to_owned())?;
             let dest = pdf_output_path(&source, &output, "-export.xlsx");

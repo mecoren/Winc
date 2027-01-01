@@ -661,6 +661,9 @@ impl App {
         {
             self.editor.documents[index].choose_language(language);
         }
+        if tool == ToolId::Generic("office_editor") {
+            self.editor.make_output_editable(id);
+        }
         if tool == ToolId::JsonFormatter {
             self.toolkit.tree = None;
             self.toolkit.tree_scroll = 0.0;

@@ -206,6 +206,19 @@ impl Rows {
 }
 
 impl Sheet {
+    /// 由行列文本创建一张工作表，去掉末尾的空行与行末空单元格。
+    #[must_use]
+    pub fn from_rows(name: impl Into<String>, rows: &[Vec<String>]) -> Self {
+        let mut out = Rows::default();
+        for row in rows {
+            for cell in row {
+                out.push(cell);
+            }
+            out.end_row();
+        }
+        out.finish(name.into(), false)
+    }
+
     /// 是否带有独立列头（SQLite 数据表等）；为真时第 0 行即为数据行。
     pub fn has_headers(&self) -> bool {
         !self.headers.is_empty()
