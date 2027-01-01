@@ -159,6 +159,9 @@ impl App {
                 }
             },
             Some(ToolId::Generic("gzip_codec")) => self.gzip_open_file(path),
+            Some(ToolId::Generic(id)) if super::simple::uses_file_tabs(id) => {
+                self.simple_file_tab_open(id, path);
+            }
             Some(ToolId::Generic(id)) => {
                 let Some(pick) = super::simple::extras(id).pick else {
                     return;

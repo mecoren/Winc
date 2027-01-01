@@ -2623,3 +2623,90 @@ fn xml_xsd_tester_three_panes_auto_validate() {
     );
     assert!(text(&app, xsd).contains("xs:schema"));
 }
+
+#[test]
+fn pdf_editor_multi_tab_workspace_switches_reuses_and_closes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let first = dir.path().join("first.pdf");
+    let second = dir.path().join("second.pdf");
+    let pdf = super::pdf_preview::minimal_pdf();
+    std::fs::write(&first, &pdf).expect("写 first.pdf");
+    std::fs::write(&second, &pdf).expect("写 second.pdf");
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimplePick));
+    app.toolkit_file_opened(&first);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleTab(0)));
+    assert!(has_hit(&app, ToolkitHit::SimpleTabClose(0)));
+    assert_eq!(app.toolkit.simple.fields[0].text(), first.to_string_lossy());
+    let output = app.toolkit.generic.output.expect("PDF 输出");
+    assert!(text(&app, output).contains("Pages: 1"));
+
+    // 打开第二个文档：新建标签并激活，保留各自字段。
+    app.toolkit_file_opened(&second);
+    paint(&mut app);
+    let tabs = app
+        .toolkit
+        .simple_file_tabs
+        .get("pdf_editor")
+        .expect("标签状态");
+    assert_eq!(tabs.tabs.len(), 2);
+    assert_eq!(tabs.active, 1);
+    assert_eq!(
+        app.toolkit.simple.fields[0].text(),
+        second.to_string_lossy()
+    );
+    app.toolkit.simple.fields[2].set_text("2");
+    paint(&mut app);
+
+    // 切回第一个标签：字段恢复为该标签自己的值。
+    press(&mut app, ToolkitHit::SimpleTab(0));
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.fields[0].text(), first.to_string_lossy());
+    assert_eq!(app.toolkit.simple.fields[2].text(), "1");
+    press(&mut app, ToolkitHit::SimpleTab(1));
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit.simple.fields[0].text(),
+        second.to_string_lossy()
+    );
+    assert_eq!(app.toolkit.simple.fields[2].text(), "2");
+
+    // 再次打开同一路径复用标签并刷新激活，不重复新增。
+    app.toolkit_file_opened(&first);
+    paint(&mut app);
+    let tabs = app
+        .toolkit
+        .simple_file_tabs
+        .get("pdf_editor")
+        .expect("标签状态");
+    assert_eq!(tabs.tabs.len(), 2, "同路径应复用标签");
+    assert_eq!(tabs.active, 0);
+
+    // 关闭当前标签后自动激活相邻标签；全部关闭回到空状态。
+    press(&mut app, ToolkitHit::SimpleTabClose(0));
+    paint(&mut app);
+    let tabs = app
+        .toolkit
+        .simple_file_tabs
+        .get("pdf_editor")
+        .expect("标签状态");
+    assert_eq!(tabs.tabs.len(), 1);
+    assert_eq!(
+        app.toolkit.simple.fields[0].text(),
+        second.to_string_lossy()
+    );
+    press(&mut app, ToolkitHit::SimpleTabClose(0));
+    paint(&mut app);
+    let tabs = app
+        .toolkit
+        .simple_file_tabs
+        .get("pdf_editor")
+        .expect("标签状态");
+    assert!(tabs.tabs.is_empty());
+    assert_eq!(app.toolkit.simple.fields[0].text(), "");
+    assert_eq!(text(&app, app.toolkit.generic.output.expect("空输出")), "");
+}

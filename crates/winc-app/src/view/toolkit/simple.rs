@@ -4,7 +4,7 @@ use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
-    actions, config_h, extras, field_visible, option_visible, spec, toggle_visible,
+    actions, config_h, extras, field_visible, option_visible, spec, toggle_visible, uses_file_tabs,
 };
 use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H};
 use winc_i18n::Locale;
@@ -156,6 +156,101 @@ fn three_pane_headers(app: &App, strip: Rect) -> [Rect; 3] {
     std::array::from_fn(|index| Rect::new(strip.x + index as f32 * width, strip.y, width, strip.h))
 }
 
+/// 绘制 PDF / Office 工具的多文档标签栏；没有打开文档时显示空态提示。
+fn draw_simple_file_tabs(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    tool: &str,
+    x: f32,
+    max_x: f32,
+    y: f32,
+    area: Rect,
+) {
+    let Some(state) = app.toolkit.simple_file_tabs.get(tool).cloned() else {
+        let empty = t!("tools-file-tabs-empty");
+        let row = Rect::new(x, y, (max_x - x).max(1.0), SIMPLE_ROW_H);
+        ui_text_small(frame, app, x, row, empty, app.palette.text_dim, area);
+        return;
+    };
+    if state.tabs.is_empty() {
+        let empty = t!("tools-file-tabs-empty");
+        let row = Rect::new(x, y, (max_x - x).max(1.0), SIMPLE_ROW_H);
+        ui_text_small(frame, app, x, row, empty, app.palette.text_dim, area);
+        return;
+    }
+    let height = 24.0;
+    let top = y + (SIMPLE_ROW_H - height) / 2.0;
+    let mut cx = x;
+    for (index, tab) in state.tabs.iter().enumerate() {
+        if cx + 72.0 > max_x {
+            break;
+        }
+        let name = std::path::Path::new(&tab.path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(tab.path.as_str());
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), name);
+        let width = (text_w + 42.0).clamp(88.0, 190.0).min(max_x - cx);
+        let rect = Rect::new(cx, top, width, height);
+        let active = state.active == index;
+        let tab_hit = ToolkitHit::SimpleTab(index);
+        let close_hit = ToolkitHit::SimpleTabClose(index);
+        let hovered = app.pointer.hover == Hover::Toolkit(tab_hit);
+        let close_hovered = app.pointer.hover == Hover::Toolkit(close_hit);
+        let p = &*app.palette;
+        let fill = if active {
+            p.selected
+        } else if hovered {
+            p.hover
+        } else {
+            p.sidebar_bg
+        };
+        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+        let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+        frame.stroke(
+            &border,
+            1.0,
+            if active || hovered {
+                p.accent
+            } else {
+                p.border
+            },
+            area,
+        );
+        let close = Rect::new(rect.right() - 22.0, rect.y + 3.0, 18.0, 18.0);
+        let label = ellipsize(
+            frame,
+            name,
+            app.fonts.ui_small,
+            (close.x - rect.x - 14.0).max(1.0),
+        );
+        ui_text_small(
+            frame,
+            app,
+            rect.x + 8.0,
+            rect,
+            &label,
+            if active || hovered {
+                p.text
+            } else {
+                p.text_muted
+            },
+            area,
+        );
+        icons::close(
+            frame,
+            center(close),
+            4.5,
+            if close_hovered { p.text } else { p.text_muted },
+            area,
+        );
+        let tab_rect = Rect::new(rect.x, rect.y, (close.x - rect.x).max(0.0), rect.h);
+        app.hits.toolkit.push((tab_rect, tab_hit));
+        app.hits.toolkit.push((close, close_hit));
+        cx += width + 4.0;
+    }
+}
+
 /// 绘制通用工具的配置面板。
 fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: f32) {
     let l = app.layout;
@@ -177,6 +272,10 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         return;
     };
     let extras = extras(tool);
+    if uses_file_tabs(tool) {
+        draw_simple_file_tabs(app, frame, tool, label_x, max_x, y, area);
+        y += SIMPLE_ROW_H;
+    }
 
     // 每个分段选项一行（特定模式下隐藏无关选项，如 HTML 解码时的转义级别）。
     for (option_index, option) in spec.options.iter().enumerate() {

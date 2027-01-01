@@ -292,3 +292,4 @@ tools-color-pick = Pick color
 tools-xsd-xml = XML
 tools-xsd-schema = XSD Schema
 tools-xsd-result = Validation result
+tools-file-tabs-empty = Open a PDF / Office file to start

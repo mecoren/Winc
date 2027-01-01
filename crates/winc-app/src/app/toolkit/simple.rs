@@ -199,6 +199,7 @@ pub(crate) fn config_rows(
         + usize::from(extras.pick.is_some())
         + visible_fields.div_ceil(FIELDS_PER_ROW)
         + usize::from(tool_id == "color_converter")
+        + usize::from(uses_file_tabs(tool_id))
 }
 
 /// 返回工具的按钮动作列表；没有时返回空切片。
@@ -806,6 +807,36 @@ impl SimpleToolState {
             self.toggles[index] = toggle.default;
         }
     }
+}
+
+/// 文件类工具（PDF / Office）是否使用多文档标签。
+pub(crate) fn uses_file_tabs(tool_id: &str) -> bool {
+    matches!(tool_id, "pdf_editor" | "office_editor")
+}
+
+/// 文件类工具的一个标签页：路径、该文档的配置字段与最近一次输出。
+#[derive(Debug, Clone)]
+pub(crate) struct SimpleFileTab {
+    /// 文件的规范显示路径。
+    pub path: String,
+    /// 打开该文档时的配置字段快照。
+    pub fields: [TextField; MAX_FIELDS],
+    /// 该文档最近一次输出文本。
+    pub output: String,
+}
+
+/// 文件类工具的多文档工作区。
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SimpleFileTabs {
+    /// 打开的文档，按打开顺序排列。
+    pub tabs: Vec<SimpleFileTab>,
+    /// 当前激活标签的下标。
+    pub active: usize,
+}
+
+/// 文件路径比较：分隔符与大小写不敏感（Windows 同一文件可能两种写法）。
+fn same_file_path(left: &str, right: &str) -> bool {
+    left.replace('/', "\\").to_lowercase() == right.replace('/', "\\").to_lowercase()
 }
 
 /// 返回工具的配置；未接入通用页或不需要选项时返回 `None`。
@@ -4964,6 +4995,142 @@ impl App {
             }
         }
         self.simple_refresh_preview();
+        self.request_redraw();
+    }
+
+    /// 打开文件类工具（PDF / Office）的文档标签：同路径复用并激活，否则新建标签。
+    pub(super) fn simple_file_tab_open(&mut self, tool: &'static str, path: &std::path::Path) {
+        self.simple_file_tab_sync(tool);
+        let path_text = path.to_string_lossy().into_owned();
+        let mut state = SimpleToolState::default();
+        state.reset(tool);
+        state.fields[0].set_text(&path_text);
+        let entry = self.toolkit.simple_file_tabs.entry(tool).or_default();
+        let index = if let Some(index) = entry
+            .tabs
+            .iter()
+            .position(|tab| same_file_path(&tab.path, &path_text))
+        {
+            entry.tabs[index].path = path_text;
+            index
+        } else {
+            entry.tabs.push(SimpleFileTab {
+                path: path_text,
+                fields: state.fields,
+                output: String::new(),
+            });
+            entry.tabs.len() - 1
+        };
+        entry.active = index;
+        self.simple_file_tab_apply(tool);
+        // 重新打开同一文件时刷新内容，与 qraft 的同路径复用即刷新一致。
+        self.simple_run_impl(false);
+        self.request_redraw();
+    }
+
+    /// 把当前字段与输出写回当前活动标签，供切换或关闭前保存。
+    fn simple_file_tab_sync(&mut self, tool: &'static str) {
+        let fields = self.toolkit.simple.fields.clone();
+        let output = self
+            .toolkit
+            .generic
+            .output
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
+        if let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(tool)
+            && let Some(tab) = tabs.tabs.get_mut(tabs.active)
+        {
+            tab.fields = fields;
+            tab.output = output;
+        }
+    }
+
+    /// 把活动标签的字段与输出加载回工具状态。
+    fn simple_file_tab_apply(&mut self, tool: &'static str) {
+        let Some(tab) = self
+            .toolkit
+            .simple_file_tabs
+            .get(tool)
+            .and_then(|tabs| tabs.tabs.get(tabs.active))
+            .cloned()
+        else {
+            return;
+        };
+        self.toolkit.simple.fields = tab.fields;
+        self.toolkit.simple_seen_revision = None;
+        self.toolkit.simple_auto_due = None;
+        self.toolkit.message = None;
+        if tab.output.is_empty() {
+            self.simple_run_impl(false);
+        } else {
+            self.toolkit_write_output(ToolId::Generic(tool), t!("tools-output"), &tab.output, None);
+        }
+    }
+
+    /// 切换文件类工具的文档标签。
+    pub(super) fn simple_file_tab_switch(&mut self, index: usize) {
+        let Some(ToolId::Generic(id)) = self.toolkit.active else {
+            return;
+        };
+        if !uses_file_tabs(id) {
+            return;
+        }
+        let Some(tabs) = self.toolkit.simple_file_tabs.get(id) else {
+            return;
+        };
+        if index >= tabs.tabs.len() || index == tabs.active {
+            return;
+        }
+        self.simple_file_tab_sync(id);
+        if let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) {
+            tabs.active = index;
+        }
+        self.simple_file_tab_apply(id);
+        self.request_redraw();
+    }
+
+    /// 关闭文件类工具的一个文档标签；全部关闭后回到空状态。
+    pub(super) fn simple_file_tab_close(&mut self, index: usize) {
+        let Some(ToolId::Generic(id)) = self.toolkit.active else {
+            return;
+        };
+        if !uses_file_tabs(id) {
+            return;
+        }
+        self.simple_file_tab_sync(id);
+        let remaining = {
+            let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) else {
+                return;
+            };
+            if index >= tabs.tabs.len() {
+                return;
+            }
+            let old_active = tabs.active;
+            tabs.tabs.remove(index);
+            let len = tabs.tabs.len();
+            if len == 0 {
+                tabs.active = 0;
+            } else if index < old_active {
+                tabs.active = old_active - 1;
+            } else if index == old_active {
+                tabs.active = index.min(len - 1);
+            } else {
+                tabs.active = old_active;
+            }
+            len
+        };
+        if remaining == 0 {
+            self.toolkit.simple = SimpleToolState::default();
+            self.toolkit.simple.reset(id);
+            self.toolkit.simple_seen_revision = None;
+            self.toolkit.simple_auto_due = None;
+            self.toolkit.simple_preview = None;
+            self.toolkit.simple_meta = None;
+            self.toolkit.message = None;
+            self.toolkit_write_output(ToolId::Generic(id), t!("tools-output"), "", None);
+        } else {
+            self.simple_file_tab_apply(id);
+        }
         self.request_redraw();
     }
 

@@ -279,6 +279,10 @@ pub(crate) enum ToolkitHit {
     SimplePick,
     /// 颜色转换工具：打开取色器。
     SimpleColorPicker,
+    /// 文件类工具标签栏：切换到对应标签。
+    SimpleTab(usize),
+    /// 文件类工具标签栏：关闭对应标签。
+    SimpleTabClose(usize),
     /// 通用工具页：导出输出文件。
     SimpleSave,
     /// 通用工具页：取消正在运行的后台长任务。
@@ -640,6 +644,8 @@ pub(crate) struct ToolkitState {
     pub regex_highlight_marks: Vec<Selection>,
     /// 颜色转换工具取色器按钮的矩形（绘制时更新，作为取色器浮窗锚点）。
     pub simple_color_picker_anchor: Option<Rect>,
+    /// 文件类工具（PDF / Office）的多文档标签。
+    pub simple_file_tabs: HashMap<&'static str, simple::SimpleFileTabs>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
     /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
@@ -1262,6 +1268,8 @@ impl App {
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
             ToolkitHit::SimplePick => self.simple_pick_file(),
             ToolkitHit::SimpleColorPicker => self.simple_open_color_picker(),
+            ToolkitHit::SimpleTab(index) => self.simple_file_tab_switch(index),
+            ToolkitHit::SimpleTabClose(index) => self.simple_file_tab_close(index),
             ToolkitHit::SimpleSave => self.simple_save_file(),
             ToolkitHit::SimpleCancel => self.simple_cancel_task(),
             ToolkitHit::Base64MediaOpen => self.toolkit_base64_open_media(),
