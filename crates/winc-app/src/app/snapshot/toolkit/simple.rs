@@ -2538,3 +2538,44 @@ fn regex_tester_flags_and_inline_match_highlights() {
     let output = app.toolkit.generic.output.expect("输出文档");
     assert!(text(&app, output).contains("Matches: 1"));
 }
+
+#[test]
+fn color_converter_picker_writes_hex_and_auto_converts() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "color_converter");
+    let input = app.toolkit.generic.input.expect("颜色输入文档");
+    app.run(winc_editor::Command::Insert("#ff5733".into()));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleColorPicker));
+    press(&mut app, ToolkitHit::SimpleColorPicker);
+    paint(&mut app);
+    let picker = app.overlays.color_picker.as_ref().expect("应打开取色器");
+    let parts = picker.parts(app.layout.window.w, app.layout.window.h);
+    let point = (
+        parts.sv_box.x + parts.sv_box.w * 0.2,
+        parts.sv_box.y + parts.sv_box.h * 0.2,
+    );
+    assert!(app.press_color_picker(point.0, point.1));
+    app.release_color_picker();
+    paint(&mut app);
+    assert!(app.overlays.color_picker.is_some(), "取色器应保持打开");
+    let hex = text(&app, input);
+    assert!(
+        hex.starts_with('#') && (hex.len() == 7 || hex.len() == 9),
+        "取色后输入应为 HEX：{hex:?}"
+    );
+    let now = std::time::Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + std::time::Duration::from_millis(450));
+    paint(&mut app);
+    assert!(
+        matches!(
+            app.toolkit.simple_preview,
+            Some(crate::app::toolkit::SimplePreview::Color { .. })
+        ),
+        "取色后应自动转换并显示颜色预览"
+    );
+    app.close_color_picker(false);
+    paint(&mut app);
+    assert!(app.overlays.color_picker.is_none());
+}

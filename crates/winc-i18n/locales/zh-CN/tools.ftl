@@ -288,3 +288,4 @@ tools-list-a = 列表 A
 tools-list-b = 列表 B
 tools-list-result = 结果 · { $mode }
 tools-list-result-title = 结果
+tools-color-pick = 取色器

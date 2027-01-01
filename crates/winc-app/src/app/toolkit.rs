@@ -277,6 +277,8 @@ pub(crate) enum ToolkitHit {
     SimpleToggle(usize),
     /// 通用工具页：选择输入文件 / 文件夹。
     SimplePick,
+    /// 颜色转换工具：打开取色器。
+    SimpleColorPicker,
     /// 通用工具页：导出输出文件。
     SimpleSave,
     /// 通用工具页：取消正在运行的后台长任务。
@@ -636,6 +638,8 @@ pub(crate) struct ToolkitState {
     pub regex_highlight_key: Option<(DocumentId, u64, String, String)>,
     /// 输入区当前匹配区间（字符偏移），供编辑器绘制高亮。
     pub regex_highlight_marks: Vec<Selection>,
+    /// 颜色转换工具取色器按钮的矩形（绘制时更新，作为取色器浮窗锚点）。
+    pub simple_color_picker_anchor: Option<Rect>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
     /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
@@ -1257,6 +1261,7 @@ impl App {
             ToolkitHit::SimpleField(index) => self.set_focus(Focus::ToolkitOption(index)),
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
             ToolkitHit::SimplePick => self.simple_pick_file(),
+            ToolkitHit::SimpleColorPicker => self.simple_open_color_picker(),
             ToolkitHit::SimpleSave => self.simple_save_file(),
             ToolkitHit::SimpleCancel => self.simple_cancel_task(),
             ToolkitHit::Base64MediaOpen => self.toolkit_base64_open_media(),

@@ -261,6 +261,18 @@ impl App {
         self.show_picker(doc, anchor, 0..0, rgba, ColorFormat::Hex, Some(target));
     }
 
+    /// 打开工具箱颜色转换器的取色器：选色结果按 `#rrggbb` 写回输入文档的 `range`。
+    pub(in crate::app) fn open_toolkit_color_picker(
+        &mut self,
+        doc: DocumentId,
+        range: Range<usize>,
+        rgba: [u8; 4],
+        anchor: Rect,
+    ) {
+        self.close_color_picker(false);
+        self.show_picker(doc, anchor, range, rgba, ColorFormat::Hex, None);
+    }
+
     fn show_picker(
         &mut self,
         doc: DocumentId,

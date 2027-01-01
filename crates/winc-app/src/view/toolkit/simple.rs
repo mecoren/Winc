@@ -191,6 +191,21 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
+    // 颜色转换器的取色器按钮单独一行。
+    if tool == "color_converter" {
+        let label = t!("tools-color-pick");
+        let button_w = (frame.measure(Font::ui(app.fonts.ui_small), label) + 24.0).max(72.0);
+        let rect = Rect::new(
+            label_x,
+            y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0,
+            button_w,
+            SEGMENT_H,
+        );
+        draw_simple_button(app, frame, rect, label, ToolkitHit::SimpleColorPicker, area);
+        app.toolkit.simple_color_picker_anchor = Some(rect);
+        y += SIMPLE_ROW_H;
+    }
+
     // 按钮动作按每行固定列数排列（按当前模式过滤隐藏动作，命中下标保持原顺序）。
     let visible_actions: Vec<(usize, _)> = actions(tool)
         .iter()

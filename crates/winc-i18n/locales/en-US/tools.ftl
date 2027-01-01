@@ -288,3 +288,4 @@ tools-list-a = List A
 tools-list-b = List B
 tools-list-result = Result · { $mode }
 tools-list-result-title = Result
+tools-color-pick = Pick color

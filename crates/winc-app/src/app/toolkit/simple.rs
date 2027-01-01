@@ -198,6 +198,7 @@ pub(crate) fn config_rows(
         + visible_toggles.div_ceil(TOGGLES_PER_ROW)
         + usize::from(extras.pick.is_some())
         + visible_fields.div_ceil(FIELDS_PER_ROW)
+        + usize::from(tool_id == "color_converter")
 }
 
 /// 返回工具的按钮动作列表；没有时返回空切片。
@@ -2993,6 +2994,28 @@ fn output_meta_text(
 }
 
 /// 密码生成器强度文字：`很强 · 128 位`（分级与 qraft 一致）。
+/// 解析 `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` 为 RGBA；非 HEX 返回 `None`。
+fn parse_hex_rgba(text: &str) -> Option<[u8; 4]> {
+    let hex = text.trim().strip_prefix('#').unwrap_or(text.trim());
+    let digits: Vec<u8> = hex
+        .chars()
+        .map(|ch| ch.to_digit(16).map(|value| value as u8))
+        .collect::<Option<Vec<u8>>>()?;
+    let pair = |high: u8, low: u8| (high << 4) | low;
+    match digits.as_slice() {
+        [r, g, b] => Some([pair(*r, *r), pair(*g, *g), pair(*b, *b), 255]),
+        [r, g, b, a] => Some([pair(*r, *r), pair(*g, *g), pair(*b, *b), pair(*a, *a)]),
+        [r1, r2, g1, g2, b1, b2] => Some([pair(*r1, *r2), pair(*g1, *g2), pair(*b1, *b2), 255]),
+        [r1, r2, g1, g2, b1, b2, a1, a2] => Some([
+            pair(*r1, *r2),
+            pair(*g1, *g2),
+            pair(*b1, *b2),
+            pair(*a1, *a2),
+        ]),
+        _ => None,
+    }
+}
+
 fn password_strength_text(
     fields: &[String; MAX_FIELDS],
     toggles: &[bool; MAX_TOGGLES],
@@ -4938,6 +4961,31 @@ impl App {
             }
         }
         self.simple_refresh_preview();
+        self.request_redraw();
+    }
+
+    /// 打开颜色转换器的取色器浮窗；当前颜色若为 HEX 则作为初始色，否则从黑色开始。
+    pub(super) fn simple_open_color_picker(&mut self) {
+        let Some(input) = self.toolkit.generic.input else {
+            return;
+        };
+        let Some(text) = self.doc_text(input) else {
+            return;
+        };
+        if let Some(index) = self
+            .editor
+            .index_of(input)
+            .filter(|index| *index < self.editor.tab_count())
+        {
+            self.editor.active = Some(index);
+        }
+        let rgba = parse_hex_rgba(text.trim()).unwrap_or([0, 0, 0, 255]);
+        let len = text.chars().count();
+        let anchor = self
+            .toolkit
+            .simple_color_picker_anchor
+            .unwrap_or_else(|| Rect::new(0.0, 0.0, 1.0, 1.0));
+        self.open_toolkit_color_picker(input, 0..len, rgba, anchor);
         self.request_redraw();
     }
 
