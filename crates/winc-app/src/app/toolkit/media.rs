@@ -62,6 +62,25 @@ pub(in crate::app) fn decode_video(
     max_frames: usize,
     max_width: u32,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
+    decode_video_segment(path, fps, max_frames, max_width, None, None)
+}
+
+/// 解码视频 `start_sec..=end_sec` 片段前 `max_frames` 帧（约 `fps` 帧率），超出 `max_width`
+/// 时等比缩小；用于视频转 GIF 与内嵌播放。
+///
+/// # Errors
+///
+/// 平台不支持、文件不受支持、定位失败或解码失败时返回错误。
+#[cfg(windows)]
+#[allow(unsafe_code)] // Media Foundation 只能经系统 COM 接口调用
+pub(in crate::app) fn decode_video_segment(
+    path: &Path,
+    fps: u32,
+    max_frames: usize,
+    max_width: u32,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
     use windows::Win32::Media::MediaFoundation::{IMFMediaBuffer, IMFSample};
     #[allow(unsafe_code)] // Media Foundation 只能经系统 COM 接口调用
     unsafe fn inner(
@@ -69,6 +88,8 @@ pub(in crate::app) fn decode_video(
         fps: u32,
         max_frames: usize,
         max_width: u32,
+        start_sec: Option<f64>,
+        end_sec: Option<f64>,
     ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
         use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
         use windows::Win32::Media::MediaFoundation::{
@@ -89,7 +110,7 @@ pub(in crate::app) fn decode_video(
             }
             return Err(format!("MFStartup: {error}"));
         }
-        let result = unsafe { decode_reader(path, fps, max_frames, max_width) };
+        let result = unsafe { decode_reader(path, fps, max_frames, max_width, start_sec, end_sec) };
         let _ = unsafe { MFShutdown() };
         if com_initialized {
             unsafe { CoUninitialize() };
@@ -103,6 +124,8 @@ pub(in crate::app) fn decode_video(
         fps: u32,
         max_frames: usize,
         max_width: u32,
+        start_sec: Option<f64>,
+        end_sec: Option<f64>,
     ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
         use windows::Win32::Media::MediaFoundation::{
             IMFSample, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
@@ -151,7 +174,37 @@ pub(in crate::app) fn decode_video(
             u32::cast_signed,
         );
         let interval = 10_000_000i64 / i64::from(fps);
-        let mut next_timestamp = 0i64;
+        let start_ticks = start_sec
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map(|seconds| (seconds * 10_000_000.0).round().min(i64::MAX as f64) as i64);
+        let end_ticks = end_sec
+            .filter(|seconds| seconds.is_finite())
+            .map(|seconds| {
+                (seconds.max(0.0) * 10_000_000.0)
+                    .round()
+                    .min(i64::MAX as f64) as i64
+            });
+        if let Some(start) = start_ticks {
+            use windows::Win32::System::Com::StructuredStorage::{
+                PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+            };
+            use windows::Win32::System::Variant::VT_I8;
+
+            let position = PROPVARIANT {
+                Anonymous: PROPVARIANT_0 {
+                    Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 {
+                        vt: VT_I8,
+                        wReserved1: 0,
+                        wReserved2: 0,
+                        wReserved3: 0,
+                        Anonymous: PROPVARIANT_0_0_0 { hVal: start },
+                    }),
+                },
+            };
+            unsafe { reader.SetCurrentPosition(&windows::core::GUID::zeroed(), &position) }
+                .map_err(|error| format!("SetCurrentPosition: {error}"))?;
+        }
+        let mut next_timestamp = start_ticks.unwrap_or(0);
         let mut frames = Vec::new();
         let mut scanned = 0usize;
         let scan_limit = max_frames.saturating_mul(50);
@@ -179,6 +232,9 @@ pub(in crate::app) fn decode_video(
             }
             scanned += 1;
             if scanned > scan_limit {
+                break;
+            }
+            if end_ticks.is_some_and(|end| timestamp >= end) {
                 break;
             }
             let Some(sample) = sample else {
@@ -252,7 +308,7 @@ pub(in crate::app) fn decode_video(
         Ok(rgba)
     }
 
-    unsafe { inner(path, fps, max_frames, max_width) }
+    unsafe { inner(path, fps, max_frames, max_width, start_sec, end_sec) }
 }
 
 /// 非 Windows 平台不提供内嵌视频解码。
@@ -264,6 +320,19 @@ pub(in crate::app) fn decode_video(
     _max_width: u32,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
     Err("embedded video playback is only available on Windows".into())
+}
+
+/// 非 Windows 平台不提供视频片段解码。
+#[cfg(not(windows))]
+pub(in crate::app) fn decode_video_segment(
+    _path: &Path,
+    _fps: u32,
+    _max_frames: usize,
+    _max_width: u32,
+    _start_sec: Option<f64>,
+    _end_sec: Option<f64>,
+) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
+    Err("embedded video decoding is only available on Windows".into())
 }
 
 /// 播放音频（首次调用打开并播放）。

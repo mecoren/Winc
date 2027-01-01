@@ -3559,6 +3559,60 @@ fn office_view(path: &str) -> Result<String, String> {
 }
 
 /// 返回工具当前应弹出文件夹选择器还是文件选择器。
+/// 非 GIF 视频（mp4/mov/webm 等）：用系统媒体解码抽帧后编码为 GIF。
+///
+/// 返回 `None` 表示交给纯逻辑层处理（空路径或动画 GIF）；非 Windows 平台返回明确错误。
+fn video_to_gif_media(fields: &[String; MAX_FIELDS]) -> Option<Result<String, String>> {
+    let source = fields[0].trim();
+    if source.is_empty() || source.to_ascii_lowercase().ends_with(".gif") {
+        return None;
+    }
+    let width = fields[1].trim().parse::<u32>().ok();
+    let fps = fields[2].trim().parse::<u32>().ok();
+    let parse_seconds = |value: &str, name: &str| -> Result<Option<f64>, String> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        trimmed
+            .parse::<f64>()
+            .ok()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+            .map(Some)
+            .ok_or_else(|| format!("{name} must be a non-negative number of seconds"))
+    };
+    let result = (|| {
+        let start = parse_seconds(&fields[3], "start time")?;
+        let end = parse_seconds(&fields[4], "end time")?;
+        if let (Some(start), Some(end)) = (start, end)
+            && end <= start
+        {
+            return Err("end time must be greater than start time".into());
+        }
+        let fps = fps.unwrap_or(10).clamp(1, 24);
+        // 解码尺寸与帧数设上限，避免长视频一次性占用过多内存。
+        let max_width = width.unwrap_or(480).clamp(1, 1920);
+        let (pixels, _delay) = super::media::decode_video_segment(
+            std::path::Path::new(source),
+            fps,
+            300,
+            max_width,
+            start,
+            end,
+        )?;
+        let frames: Vec<winc_toolkit::extra_tools::GifFrame> = pixels
+            .into_iter()
+            .map(|pixel| winc_toolkit::extra_tools::GifFrame {
+                width: pixel.width,
+                height: pixel.height,
+                rgba: pixel.rgba,
+            })
+            .collect();
+        winc_toolkit::extra_tools::encode_gif_frames(source, width, Some(fps), &frames)
+    })();
+    Some(result)
+}
+
 pub(crate) fn picks_folder(tool_id: &str, choices: &[usize; MAX_CHOICES]) -> bool {
     if tool_id == "folder_analyzer" {
         // 「文件检查」模式选择单个文件；扫描与搜索选择文件夹。
@@ -3815,7 +3869,15 @@ impl App {
             });
             return;
         }
-        match run(id, &input, &choices, &fields, &toggles, action) {
+        let result = if id == "video_to_gif" {
+            match video_to_gif_media(&fields) {
+                Some(result) => result,
+                None => run(id, &input, &choices, &fields, &toggles, action),
+            }
+        } else {
+            run(id, &input, &choices, &fields, &toggles, action)
+        };
+        match result {
             Ok(output) => {
                 // 重复检测的去重动作写回输入文档，随后用去重后的输入刷新统计表格。
                 if id == "duplicate_detector" && action.unwrap_or(0) == 1 {

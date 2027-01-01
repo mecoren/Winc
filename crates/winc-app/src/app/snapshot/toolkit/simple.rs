@@ -1448,6 +1448,13 @@ fn video_to_gif_exposes_range_fields_and_validates_bounds() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     assert!(text(&app, output).contains("end time must be greater than start time"));
+
+    // 非 GIF 视频先做范围校验，再进入系统解码。
+    app.toolkit.simple.fields[0].set_text("missing.mp4");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(text(&app, output).contains("end time must be greater than start time"));
 }
 
 #[test]
@@ -2195,4 +2202,57 @@ fn write_color_bmp(path: &std::path::Path) {
         bytes.extend_from_slice(&[0, 0]);
     }
     std::fs::write(path, bytes).expect("write bmp");
+}
+
+#[test]
+fn image_tools_paste_clipboard_image_and_files() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(dir.path().join("tool_prefs.json"));
+    let png = winc_toolkit::utility_tools::qrcode_png("paste", 64).expect("png");
+
+    // 原始剪贴板图片：保存到应用数据目录并填入路径，自动解析图像元数据。
+    open_generic(&mut app, "image_metadata");
+    app.clipboard.copied_image = Some(png.clone());
+    app.paste();
+    paint(&mut app);
+    let pasted = app.toolkit.simple.fields[0].text().to_owned();
+    assert!(
+        pasted.contains("pasted-images"),
+        "剪贴板图片应落盘: {pasted}"
+    );
+    assert!(std::path::Path::new(&pasted).is_file());
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("PNG"));
+
+    // 剪贴板中的图片文件：多文件进入批量队列（; 分隔）。
+    let a = dir.path().join("a.png");
+    let b = dir.path().join("b.png");
+    std::fs::write(&a, &png).expect("write");
+    std::fs::write(&b, &png).expect("write");
+    open_generic(&mut app, "png_compressor");
+    app.clipboard.copied_image = None;
+    app.clipboard.copied_files = vec![a.clone(), b.clone()];
+    app.paste();
+    paint(&mut app);
+    let joined = app.toolkit.simple.fields[0].text().to_owned();
+    assert_eq!(
+        joined,
+        format!("{};{}", a.to_string_lossy(), b.to_string_lossy())
+    );
+    let output = app.toolkit.generic.output.expect("输出文档");
+    assert!(text(&app, output).contains("Batch: 2 done, 0 failed"));
+    assert!(dir.path().join("a.min.png").exists());
+    assert!(dir.path().join("b.min.png").exists());
+
+    // 剪贴板同时有文本和图片时按文本粘贴（不抢占工具的图片输入）。
+    app.clipboard.copied_files.clear();
+    open_generic(&mut app, "image_converter");
+    app.clipboard.copied = Some("plain text".to_owned());
+    app.clipboard.copied_image = Some(png);
+    app.paste();
+    paint(&mut app);
+    assert!(app.toolkit.simple.fields[0].text().is_empty());
+    let input = app.toolkit.generic.input.expect("输入文档");
+    assert!(text(&app, input).contains("plain text"));
 }

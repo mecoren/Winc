@@ -851,6 +851,76 @@ pub fn video_to_gif(path: &str, width: Option<u32>) -> Result<String, String> {
     video_to_gif_with(path, width, None)
 }
 
+/// 一帧已解码的 RGBA 画面，用于把外部解码的视频帧编码为 GIF。
+#[derive(Debug, Clone)]
+pub struct GifFrame {
+    /// 帧宽（像素）。
+    pub width: u32,
+    /// 帧高（像素）。
+    pub height: u32,
+    /// 逐行 RGBA8 像素。
+    pub rgba: Vec<u8>,
+}
+
+/// 把外部解码的 RGBA 帧编码为动画 GIF（写入源文件旁的 `-output.gif`）。
+///
+/// `width` 指定时每帧等比缩放到该宽度；`fps` 指定帧间隔（1..=60，默认 10）。
+///
+/// # Errors
+///
+/// 帧为空、像素尺寸不符、帧率非法或编码失败时返回错误。
+pub fn encode_gif_frames(
+    path: &str,
+    width: Option<u32>,
+    fps: Option<u32>,
+    frames: &[GifFrame],
+) -> Result<String, String> {
+    use image::codecs::gif::GifEncoder;
+
+    if frames.is_empty() {
+        return Err("no frames".into());
+    }
+    let source = Path::new(path.trim());
+    let dest = output_for(source, "-output", "gif");
+    let out = std::fs::File::create(&dest).map_err(|e| format!("create: {e}"))?;
+    let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(out), 10);
+    let fps = fps
+        .filter(|fps| *fps > 0)
+        .map(|fps| fps.min(60))
+        .unwrap_or(10);
+    let delay_ms = (1000 / u64::from(fps)).max(10);
+    let width = width.filter(|width| *width > 0).map(|w| w.min(1920));
+    let mut count = 0_usize;
+    for frame in frames {
+        let expected = (frame.width as usize)
+            .checked_mul(frame.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(|| "frame too large".to_string())?;
+        if frame.width == 0 || frame.height == 0 || frame.rgba.len() != expected {
+            return Err("invalid frame size".into());
+        }
+        let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())
+            .ok_or_else(|| "invalid frame pixels".to_string())?;
+        let mut image = image::DynamicImage::ImageRgba8(buffer);
+        if let Some(width) = width {
+            let height = (u64::from(image.height()) * u64::from(width)
+                / u64::from(image.width().max(1)))
+            .max(1) as u32;
+            image = image.resize_exact(width, height, image::imageops::FilterType::Lanczos3);
+        }
+        let rgba = image.to_rgba8();
+        let delay = image::Delay::from_numer_denom_ms(delay_ms.min(u64::from(u32::MAX)) as u32, 1);
+        encoder
+            .encode_frame(image::Frame::from_parts(rgba, 0, 0, delay))
+            .map_err(|e| format!("encode: {e}"))?;
+        count += 1;
+    }
+    Ok(format!(
+        "Saved: {}\nFrames: {count}\nFPS: {fps}",
+        dest.display()
+    ))
+}
+
 #[derive(Clone)]
 struct ListCountRow {
     value: String,
@@ -1037,6 +1107,42 @@ mod tests {
         let report = video_to_gif(source.to_str().expect("path"), Some(2)).expect("convert");
         assert!(report.contains("Frames: 2"));
         assert!(report.contains("-output.gif"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encode_gif_frames_writes_animated_gif() {
+        use image::AnimationDecoder;
+        let dir = std::env::temp_dir().join(format!("winc-gif-frames-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("clip.mp4");
+        let frames = vec![
+            GifFrame {
+                width: 2,
+                height: 2,
+                rgba: [255, 0, 0, 255].repeat(4),
+            },
+            GifFrame {
+                width: 2,
+                height: 2,
+                rgba: [0, 255, 0, 255].repeat(4),
+            },
+        ];
+        let report = encode_gif_frames(source.to_str().expect("path"), Some(4), Some(10), &frames)
+            .expect("encode");
+        assert!(report.contains("Frames: 2"), "{report}");
+        assert!(report.contains("FPS: 10"), "{report}");
+        assert!(report.contains("-output.gif"), "{report}");
+        let out = output_for(&source, "-output", "gif");
+        let decoder = image::codecs::gif::GifDecoder::new(std::io::BufReader::new(
+            std::fs::File::open(&out).expect("out"),
+        ))
+        .expect("decode");
+        let decoded = decoder.into_frames().collect_frames().expect("frames");
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[0].buffer().dimensions(), (4, 4));
+        assert!(encode_gif_frames(source.to_str().expect("path"), None, Some(10), &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

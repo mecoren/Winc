@@ -813,6 +813,12 @@ impl App {
             self.request_redraw();
             return;
         }
+        if matches!(self.focus, Focus::Editor | Focus::ToolkitOption(_))
+            && self.toolkit_paste_media()
+        {
+            self.request_redraw();
+            return;
+        }
         match self.focus {
             focus if focus.is_field() => {
                 if let Some(content) = self.clipboard_text() {

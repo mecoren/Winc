@@ -6,7 +6,118 @@ use winc_editor::panes::PaneId;
 
 use super::*;
 
+/// 路径扩展名是否在允许列表内（大小写不敏感）。
+fn extension_allowed(path: &Path, extensions: &[&str]) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    extensions
+        .iter()
+        .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+}
+
 impl App {
+    /// 图片 / 视频类通用工具：把剪贴板中的图片文件或原始图片粘贴为工具输入源。
+    ///
+    /// 与 qraft 一致，仅拦截支持图片/视频的工具；剪贴板中有文本时仍按普通文本粘贴。
+    /// 返回是否已作为工具输入处理。
+    pub(in crate::app) fn toolkit_paste_media(&mut self) -> bool {
+        let Some(ToolId::Generic(id)) = self.toolkit_page() else {
+            return false;
+        };
+        if !matches!(
+            id,
+            "color_blindness_simulator"
+                | "image_converter"
+                | "image_metadata"
+                | "png_compressor"
+                | "qrcode_tool"
+                | "video_to_gif"
+        ) {
+            return false;
+        }
+        let Some(pick) = super::simple::extras(id).pick else {
+            return false;
+        };
+        if pick.folder {
+            return false;
+        }
+        let batch = matches!(id, "image_converter" | "png_compressor");
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for file in self.clipboard_files() {
+            if !extension_allowed(&file, pick.extensions) {
+                continue;
+            }
+            paths.push(file);
+            if !batch {
+                break;
+            }
+        }
+        if paths.is_empty() {
+            // 与编辑器粘贴一致：同时有文本和图片时优先文本。
+            if self.clipboard_text().is_some_and(|text| !text.is_empty()) {
+                return false;
+            }
+            if !extension_allowed(Path::new("clipboard.png"), pick.extensions) {
+                return false;
+            }
+            let Some(png) = self.clipboard.png() else {
+                return false;
+            };
+            let Some(path) = self.save_pasted_png(png) else {
+                return false;
+            };
+            paths.push(path);
+        }
+        if id == "qrcode_tool" {
+            self.toolkit.simple.choices[0] = 1;
+        }
+        let value = if batch {
+            paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(";")
+        } else {
+            paths[0].to_string_lossy().into_owned()
+        };
+        self.toolkit.simple.fields[pick.field].set_text(&value);
+        self.toolkit.message = None;
+        if pick.auto_run {
+            self.simple_run();
+        }
+        self.request_redraw();
+        true
+    }
+
+    /// 把剪贴板原始图片（PNG）保存到应用数据目录下的 `pasted-images/`。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：剪贴板图片写入应用自己的数据目录"
+    )]
+    fn save_pasted_png(&mut self, png: Vec<u8>) -> Option<PathBuf> {
+        let base = self
+            .toolkit
+            .prefs_path
+            .as_ref()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| std::env::temp_dir().join("winc-toolkit"));
+        let dir = base.join("pasted-images");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.toolkit.message = Some(toolkit_error(format!("create images dir: {error}")));
+            return None;
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let path = dir.join(format!("pasted-{stamp}.png"));
+        if let Err(error) = winc_config::files::write_private(&path, &png) {
+            self.toolkit.message = Some(toolkit_error(format!("save pasted image: {error}")));
+            return None;
+        }
+        Some(path)
+    }
+
     /// 文件选择完成：JSON 读入文本、Base64 读入字节并立即编码。
     #[allow(
         clippy::disallowed_methods,
