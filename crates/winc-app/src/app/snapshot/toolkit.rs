@@ -2253,3 +2253,60 @@ fn text_compare_skips_live_stats_and_rejects_huge_input() {
             .is_some_and(|message| message.error && message.text.contains("1 MB"))
     );
 }
+
+#[test]
+fn fixed_editor_row_has_popout_only_context_menu() {
+    let mut app = toolkit_app();
+    let editor = at(&app, ToolkitHit::Editor);
+    right_click(&mut app, editor);
+    paint(&mut app);
+    let menu = app.toolkit.menu.as_ref().expect("固定编辑器行应弹出菜单");
+    assert_eq!(menu.tool, None, "固定编辑器不是通用工具");
+    assert!(has_hit(&app, ToolkitHit::MenuOpenWindow));
+    assert!(
+        !has_hit(&app, ToolkitHit::MenuFavorite),
+        "固定编辑器不可收藏"
+    );
+    assert!(!has_hit(&app, ToolkitHit::MenuMoveUp));
+}
+
+#[test]
+fn tool_switch_preserves_json_view_and_regex_panel() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert("{\"a\":{\"b\":1}}".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::JsonView(crate::app::toolkit::JsonView::Tree),
+    );
+    paint(&mut app);
+    assert!(app.toolkit.tree.is_some());
+
+    // 切到其他工具再回来：树形视图与折叠状态保留，文档内容仍可恢复。
+    open_tool(&mut app, ToolId::Base64Codec);
+    open_tool(&mut app, ToolId::JsonFormatter);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit.json_view,
+        crate::app::toolkit::JsonView::Tree,
+        "切回 JSON 应保留树形视图"
+    );
+    assert!(app.toolkit.tree.is_some(), "格式化后应重建树");
+
+    // Regex 右侧参考面板在切换工具后保留。
+    open_tool(&mut app, ToolId::Generic("regex_tester"));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    let panel = app.toolkit.regex_panel;
+    assert!(panel.is_some());
+    open_tool(&mut app, ToolId::Base64Codec);
+    open_tool(&mut app, ToolId::Generic("regex_tester"));
+    paint(&mut app);
+    assert_eq!(app.toolkit.regex_panel, panel, "切回正则应保留侧面板");
+}

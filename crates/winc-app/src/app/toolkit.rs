@@ -490,8 +490,8 @@ pub(crate) struct ToolMessage {
 /// 工具箱侧栏的行右键菜单。
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ToolkitContextMenu {
-    /// 菜单作用的工具。
-    pub tool: ToolId,
+    /// 菜单作用的工具；`None` 表示固定的「文本编辑器」入口。
+    pub tool: Option<ToolId>,
     /// 菜单左上角位置（逻辑像素）。
     pub x: f32,
     /// 菜单左上角位置（逻辑像素）。
@@ -791,7 +791,12 @@ impl App {
             && let Some(hit) = winc_layout::hit(&self.hits.toolkit, x, y)
         {
             self.toolkit.menu = match hit {
-                ToolkitHit::Tool(tool) => Some(ToolkitContextMenu { tool, x, y }),
+                ToolkitHit::Tool(tool) => Some(ToolkitContextMenu {
+                    tool: Some(tool),
+                    x,
+                    y,
+                }),
+                ToolkitHit::Editor => Some(ToolkitContextMenu { tool: None, x, y }),
                 _ => None,
             };
             self.request_redraw();
@@ -1131,22 +1136,34 @@ impl App {
         match hit {
             ToolkitHit::MenuOpenWindow => {
                 if let Some(menu) = self.toolkit.menu.take() {
-                    self.toolkit_open_in_new_window(menu.tool);
+                    match menu.tool {
+                        Some(tool) => self.toolkit_open_in_new_window(tool),
+                        None => self
+                            .link
+                            .shared
+                            .request(crate::winc::Request::NewWindowEditor),
+                    }
                 }
             }
             ToolkitHit::MenuFavorite => {
-                if let Some(menu) = self.toolkit.menu.take() {
-                    self.toolkit_toggle_favorite(menu.tool);
+                if let Some(menu) = self.toolkit.menu.take()
+                    && let Some(tool) = menu.tool
+                {
+                    self.toolkit_toggle_favorite(tool);
                 }
             }
             ToolkitHit::MenuMoveUp => {
-                if let Some(menu) = self.toolkit.menu.take() {
-                    self.toolkit_move_favorite(menu.tool, -1);
+                if let Some(menu) = self.toolkit.menu.take()
+                    && let Some(tool) = menu.tool
+                {
+                    self.toolkit_move_favorite(tool, -1);
                 }
             }
             ToolkitHit::MenuMoveDown => {
-                if let Some(menu) = self.toolkit.menu.take() {
-                    self.toolkit_move_favorite(menu.tool, 1);
+                if let Some(menu) = self.toolkit.menu.take()
+                    && let Some(tool) = menu.tool
+                {
+                    self.toolkit_move_favorite(tool, 1);
                 }
             }
             ToolkitHit::MenuDismiss => {}
@@ -1460,16 +1477,11 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
-        self.toolkit.regex_panel = None;
-        self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
         self.toolkit.simple_meta = None;
-        self.toolkit.simple_table_sort = None;
-        self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
-        self.toolkit.json_view = JsonView::Text;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
         self.toolkit.json_precision_open = false;
@@ -1479,15 +1491,9 @@ impl App {
         self.toolkit.json_query_key = None;
         self.toolkit.json_history_confirm = None;
         self.toolkit.tree = None;
-        self.toolkit.tree_touched = false;
-        self.toolkit.tree_collapsed.clear();
-        self.toolkit.tree_scroll = 0.0;
         self.toolkit.tree_max_scroll = 0.0;
-        self.toolkit.query_result.clear();
         self.toolkit.query_error = None;
         self.toolkit.query_ran = false;
-        self.toolkit.query_count = 0;
-        self.toolkit.query_scroll = 0.0;
         self.toolkit.query_max_scroll = 0.0;
         self.toolkit.compare_open_side = None;
         self.toolkit.compare_tab_menu = None;
@@ -1513,6 +1519,11 @@ impl App {
                     language,
                 );
                 self.json_mark_input_synced();
+                match self.toolkit.json_view {
+                    JsonView::Tree => self.toolkit_rebuild_tree(),
+                    JsonView::JsonPath => self.toolkit_refresh_query(),
+                    JsonView::Text => {}
+                }
                 if !content.trim().is_empty() {
                     self.toolkit.json_auto_due =
                         Some(Instant::now() + json_docs::AUTO_FORMAT_DELAY);
@@ -1731,13 +1742,9 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
-        self.toolkit.regex_panel = None;
-        self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
         self.toolkit.simple_meta = None;
-        self.toolkit.simple_table_sort = None;
-        self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
         self.toolkit.json_precision_open = false;

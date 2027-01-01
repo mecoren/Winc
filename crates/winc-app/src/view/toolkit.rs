@@ -113,16 +113,19 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-/// 工具栏右键菜单的一项。
-fn menu_labels(app: &App, tool: ToolId) -> Vec<(String, bool, ToolkitHit)> {
-    let favorite = app.toolkit_is_favorite(tool);
-    let favorites = app.toolkit_favorites();
-    let index = favorites.iter().position(|item| *item == tool);
+/// 工具栏右键菜单的一项；固定文本编辑器只有「在新窗口打开」。
+fn menu_labels(app: &App, tool: Option<ToolId>) -> Vec<(String, bool, ToolkitHit)> {
     let mut items = vec![(
         t!("tools-popout").to_owned(),
         true,
         ToolkitHit::MenuOpenWindow,
     )];
+    let Some(tool) = tool else {
+        return items;
+    };
+    let favorite = app.toolkit_is_favorite(tool);
+    let favorites = app.toolkit_favorites();
+    let index = favorites.iter().position(|item| *item == tool);
     if favorite {
         items.push((
             t!("tools-unfavorite").to_owned(),

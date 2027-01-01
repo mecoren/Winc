@@ -1067,6 +1067,12 @@ impl App {
         self.finish_new_file(None, true, opener);
     }
 
+    /// 在独立工具窗口中打开空白文本编辑器标签（工具箱固定「文本编辑器」的新窗口动作）。
+    pub(crate) fn open_blank_editor(&mut self) {
+        self.new_file();
+        self.set_focus(Focus::Editor);
+    }
+
     /// 将插件输出或恢复的文字放入新文档，保留未保存状态，标签仍放在同组末尾。
     pub(in crate::app) fn new_file_with_text(
         &mut self,

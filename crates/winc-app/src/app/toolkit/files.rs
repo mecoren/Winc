@@ -617,8 +617,6 @@ impl App {
         }
         if tool == ToolId::JsonFormatter {
             self.toolkit.tree = None;
-            self.toolkit.tree_touched = false;
-            self.toolkit.tree_collapsed.clear();
             self.toolkit.tree_scroll = 0.0;
             self.toolkit.tree_max_scroll = 0.0;
             if self.toolkit.json_view == JsonView::Tree {

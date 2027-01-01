@@ -4074,8 +4074,6 @@ impl App {
         self.toolkit.simple_auto_due = None;
         self.toolkit.simple_seen_revision = None;
         self.toolkit.simple_meta = None;
-        self.toolkit.simple_table_sort = None;
-        self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
         if id == "list_comparer" {
