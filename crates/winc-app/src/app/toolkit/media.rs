@@ -62,17 +62,18 @@ pub(in crate::app) fn decode_video(
     max_frames: usize,
     max_width: u32,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
-    decode_video_segment(path, fps, max_frames, max_width, None, None)
+    decode_video_segment(path, fps, max_frames, max_width, None, None, None, None)
 }
 
 /// 解码视频 `start_sec..=end_sec` 片段前 `max_frames` 帧（约 `fps` 帧率），超出 `max_width`
-/// 时等比缩小；用于视频转 GIF 与内嵌播放。
+/// 时等比缩小；用于视频转 GIF 与内嵌播放。`cancel` 置位时提前停止并保留已解码帧，
+/// `progress` 在每帧解码后收到 `(已解码, 预计总帧数)`。
 ///
 /// # Errors
 ///
-/// 平台不支持、文件不受支持、定位失败或解码失败时返回错误。
+/// 平台不支持、文件不受支持、定位失败、取消前没有任何帧或解码失败时返回错误。
 #[cfg(windows)]
-#[allow(unsafe_code)] // Media Foundation 只能经系统 COM 接口调用
+#[allow(unsafe_code, clippy::too_many_arguments)] // Media Foundation 只能经系统 COM 接口调用
 pub(in crate::app) fn decode_video_segment(
     path: &Path,
     fps: u32,
@@ -80,9 +81,11 @@ pub(in crate::app) fn decode_video_segment(
     max_width: u32,
     start_sec: Option<f64>,
     end_sec: Option<f64>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
     use windows::Win32::Media::MediaFoundation::{IMFMediaBuffer, IMFSample};
-    #[allow(unsafe_code)] // Media Foundation 只能经系统 COM 接口调用
+    #[allow(unsafe_code, clippy::too_many_arguments)] // Media Foundation 只能经系统 COM 接口调用
     unsafe fn inner(
         path: &Path,
         fps: u32,
@@ -90,6 +93,8 @@ pub(in crate::app) fn decode_video_segment(
         max_width: u32,
         start_sec: Option<f64>,
         end_sec: Option<f64>,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        progress: Option<&(dyn Fn(usize, usize) + Sync)>,
     ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
         use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
         use windows::Win32::Media::MediaFoundation::{
@@ -110,7 +115,11 @@ pub(in crate::app) fn decode_video_segment(
             }
             return Err(format!("MFStartup: {error}"));
         }
-        let result = unsafe { decode_reader(path, fps, max_frames, max_width, start_sec, end_sec) };
+        let result = unsafe {
+            decode_reader(
+                path, fps, max_frames, max_width, start_sec, end_sec, cancel, progress,
+            )
+        };
         let _ = unsafe { MFShutdown() };
         if com_initialized {
             unsafe { CoUninitialize() };
@@ -118,7 +127,7 @@ pub(in crate::app) fn decode_video_segment(
         result
     }
 
-    #[allow(unsafe_code)] // Media Foundation SourceReader 调用
+    #[allow(unsafe_code, clippy::too_many_arguments)] // Media Foundation SourceReader 调用
     unsafe fn decode_reader(
         path: &Path,
         fps: u32,
@@ -126,6 +135,8 @@ pub(in crate::app) fn decode_video_segment(
         max_width: u32,
         start_sec: Option<f64>,
         end_sec: Option<f64>,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        progress: Option<&(dyn Fn(usize, usize) + Sync)>,
     ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
         use windows::Win32::Media::MediaFoundation::{
             IMFSample, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
@@ -205,10 +216,20 @@ pub(in crate::app) fn decode_video_segment(
                 .map_err(|error| format!("SetCurrentPosition: {error}"))?;
         }
         let mut next_timestamp = start_ticks.unwrap_or(0);
+        let expected_total = match end_ticks {
+            Some(end) => {
+                let span = end.saturating_sub(start_ticks.unwrap_or(0)).max(interval);
+                ((span + interval - 1) / interval).clamp(1, max_frames as i64) as usize
+            }
+            None => max_frames,
+        };
         let mut frames = Vec::new();
         let mut scanned = 0usize;
         let scan_limit = max_frames.saturating_mul(50);
         loop {
+            if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                break;
+            }
             let mut flags = 0u32;
             let mut timestamp = 0i64;
             let mut actual_stream = 0u32;
@@ -257,6 +278,9 @@ pub(in crate::app) fn decode_video_segment(
                     pixel
                 };
                 frames.push(pixel);
+                if let Some(progress) = progress {
+                    progress(frames.len(), expected_total);
+                }
                 next_timestamp = next_timestamp.saturating_add(interval);
                 if frames.len() >= max_frames {
                     break;
@@ -264,6 +288,9 @@ pub(in crate::app) fn decode_video_segment(
             }
         }
         if frames.is_empty() {
+            if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err("cancelled".to_string());
+            }
             return Err("no decodable video frames".to_string());
         }
         Ok((
@@ -308,7 +335,11 @@ pub(in crate::app) fn decode_video_segment(
         Ok(rgba)
     }
 
-    unsafe { inner(path, fps, max_frames, max_width, start_sec, end_sec) }
+    unsafe {
+        inner(
+            path, fps, max_frames, max_width, start_sec, end_sec, cancel, progress,
+        )
+    }
 }
 
 /// 非 Windows 平台不提供内嵌视频解码。
@@ -331,6 +362,8 @@ pub(in crate::app) fn decode_video_segment(
     _max_width: u32,
     _start_sec: Option<f64>,
     _end_sec: Option<f64>,
+    _cancel: Option<&std::sync::atomic::AtomicBool>,
+    _progress: Option<&(dyn Fn(usize, usize) + Sync)>,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
     Err("embedded video decoding is only available on Windows".into())
 }

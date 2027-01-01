@@ -3663,7 +3663,11 @@ fn office_view(path: &str) -> Result<String, String> {
 /// 非 GIF 视频（mp4/mov/webm 等）：用系统媒体解码抽帧后编码为 GIF。
 ///
 /// 返回 `None` 表示交给纯逻辑层处理（空路径或动画 GIF）；非 Windows 平台返回明确错误。
-fn video_to_gif_media(fields: &[String; MAX_FIELDS]) -> Option<Result<String, String>> {
+fn video_to_gif_media(
+    fields: &[String; MAX_FIELDS],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
+) -> Option<Result<String, String>> {
     let source = fields[0].trim();
     if source.is_empty() || source.to_ascii_lowercase().ends_with(".gif") {
         return None;
@@ -3700,6 +3704,8 @@ fn video_to_gif_media(fields: &[String; MAX_FIELDS]) -> Option<Result<String, St
             max_width,
             start,
             end,
+            cancel,
+            progress,
         )?;
         let frames: Vec<winc_toolkit::extra_tools::GifFrame> = pixels
             .into_iter()
@@ -3709,7 +3715,12 @@ fn video_to_gif_media(fields: &[String; MAX_FIELDS]) -> Option<Result<String, St
                 rgba: pixel.rgba,
             })
             .collect();
-        winc_toolkit::extra_tools::encode_gif_frames(source, width, Some(fps), &frames)
+        let mut report =
+            winc_toolkit::extra_tools::encode_gif_frames(source, width, Some(fps), &frames)?;
+        if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
+            report.push_str("\nCancelled: true (partial results)");
+        }
+        Ok(report)
     })();
     Some(result)
 }
@@ -4080,11 +4091,14 @@ impl App {
             std::array::from_fn(|index| self.toolkit.simple.fields[index].text().to_owned());
         let toggles = self.toolkit.simple.toggles;
         let action = self.toolkit.simple.action;
-        // 长任务（文件夹扫描 / 批量图像处理）放到后台线程执行，并提供进度与取消。
+        // 长任务（文件夹扫描 / 批量图像处理 / 真实视频抽帧）放到后台线程执行，并提供进度与取消。
         let long_task = (id == "folder_analyzer" && choices[0] != 2)
             || (id == "hash_calculator" && choices[1] == 1 && !fields[0].trim().is_empty())
             || (id == "png_compressor" && !fields[0].trim().is_empty())
-            || (id == "image_converter" && batch_paths(&fields[0]).len() > 1);
+            || (id == "image_converter" && batch_paths(&fields[0]).len() > 1)
+            || (id == "video_to_gif"
+                && !fields[0].trim().is_empty()
+                && !fields[0].trim().to_ascii_lowercase().ends_with(".gif"));
         if long_task {
             if self.toolkit.simple_cancel.is_some() {
                 self.toolkit.message = Some(ToolMessage {
@@ -4123,16 +4137,32 @@ impl App {
                         );
                     }
                 };
-                let result = run_with_hooks(
-                    id,
-                    &input,
-                    &choices,
-                    &fields,
-                    &toggles,
-                    action,
-                    Some(&cancel_worker),
-                    Some(&progress_cb),
-                );
+                let result = if id == "video_to_gif" {
+                    match video_to_gif_media(&fields, Some(&cancel_worker), Some(&progress_cb)) {
+                        Some(result) => result,
+                        None => run_with_hooks(
+                            id,
+                            &input,
+                            &choices,
+                            &fields,
+                            &toggles,
+                            action,
+                            Some(&cancel_worker),
+                            Some(&progress_cb),
+                        ),
+                    }
+                } else {
+                    run_with_hooks(
+                        id,
+                        &input,
+                        &choices,
+                        &fields,
+                        &toggles,
+                        action,
+                        Some(&cancel_worker),
+                        Some(&progress_cb),
+                    )
+                };
                 if let Ok(mut guard) = slot.lock() {
                     *guard = Some(result);
                 }
@@ -4140,7 +4170,7 @@ impl App {
             return;
         }
         let result = if id == "video_to_gif" {
-            match video_to_gif_media(&fields) {
+            match video_to_gif_media(&fields, None, None) {
                 Some(result) => result,
                 None => run(id, &input, &choices, &fields, &toggles, action),
             }
