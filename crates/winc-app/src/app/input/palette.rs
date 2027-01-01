@@ -31,16 +31,15 @@ fn palette_tools() -> &'static [ToolId] {
 /// 命令面板中追加在工具目录之后的内置动作。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaletteExtraAction {
+    /// 剪贴板检测建议（下标对应 `toolkit.detect_tools`）。
+    Detected(usize),
+    /// 在新窗口中打开当前工具。
+    PopoutTool(ToolId),
     /// 打开统一执行历史。
     OpenHistory,
     /// 清空统一执行历史。
     ClearHistory,
 }
-
-const PALETTE_EXTRA_ACTIONS: [PaletteExtraAction; 2] = [
-    PaletteExtraAction::OpenHistory,
-    PaletteExtraAction::ClearHistory,
-];
 
 /// 命令面板列出的命令列表。
 ///
@@ -416,14 +415,26 @@ impl App {
                 }
             }
             let action_base = tools_base + palette_tools().len();
-            for (index, action) in PALETTE_EXTRA_ACTIONS.iter().enumerate() {
-                let (title, english) = match action {
-                    PaletteExtraAction::OpenHistory => (t!("tools-history-open"), "Tool History"),
-                    PaletteExtraAction::ClearHistory => {
-                        (t!("tools-history-clear"), "Clear Tool History")
+            for (index, action) in self.palette_extra_actions().iter().enumerate() {
+                let score = match action {
+                    PaletteExtraAction::Detected(_) => Some(0),
+                    PaletteExtraAction::PopoutTool(_) => palette_score(
+                        &query_chars,
+                        &[
+                            t!("tools-popout-current"),
+                            "Open Current Tool in New Window",
+                            "popout new window 弹出 新窗口 独立窗口",
+                        ],
+                    ),
+                    PaletteExtraAction::OpenHistory => {
+                        palette_score(&query_chars, &[t!("tools-history-open"), "Tool History"])
                     }
+                    PaletteExtraAction::ClearHistory => palette_score(
+                        &query_chars,
+                        &[t!("tools-history-clear"), "Clear Tool History"],
+                    ),
                 };
-                if let Some(score) = palette_score(&query_chars, &[title, english]) {
+                if let Some(score) = score {
                     added.push((score, action_base + index));
                 }
             }
@@ -496,13 +507,31 @@ impl App {
         palette_tools().get(at).copied()
     }
 
-    /// 返回面板第 `index` 项对应的工具箱扩展动作。
-    fn palette_history_action_at(&self, index: usize) -> Option<PaletteExtraAction> {
+    /// 当前命令面板追加的工具箱动作：检测建议、新窗口打开当前工具、历史动作。
+    fn palette_extra_actions(&self) -> Vec<PaletteExtraAction> {
         if !self.tools_enabled() {
-            return None;
+            return Vec::new();
         }
+        let mut actions = Vec::new();
+        if !self.toolkit.standalone {
+            for index in 0..self.toolkit.detect_tools.len() {
+                actions.push(PaletteExtraAction::Detected(index));
+            }
+            if let Some(tool) = self.toolkit.active {
+                actions.push(PaletteExtraAction::PopoutTool(tool));
+            }
+        }
+        actions.push(PaletteExtraAction::OpenHistory);
+        actions.push(PaletteExtraAction::ClearHistory);
+        actions
+    }
+
+    /// 返回面板第 `index` 项对应的工具箱扩展动作。
+    fn palette_extra_action_at(&self, index: usize) -> Option<PaletteExtraAction> {
         let base = self.palette_tools_base() + palette_tools().len();
-        PALETTE_EXTRA_ACTIONS.get(index.checked_sub(base)?).copied()
+        self.palette_extra_actions()
+            .get(index.checked_sub(base)?)
+            .copied()
     }
 
     /// 返回面板第 `index` 项写入状态文件的标识，没有可用标识的项为 `None`。
@@ -517,14 +546,18 @@ impl App {
         if let Some(tool) = self.palette_tool_at(index) {
             return Some(format!("tool:{}", tool.id()).into());
         }
-        if let Some(action) = self.palette_history_action_at(index) {
-            return Some(
-                match action {
-                    PaletteExtraAction::OpenHistory => "history:open",
-                    PaletteExtraAction::ClearHistory => "history:clear",
+        if let Some(action) = self.palette_extra_action_at(index) {
+            return Some(match action {
+                PaletteExtraAction::Detected(detection) => {
+                    self.toolkit.detect_tools.get(detection).map_or_else(
+                        || "detect:unknown".into(),
+                        |item| format!("detect:{}", item.tool_id).into(),
+                    )
                 }
-                .into(),
-            );
+                PaletteExtraAction::PopoutTool(_) => "toolkit:popout".into(),
+                PaletteExtraAction::OpenHistory => "history:open".into(),
+                PaletteExtraAction::ClearHistory => "history:clear".into(),
+            });
         }
         if let Some((_, source)) = self.palette_source(index) {
             return Some(source.id.as_str().into());
@@ -582,14 +615,31 @@ impl App {
                 entry.description.text(english),
             ));
         }
-        if let Some(action) = self.palette_history_action_at(index) {
+        if let Some(action) = self.palette_extra_action_at(index) {
+            let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
             let (title, subtitle) = match action {
-                PaletteExtraAction::OpenHistory => (t!("tools-history-open"), "Tool History"),
-                PaletteExtraAction::ClearHistory => {
-                    (t!("tools-history-clear"), "Clear Tool History")
+                PaletteExtraAction::Detected(detection) => {
+                    let item = self.toolkit.detect_tools.get(detection)?;
+                    let entry = catalog::find(item.tool_id)?;
+                    return Some((
+                        std::borrow::Cow::Borrowed(entry.name.text(english)),
+                        crate::app::toolkit::detection_reason_text(item.reason),
+                    ));
                 }
+                PaletteExtraAction::PopoutTool(_) => (
+                    std::borrow::Cow::Borrowed(t!("tools-popout-current")),
+                    "Open Current Tool in New Window",
+                ),
+                PaletteExtraAction::OpenHistory => (
+                    std::borrow::Cow::Borrowed(t!("tools-history-open")),
+                    "Tool History",
+                ),
+                PaletteExtraAction::ClearHistory => (
+                    std::borrow::Cow::Borrowed(t!("tools-history-clear")),
+                    "Clear Tool History",
+                ),
             };
-            return Some((std::borrow::Cow::Borrowed(title), subtitle));
+            return Some((title, subtitle));
         }
         if let Some((_, source)) = self.palette_source(index) {
             return Some((Cow::Owned(source.palette_title()), ""));
@@ -655,11 +705,17 @@ impl App {
                 self.toolkit_open_tool(tool);
                 return;
             }
-            if let Some(extra) = self.palette_history_action_at(index) {
+            if let Some(extra) = self.palette_extra_action_at(index) {
                 let id = self.palette_id(index).map(Cow::into_owned);
                 self.close_picker();
                 self.remember_palette_item(id);
                 match extra {
+                    PaletteExtraAction::Detected(detection) => {
+                        self.toolkit_detect_open(detection);
+                    }
+                    PaletteExtraAction::PopoutTool(tool) => {
+                        self.toolkit_open_in_new_window(tool);
+                    }
                     PaletteExtraAction::OpenHistory => self.open_tool_history(),
                     PaletteExtraAction::ClearHistory => self.toolkit_clear_history(),
                 }

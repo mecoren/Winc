@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn catalog_sidebar_groups_and_visible_categories_match_implemented_tools() {
-    let app = toolkit_app();
+    let mut app = toolkit_app();
     let categories: Vec<winc_toolkit::catalog::Category> =
         crate::app::toolkit::toolkit_visible_categories();
     assert_eq!(
@@ -21,14 +21,23 @@ fn catalog_sidebar_groups_and_visible_categories_match_implemented_tools() {
         ],
         "迁移期间只显示已有工具的分类，顺序与 qraft 目录一致"
     );
+    let max_scroll = (app.toolkit_sidebar_content_height() - app.layout.tree.h).max(0.0);
     for (index, category) in categories.into_iter().enumerate() {
-        assert!(
-            app.hits
+        let mut found = false;
+        for step in 0..=10 {
+            app.panels.tree.scroll = max_scroll * step as f32 / 10.0;
+            paint(&mut app);
+            if app
+                .hits
                 .toolkit
                 .iter()
-                .any(|(_, hit)| *hit == ToolkitHit::Group(index)),
-            "分类 {category:?} 应有分组行"
-        );
+                .any(|(_, hit)| *hit == ToolkitHit::Group(index))
+            {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "分类 {category:?} 应有分组行");
     }
 }
 

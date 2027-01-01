@@ -11,6 +11,37 @@ pub(crate) fn toolkit_visible_categories() -> Vec<Category> {
         .collect()
 }
 
+/// 返回工具用于搜索的文本：中英文名称、描述与关键词，附带下划线拆成空格的标识。
+fn tool_search_text(tool: ToolId) -> String {
+    let entry = catalog::find(tool.id()).expect("已接入的工具必须在目录中");
+    format!(
+        "{} {} {} {} {} {}",
+        entry.name.zh,
+        entry.name.en,
+        entry.description.zh,
+        entry.description.en,
+        entry.keywords.join(" "),
+        tool.id().replace('_', " "),
+    )
+}
+
+/// 在工具目录中按模糊匹配返回搜索结果（得分高的在前，同分保持目录顺序）。
+pub(crate) fn toolkit_search_tools(query: &str) -> Vec<ToolId> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(i32, ToolId)> = catalog::implemented()
+        .filter_map(|entry| ToolId::from_id(entry.id))
+        .filter_map(|tool| {
+            let target = tool_search_text(tool).to_lowercase();
+            winc_toolkit::fuzzy::fuzzy_score(&query, &target).map(|score| (score, tool))
+        })
+        .collect();
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
+    scored.into_iter().map(|(_, tool)| tool).collect()
+}
+
 /// 返回分类在折叠状态数组中的槽位。
 pub(crate) fn toolkit_category_slot(category: Category) -> usize {
     Category::ALL
@@ -86,6 +117,46 @@ impl App {
         recents
     }
 
+    /// 侧栏显示的最近使用工具（最多 5 项）。
+    pub(crate) fn toolkit_recent_rows(&self) -> Vec<ToolId> {
+        self.toolkit_recents().into_iter().take(5).collect()
+    }
+
+    /// 返回工具箱侧栏内容的总高度（逻辑像素），供滚轮与滚动范围计算。
+    pub(crate) fn toolkit_sidebar_content_height(&self) -> f32 {
+        const ROW: f32 = 30.0;
+        const GAP: f32 = 2.0;
+        const TOP: f32 = 6.0;
+        const BOTTOM: f32 = 8.0;
+        let query = self.toolkit.search.text().trim().to_owned();
+        if !query.is_empty() {
+            let count = toolkit_search_tools(&query).len();
+            if count == 0 {
+                return self.layout.tree.h;
+            }
+            return TOP + count as f32 * (ROW + GAP) + BOTTOM;
+        }
+        let mut height = TOP;
+        height += ROW + GAP;
+        height += 16.0;
+        height += self.toolkit_favorites().len() as f32 * (ROW + GAP);
+        for category in toolkit_visible_categories() {
+            let count = catalog::implemented_in(category)
+                .filter_map(|entry| ToolId::from_id(entry.id))
+                .count();
+            let slot = toolkit_category_slot(category);
+            let collapsed = self.toolkit.collapsed.get(slot).copied().unwrap_or(false);
+            height += ROW + GAP;
+            if !collapsed {
+                height += count as f32 * (ROW + GAP);
+            }
+            height += 4.0;
+        }
+        height += 22.0;
+        height += self.toolkit_recent_rows().len() as f32 * (ROW + GAP);
+        height + BOTTOM
+    }
+
     /// 记录一次工具打开：置顶、去重并截断，然后保存配置。
     pub(super) fn toolkit_record_recent(&mut self, tool: ToolId) {
         let mut recents = self.toolkit_recents();
@@ -97,7 +168,7 @@ impl App {
     }
 
     /// 在新窗口中打开工具。
-    pub(super) fn toolkit_open_in_new_window(&mut self, tool: ToolId) {
+    pub(crate) fn toolkit_open_in_new_window(&mut self, tool: ToolId) {
         self.link
             .shared
             .request(crate::winc::Request::NewWindowTool(tool));

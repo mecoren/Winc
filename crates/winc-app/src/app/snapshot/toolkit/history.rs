@@ -149,3 +149,47 @@ fn auto_run_executions_are_recorded_in_history() {
         "防抖自动执行也应写入统一历史"
     );
 }
+
+#[test]
+fn palette_lists_clipboard_detection_and_popout_current() {
+    let mut app = toolkit_app();
+    app.config.tools_smart_detection = Some(true);
+    app.set_clipboard("1700000000".into(), false);
+    app.toolkit_check_clipboard();
+    app.open_palette();
+    app.palette_refresh();
+    let reason = winc_i18n::t!("tools-detect-reason-timestamp");
+    let hits = app.overlays.picker.hits.clone();
+    let (position, _) = hits
+        .iter()
+        .enumerate()
+        .find(|(_, index)| {
+            app.palette_plugin_row(**index)
+                .is_some_and(|(_, subtitle)| subtitle == reason)
+        })
+        .expect("命令面板应列出剪贴板检测建议");
+    app.overlays.picker.selected = position;
+    app.palette_accept();
+    paint(&mut app);
+    let tool = ToolId::Generic("timestamp_converter");
+    assert_eq!(app.toolkit.active, Some(tool));
+    let input = app.toolkit.generic.input.expect("时间戳输入");
+    assert_eq!(text(&app, input), "1700000000");
+
+    app.open_palette();
+    app.overlays.picker.input.set_text(">popout");
+    app.palette_refresh();
+    let hits = app.overlays.picker.hits.clone();
+    let (position, _) = hits
+        .iter()
+        .enumerate()
+        .find(|(_, index)| {
+            app.palette_plugin_row(**index)
+                .is_some_and(|(_, subtitle)| subtitle == "Open Current Tool in New Window")
+        })
+        .expect("命令面板应列出新窗口打开当前工具");
+    app.overlays.picker.selected = position;
+    app.palette_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.toolkit.active, Some(tool));
+}

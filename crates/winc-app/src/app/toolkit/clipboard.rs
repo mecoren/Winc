@@ -5,6 +5,22 @@ use super::*;
 /// 全局剪贴板检测提示条的高度（逻辑像素）。
 pub(crate) const CLIPBOARD_BAR_H: f32 = 30.0;
 
+/// 把检测原因键映射为当前语言的提示文字（命令面板与全局提示条共用）。
+pub(crate) fn detection_reason_text(reason: &str) -> &'static str {
+    match reason {
+        "chrome.detect.reason_pem" => t!("tools-detect-reason-pem"),
+        "chrome.detect.reason_key_pem" => t!("tools-detect-reason-key-pem"),
+        "chrome.detect.reason_jwt" => t!("tools-detect-reason-jwt"),
+        "chrome.detect.reason_json" => t!("tools-detect-reason-json"),
+        "chrome.detect.reason_base64" => t!("tools-detect-reason-base64"),
+        "chrome.detect.reason_url_encoded" => t!("tools-detect-reason-url-encoded"),
+        "chrome.detect.reason_timestamp" => t!("tools-detect-reason-timestamp"),
+        "chrome.detect.reason_hash" => t!("tools-detect-reason-hash"),
+        "chrome.detect.reason_url" => t!("tools-detect-reason-url"),
+        _ => t!("tools-detect-bar-label"),
+    }
+}
+
 impl App {
     /// 全局剪贴板检测提示条是否显示。
     pub(crate) fn clipboard_bar_visible(&self) -> bool {
@@ -94,7 +110,7 @@ impl App {
     }
 
     /// 点击全局检测条中的建议工具：打开工具并把剪贴板原文填入输入。
-    pub(super) fn toolkit_detect_open(&mut self, index: usize) {
+    pub(crate) fn toolkit_detect_open(&mut self, index: usize) {
         let Some(detection) = self.toolkit.detect_tools.get(index).copied() else {
             return;
         };

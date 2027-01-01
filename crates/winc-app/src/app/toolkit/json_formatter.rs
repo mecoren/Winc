@@ -837,6 +837,19 @@ impl App {
             self.request_redraw();
             return true;
         }
+        if self
+            .toolkit
+            .compare_tab_rect
+            .is_some_and(|rect| rect.contains(x, y))
+        {
+            let (dx, dy) = self.wheel_distance(delta, false);
+            let delta = if dx.abs() > dy.abs() { dx } else { dy };
+            let max = self.toolkit.compare_tab_max_scroll.max(0.0);
+            self.toolkit.compare_tab_scroll =
+                (self.toolkit.compare_tab_scroll - delta).clamp(0.0, max);
+            self.request_redraw();
+            return true;
+        }
         if self.toolkit.regex_panel.is_some()
             && self
                 .toolkit

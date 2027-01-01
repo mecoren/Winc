@@ -305,3 +305,5 @@ tools-table-column = Column { $n }
 tools-table-copy-tsv = Copy TSV
 tools-table-copy-markdown = Markdown
 tools-table-export-csv = CSV
+tools-popout-current = Open current tool in new window
+tools-recent = Recently used

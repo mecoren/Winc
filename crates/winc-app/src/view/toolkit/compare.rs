@@ -148,16 +148,52 @@ pub(super) fn draw_compare_toolbar(app: &mut App, frame: &mut Frame<'_>) {
         })
         .collect();
     let tab_y = l.top_bar.y + (l.top_bar.h - TAB_HEIGHT) / 2.0;
-    let mut x = tabs_clip.x;
-    for (index, title, pinned) in tabs {
-        let ui_font = Font::ui(app.fonts.ui);
-        let text_w = frame.measure(ui_font, &title).min(DOC_TAB_MAX_W - 80.0);
-        let width = (10.0 + 14.0 + 6.0 + text_w + 6.0 + 22.0).clamp(TAB_WIDTH_MIN, DOC_TAB_MAX_W);
+    let widths: Vec<f32> = tabs
+        .iter()
+        .map(|(_, title, _)| {
+            let text_w = frame
+                .measure(Font::ui(app.fonts.ui), title)
+                .min(DOC_TAB_MAX_W - 80.0);
+            (10.0 + 14.0 + 6.0 + text_w + 6.0 + 22.0).clamp(TAB_WIDTH_MIN, DOC_TAB_MAX_W)
+        })
+        .collect();
+    let total_w: f32 = widths.iter().map(|width| *width + 2.0).sum();
+    let max_scroll = (total_w - tabs_clip.w).max(0.0);
+    app.toolkit.compare_tab_max_scroll = max_scroll;
+    app.toolkit.compare_tab_rect = Some(tabs_clip);
+    if app.toolkit.compare_tab_seen_active != active_index {
+        app.toolkit.compare_tab_seen_active = active_index;
+        if let Some(position) = tabs
+            .iter()
+            .position(|(index, _, _)| Some(*index) == active_index)
+        {
+            let start: f32 = widths[..position].iter().map(|width| *width + 2.0).sum();
+            let end = start + widths[position];
+            let mut scroll = app.toolkit.compare_tab_scroll;
+            if start < scroll {
+                scroll = start;
+            }
+            if end > scroll + tabs_clip.w {
+                scroll = end - tabs_clip.w;
+            }
+            app.toolkit.compare_tab_scroll = scroll.clamp(0.0, max_scroll);
+        }
+    }
+    let tab_scroll = app.toolkit.compare_tab_scroll.clamp(0.0, max_scroll);
+    app.toolkit.compare_tab_scroll = tab_scroll;
+    let mut x = tabs_clip.x - tab_scroll;
+    for ((index, title, pinned), width) in tabs.into_iter().zip(widths) {
         if x >= tabs_clip.right() {
             break;
         }
         let tab = Rect::new(x, tab_y, width, TAB_HEIGHT);
-        let tab_clip = Rect::new(tab.x, tab.y, tab.w.min(tabs_clip.right() - tab.x), tab.h);
+        if tab.right() <= tabs_clip.x {
+            x += width + 2.0;
+            continue;
+        }
+        let left = tab.x.max(tabs_clip.x);
+        let right = tab.right().min(tabs_clip.right());
+        let tab_clip = Rect::new(left, tab.y, (right - left).max(0.0), tab.h);
         let active = active_index == Some(index);
         let tab_hit = ToolkitHit::CompareDocTab(index);
         let close_hit = ToolkitHit::CompareDocClose(index);

@@ -5,22 +5,6 @@ use crate::app::toolkit::ToolkitHit;
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
 
-/// 把检测原因的 i18n 键映射为当前语言的提示文字。
-fn reason_text(reason: &str) -> String {
-    match reason {
-        "chrome.detect.reason_pem" => t!("tools-detect-reason-pem").to_owned(),
-        "chrome.detect.reason_key_pem" => t!("tools-detect-reason-key-pem").to_owned(),
-        "chrome.detect.reason_jwt" => t!("tools-detect-reason-jwt").to_owned(),
-        "chrome.detect.reason_json" => t!("tools-detect-reason-json").to_owned(),
-        "chrome.detect.reason_base64" => t!("tools-detect-reason-base64").to_owned(),
-        "chrome.detect.reason_url_encoded" => t!("tools-detect-reason-url-encoded").to_owned(),
-        "chrome.detect.reason_timestamp" => t!("tools-detect-reason-timestamp").to_owned(),
-        "chrome.detect.reason_hash" => t!("tools-detect-reason-hash").to_owned(),
-        "chrome.detect.reason_url" => t!("tools-detect-reason-url").to_owned(),
-        other => other.to_owned(),
-    }
-}
-
 /// 绘制全局剪贴板检测提示条并登记点击区域。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let Some(area) = app.clipboard_bar_rect() else {
@@ -66,7 +50,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         };
         let text = format!(
             "{} · {}",
-            reason_text(detection.reason),
+            crate::app::toolkit::detection_reason_text(detection.reason),
             entry.name.text(english)
         );
         let width = frame.measure(Font::ui(app.fonts.ui_small), &text) + 18.0;

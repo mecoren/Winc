@@ -88,6 +88,12 @@ fn text(app: &App, id: winc_editor::DocumentId) -> String {
 
 /// 启用工具箱，在侧栏工具列表中点开工具 `tool`。
 fn open_tool(app: &mut App, tool: ToolId) {
+    if !has_hit(app, ToolkitHit::Tool(tool)) {
+        app.toolkit_open_tool(tool);
+        app.relayout();
+        paint(app);
+        return;
+    }
     press(app, ToolkitHit::Tool(tool));
     paint(app);
 }
@@ -114,6 +120,12 @@ fn tools_sidebar_groups_and_editor_default() {
     );
     assert!(app.layout.sidebar.w > 0.0);
     assert_eq!(app.toolkit_page(), None, "默认显示文本编辑器");
+    let max_scroll = (app.toolkit_sidebar_content_height() - app.layout.tree.h).max(0.0);
+    assert!(max_scroll > 0.0, "工具目录超出视口时应可滚动");
+    assert!(
+        !has_hit(&app, ToolkitHit::Tool(ToolId::TextCompare)),
+        "视口外的工具不应登记点击区域"
+    );
     for hit in [
         ToolkitHit::Editor,
         ToolkitHit::Group(0),
@@ -128,11 +140,19 @@ fn tools_sidebar_groups_and_editor_default() {
         ToolkitHit::Tool(ToolId::Base64Codec),
         ToolkitHit::Tool(ToolId::TextCompare),
     ] {
-        assert!(
-            app.hits.toolkit.iter().any(|(_, h)| *h == hit),
-            "侧栏应有 {hit:?}"
-        );
+        let mut found = false;
+        for step in 0..=10 {
+            app.panels.tree.scroll = max_scroll * step as f32 / 10.0;
+            paint(&mut app);
+            if has_hit(&app, hit) {
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "侧栏应有 {hit:?}");
     }
+    app.panels.tree.scroll = 0.0;
+    paint(&mut app);
 
     // 折叠 JSON 所在分类（编解码器、测试工具、格式化工具、生成器、文本处理）后子工具隐藏，再次展开恢复。
     press(&mut app, ToolkitHit::Group(2));
@@ -255,8 +275,7 @@ fn toolkit_shortcuts_run_clear_and_copy() {
     assert_eq!(text(&app, output), "");
 
     // Base64 同样支持 Ctrl+Enter 执行与 Ctrl+L 清空。
-    press(&mut app, ToolkitHit::Tool(ToolId::Base64Codec));
-    paint(&mut app);
+    open_tool(&mut app, ToolId::Base64Codec);
     let b64_input = app.toolkit.base64.input.expect("应有输入文档");
     let b64_output = app.toolkit.base64.output.expect("应有输出文档");
     // Base64 默认方向为解码。
@@ -268,8 +287,7 @@ fn toolkit_shortcuts_run_clear_and_copy() {
     assert_eq!(text(&app, b64_output), "");
 
     // 文本比较不注册 qraft 的这组快捷键。
-    press(&mut app, ToolkitHit::Tool(ToolId::TextCompare));
-    paint(&mut app);
+    open_tool(&mut app, ToolId::TextCompare);
     assert!(!app.toolkit_shortcut_key(&Key::Named(NamedKey::Enter), "", true, false));
     assert!(!app.toolkit_shortcut_key(&Key::Character("l".into()), "l", true, false));
 }
@@ -2309,4 +2327,52 @@ fn tool_switch_preserves_json_view_and_regex_panel() {
     open_tool(&mut app, ToolId::Generic("regex_tester"));
     paint(&mut app);
     assert_eq!(app.toolkit.regex_panel, panel, "切回正则应保留侧面板");
+}
+
+#[test]
+fn recent_tools_are_shown_in_toolkit_sidebar() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Generic("video_to_gif"));
+    assert_eq!(app.toolkit_recent_rows(), [ToolId::Generic("video_to_gif")]);
+    press(&mut app, ToolkitHit::Editor);
+    app.panels.tree.scroll = 0.0;
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::Tool(ToolId::Generic("video_to_gif"))),
+        "最近使用的末尾工具应在侧栏顶部直接可见"
+    );
+}
+
+#[test]
+fn compare_tabs_scroll_and_reveal_active_document() {
+    use winit::event::MouseScrollDelta;
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    for _ in 0..10 {
+        press(&mut app, ToolkitHit::CompareDocNew);
+        paint(&mut app);
+    }
+    assert_eq!(app.toolkit.compare_docs.len(), 11);
+    assert!(
+        app.toolkit.compare_tab_max_scroll > 0.0,
+        "多个比较文档应产生横向滚动量"
+    );
+    assert!(
+        app.toolkit.compare_tab_scroll > 0.0,
+        "激活标签应自动滚入视野"
+    );
+    let active = app.compare_active_index().expect("激活比较文档");
+    assert!(
+        has_hit(&app, ToolkitHit::CompareDocTab(active)),
+        "激活标签应可见"
+    );
+    let rect = app.toolkit.compare_tab_rect.expect("标签条矩形");
+    let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    let before = app.toolkit.compare_tab_scroll;
+    assert!(app.toolkit_scroll_wheel(point.0, point.1, MouseScrollDelta::LineDelta(0.0, 2.0)));
+    assert!(
+        app.toolkit.compare_tab_scroll < before,
+        "滚轮应横向滚动标签条"
+    );
 }

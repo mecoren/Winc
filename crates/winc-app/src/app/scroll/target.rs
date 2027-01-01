@@ -498,8 +498,12 @@ impl App {
             ScrollTarget::Problems => self.problems_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => {
-                let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
-                tree_max_scroll(self.layout.tree, rows)
+                if self.panels.sidebar.view == winc_layout::SidebarView::Tools {
+                    (self.toolkit_sidebar_content_height() - self.layout.tree.h).max(0.0)
+                } else {
+                    let rows = self.editor.workspace.as_ref().map_or(0, |w| w.rows().len());
+                    tree_max_scroll(self.layout.tree, rows)
+                }
             }
             ScrollTarget::LogDetails => self.git.log.details_max,
             ScrollTarget::LogCommitInfo => self.git.log.commit_info_max,

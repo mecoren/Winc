@@ -569,6 +569,10 @@ impl App {
         self.relayout();
 
         // 切回文件树时，按设置定位从搜索中打开的当前文件，滚动文件树使其可见。
+        if view == SidebarView::Tools {
+            self.panels.tree.scroll = 0.0;
+            self.panels.tree.scroll_x = 0.0;
+        }
         if view == SidebarView::Files {
             self.clamp_tree_scroll();
             self.auto_reveal_active();

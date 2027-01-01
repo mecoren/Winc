@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::app::Focus;
-use crate::app::toolkit::{toolkit_category_slot, toolkit_visible_categories};
+use crate::app::toolkit::{
+    toolkit_category_slot, toolkit_search_tools, toolkit_visible_categories,
+};
 use winc_i18n::Locale;
 use winc_toolkit::catalog::{self, Category};
 
@@ -28,37 +30,6 @@ fn entry(tool: ToolId) -> &'static catalog::CatalogEntry {
 /// 返回工具在列表与标签中显示的名称。
 pub(super) fn tool_label(tool: ToolId) -> &'static str {
     entry(tool).name.text(english())
-}
-
-/// 返回工具用于搜索的文本：中英文名称、描述与关键词，附带下划线拆成空格的标识。
-fn tool_search_text(tool: ToolId) -> String {
-    let entry = entry(tool);
-    format!(
-        "{} {} {} {} {} {}",
-        entry.name.zh,
-        entry.name.en,
-        entry.description.zh,
-        entry.description.en,
-        entry.keywords.join(" "),
-        tool.id().replace('_', " "),
-    )
-}
-
-/// 在已选工具中按模糊匹配返回搜索结果（得分高的在前，同分保持目录顺序）。
-fn search_tools(query: &str) -> Vec<ToolId> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let mut scored: Vec<(i32, ToolId)> = catalog::implemented()
-        .filter_map(|entry| ToolId::from_id(entry.id))
-        .filter_map(|tool| {
-            let target = tool_search_text(tool).to_lowercase();
-            winc_toolkit::fuzzy::fuzzy_score(&query, &target).map(|score| (score, tool))
-        })
-        .collect();
-    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
-    scored.into_iter().map(|(_, tool)| tool).collect()
 }
 
 /// 分类在侧栏使用的图标。
@@ -161,8 +132,12 @@ fn draw_search_field(app: &mut App, frame: &mut Frame<'_>) -> Rect {
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let query = app.toolkit.search.text().trim().to_owned();
     draw_search_field(app, frame);
+    let list_rect = app.layout.tree;
+    let max_scroll = (app.toolkit_sidebar_content_height() - list_rect.h).max(0.0);
+    let scroll = app.panels.tree.scroll.clamp(0.0, max_scroll);
+    app.panels.tree.scroll = scroll;
     if !query.is_empty() {
-        draw_search_results(app, frame, &query);
+        draw_search_results(app, frame, &query, scroll);
         return;
     }
     let l = app.layout;
@@ -171,7 +146,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     let clip = list.intersect(clip);
     let x = list.x + SIDEBAR_PAD;
     let w = (list.w - 2.0 * SIDEBAR_PAD).max(0.0);
-    let mut y = list.y + 6.0;
+    let mut y = list.y + 6.0 - scroll;
 
     // 第一项：文本编辑器，默认选中（没有打开工具页时）。
     let row = Rect::new(x, y, w, SIDEBAR_ROW_H);
@@ -209,6 +184,32 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
             clip,
         );
         y += SIDEBAR_ROW_H + 2.0;
+    }
+
+    // 最近使用：Winc 没有独立欢迎页，在侧栏工具箱中平铺最近打开的工具。
+    let recents = app.toolkit_recent_rows();
+    if !recents.is_empty() {
+        let label = t!("tools-recent");
+        let label_rect = Rect::new(x + 6.0, y, (w - 12.0).max(0.0), 20.0);
+        let color = app.palette.text_dim;
+        ui_text_small(frame, app, label_rect.x, label_rect, label, color, clip);
+        y += 22.0;
+        for tool in recents {
+            let row = Rect::new(x, y, w, SIDEBAR_ROW_H);
+            draw_sidebar_leaf(
+                app,
+                frame,
+                row,
+                SidebarRow {
+                    label: tool_label(tool),
+                    icon: tool_icon(tool),
+                },
+                app.toolkit.active == Some(tool),
+                ToolkitHit::Tool(tool),
+                clip,
+            );
+            y += SIDEBAR_ROW_H + 2.0;
+        }
     }
 
     for (index, (slot, label, icon, tools)) in tool_groups().into_iter().enumerate() {
@@ -259,13 +260,13 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制搜索结果：扁平列表（与 qraft 搜索态一致），无结果时显示提示。
-fn draw_search_results(app: &mut App, frame: &mut Frame<'_>, query: &str) {
+fn draw_search_results(app: &mut App, frame: &mut Frame<'_>, query: &str, scroll: f32) {
     let l = app.layout;
     let list = l.tree;
     let clip = list.intersect(l.sidebar);
     let x = list.x + SIDEBAR_PAD;
     let w = (list.w - 2.0 * SIDEBAR_PAD).max(0.0);
-    let results = search_tools(query);
+    let results = toolkit_search_tools(query);
     if results.is_empty() {
         let p = &*app.palette;
         let text = t!("tools-search-empty", query = query);
@@ -274,7 +275,7 @@ fn draw_search_results(app: &mut App, frame: &mut Frame<'_>, query: &str) {
         ui_text_small(frame, app, row.x, row, &text, p.text_muted, clip);
         return;
     }
-    let mut y = list.y + 6.0;
+    let mut y = list.y + 6.0 - scroll;
     for tool in results {
         let row = Rect::new(x, y, w, SIDEBAR_ROW_H);
         draw_sidebar_leaf(
@@ -323,7 +324,10 @@ fn draw_sidebar_group(
         p.text_muted,
         clip,
     );
-    app.hits.toolkit.push((row, hit));
+    let visible = row.intersect(clip);
+    if visible.w > 0.0 && visible.h > 0.0 {
+        app.hits.toolkit.push((visible, hit));
+    }
 }
 
 /// 绘制一个工具（子）行：左侧强调条、图标与名称；选中时铺选中底色，悬停时铺悬停色。
@@ -352,5 +356,8 @@ fn draw_sidebar_leaf(
     };
     (content.icon)(frame, (row.x + 16.0, center(row).1), color, clip);
     ui_text(frame, app, row.x + 32.0, row, content.label, color, clip);
-    app.hits.toolkit.push((row, hit));
+    let visible = row.intersect(clip);
+    if visible.w > 0.0 && visible.h > 0.0 {
+        app.hits.toolkit.push((visible, hit));
+    }
 }

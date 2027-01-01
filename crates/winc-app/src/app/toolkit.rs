@@ -8,6 +8,7 @@
 mod auto;
 mod catalog;
 mod clipboard;
+pub(crate) use clipboard::detection_reason_text;
 mod codec;
 mod compare_docs;
 mod files;
@@ -40,7 +41,7 @@ use winit::event::MouseScrollDelta;
 use super::*;
 use winc_toolkit::catalog::Category;
 
-pub(crate) use catalog::{toolkit_category_slot, toolkit_visible_categories};
+pub(crate) use catalog::{toolkit_category_slot, toolkit_search_tools, toolkit_visible_categories};
 
 /// 工具页输入、输出两手栏头部的高度（逻辑像素）：与 qraft 的编辑器标题栏同高（26，含 1 像素底线）。
 pub(crate) const TOOL_HEADER_H: f32 = 26.0;
@@ -731,6 +732,14 @@ pub(crate) struct ToolkitState {
     pub compare_similarity: Option<f32>,
     /// 文本比较是否显示页内实时差异面板。
     pub compare_inline: bool,
+    /// 文本比较文档标签条的横向滚动偏移。
+    pub compare_tab_scroll: f32,
+    /// 文本比较文档标签条的最大横向滚动量（绘制时更新）。
+    pub compare_tab_max_scroll: f32,
+    /// 上一次已自动滚入视野的文本比较激活文档下标。
+    pub compare_tab_seen_active: Option<usize>,
+    /// 文本比较文档标签条的矩形（绘制时更新，滚轮命中用）。
+    pub compare_tab_rect: Option<Rect>,
     /// 页内实时差异面板的文本内容。
     pub compare_inline_text: String,
     /// 等待保存的补丁文本。
@@ -1530,6 +1539,8 @@ impl App {
         self.toolkit.simple_table_rect = None;
         self.toolkit.simple_matrix = false;
         self.toolkit.simple_table_export = false;
+        self.toolkit.compare_tab_rect = None;
+        self.toolkit.compare_tab_max_scroll = 0.0;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
         self.toolkit.json_precision_open = false;
@@ -1806,6 +1817,8 @@ impl App {
         self.toolkit.simple_table_rect = None;
         self.toolkit.simple_matrix = false;
         self.toolkit.simple_table_export = false;
+        self.toolkit.compare_tab_rect = None;
+        self.toolkit.compare_tab_max_scroll = 0.0;
         self.toolkit.json_precision_open = false;
         self.toolkit.json_precision_anchor = None;
         if self.focus == Focus::Toolkit {
