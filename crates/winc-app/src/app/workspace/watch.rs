@@ -93,10 +93,6 @@ impl Default for Rereads {
     }
 }
 
-/// 工作区外同时监视的文档父目录上限：避免打开分散在大量不同目录中的文件时耗尽系统监视名额，
-/// 超出上限的外部文件仍会在窗口获焦或手动重新加载时同步。
-const MAX_DOC_WATCHERS: usize = 32;
-
 /// 后台启动好的监视：目录、是否仅非递归监视，以及监视器（启动失败时为 `None`）。
 pub(in crate::app) type Started = Arc<Mutex<Vec<(PathBuf, bool, Option<Watcher>)>>>;
 
@@ -525,7 +521,7 @@ impl App {
         }
     }
 
-    /// 工作区监视范围外的文档和共享预览产物的父目录，去重后最多 [`MAX_DOC_WATCHERS`] 个。
+    /// 工作区监视范围外的文档和共享预览产物的父目录，去重后全部监视（与 qraft 一致）。
     fn external_document_dirs(&self) -> Vec<PathBuf> {
         let mut watched_roots: Vec<PathBuf> = self
             .editor
@@ -551,9 +547,6 @@ impl App {
             };
             if !dirs.iter().any(|d| d == parent) {
                 dirs.push(parent.to_path_buf());
-                if dirs.len() >= MAX_DOC_WATCHERS {
-                    break;
-                }
             }
         }
         dirs
