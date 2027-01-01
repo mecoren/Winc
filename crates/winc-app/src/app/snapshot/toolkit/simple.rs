@@ -2099,6 +2099,15 @@ fn image_tools_render_native_preview_cards() {
     press(&mut app, ToolkitHit::SimpleOption(0, 1));
     paint(&mut app);
     assert!(app.toolkit.simple_preview.is_none());
+    // 扫描模式选中图片后显示源图预览，结果文本仍在输出窗格。
+    app.toolkit.simple.fields[0].set_text(&image_text);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(matches!(
+        app.toolkit.simple_preview,
+        Some(crate::app::toolkit::SimplePreview::SourceImage(_))
+    ));
 
     // 色盲模拟：四宫格包含原图与三种色觉缺陷（用彩色 BMP 验证矩阵确实改变像素）。
     let color_path = dir.path().join("color.bmp");

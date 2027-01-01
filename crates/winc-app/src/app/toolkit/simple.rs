@@ -3779,7 +3779,20 @@ impl App {
             .unwrap_or_default();
         match id {
             "qrcode_tool" => {
-                if self.toolkit.simple.choices[0] != 0 || !output.contains("<svg") {
+                if self.toolkit.simple.choices[0] == 1 {
+                    if output.trim().is_empty() {
+                        return None;
+                    }
+                    let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                    if path.is_empty() {
+                        return None;
+                    }
+                    return Some(SimplePreview::SourceImage(preview_load(
+                        std::path::Path::new(&path),
+                        1200,
+                    )?));
+                }
+                if !output.contains("<svg") {
                     return None;
                 }
                 let input = self.toolkit_docs_text(tool)?;
