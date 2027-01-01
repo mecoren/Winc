@@ -2865,14 +2865,14 @@ const PNG: SimpleSpec = SimpleSpec {
                 zh: "压缩等级 1-6",
                 en: "Level 1-6",
             },
-            default: "6",
+            default: "2",
         },
         SimpleField {
             label: Localized {
                 zh: "颜色数 (64/128/192/255)",
                 en: "Colors (64/128/192/255)",
             },
-            default: "128",
+            default: "192",
         },
     ],
 };
@@ -3643,8 +3643,8 @@ fn run_with_hooks(
             }
         }
         "png_compressor" => {
-            let level = fields[1].trim().parse::<usize>().unwrap_or(6);
-            let colors = fields[2].trim().parse::<usize>().unwrap_or(128);
+            let level = fields[1].trim().parse::<usize>().unwrap_or(2);
+            let colors = fields[2].trim().parse::<usize>().unwrap_or(192);
             let paths = batch_paths(&fields[0]);
             if paths.len() > 1 {
                 let mut lines = Vec::new();

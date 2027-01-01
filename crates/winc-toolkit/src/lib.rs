@@ -29,6 +29,7 @@ pub mod paths;
 pub mod pdf_edit;
 pub mod pdf_form;
 pub mod pdf_overlay;
+pub mod png_tools;
 pub mod prefs;
 pub mod regex_lab;
 pub mod regex_reference;
