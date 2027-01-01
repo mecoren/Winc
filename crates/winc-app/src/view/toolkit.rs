@@ -23,7 +23,8 @@ use codec::{
 };
 use compare::{draw_compare_header, draw_compare_tab_menu, draw_compare_toolbar};
 use json_formatter::{
-    draw_json_header, draw_json_query, draw_json_tree, draw_send_menu, draw_tool_tabs,
+    draw_json_header, draw_json_query, draw_json_tree, draw_precision_panel, draw_send_menu,
+    draw_tool_tabs,
 };
 use json_menu::{draw_json_history, draw_json_menu, draw_json_tab_menu};
 pub(in crate::view) use sidebar::draw_sidebar;
@@ -81,6 +82,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.toolkit.menu.is_some() {
         draw_toolkit_menu(app, frame);
+    }
+    if app.toolkit_page() == Some(ToolId::JsonFormatter) && app.toolkit.json_precision_open {
+        draw_precision_panel(app, frame);
     }
     if app.toolkit_page() == Some(ToolId::JsonFormatter) && app.toolkit.json_menu.is_some() {
         draw_json_menu(app, frame);

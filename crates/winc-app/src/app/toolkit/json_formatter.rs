@@ -41,6 +41,8 @@ impl App {
                             elapsed_ms: started.elapsed().as_millis() as u64,
                         };
                         self.toolkit.json_precision = precision;
+                        self.toolkit.json_precision_open = false;
+                        self.toolkit.json_precision_anchor = None;
                         let language = self.editor.find_language("json");
                         self.toolkit_write_output(ToolId::JsonFormatter, title, &out, language);
                         self.toolkit_record_history(&text);

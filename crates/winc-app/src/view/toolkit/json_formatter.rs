@@ -53,7 +53,17 @@ pub(super) fn draw_tool_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let label = t!("tools-indent");
     let label_w = frame.measure(Font::ui(app.fonts.ui_small), label);
     let (_, segment_w) = segment_metrics(app, frame, &options);
-    let indent_w = label_w + 8.0 + segment_w;
+    let follow_label = t!("tools-indent-follow");
+    let has_override = app
+        .json_active_doc()
+        .is_some_and(|doc| doc.indent_override.is_some());
+    let follow_w = if has_override {
+        frame.measure(Font::ui(app.fonts.ui_small), follow_label) + 14.0
+    } else {
+        0.0
+    };
+    let follow_gap = if has_override { 6.0 } else { 0.0 };
+    let indent_w = label_w + 8.0 + follow_w + follow_gap + segment_w;
     let left = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
     let show_indent = right - 8.0 - indent_w - DOC_ADD_W - 8.0 >= left + DOC_ADD_W;
     let plus = Rect::new(
@@ -185,10 +195,37 @@ pub(super) fn draw_tool_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let p = &*app.palette;
             ui_text_small(frame, app, start, row, label, p.text_muted, clip);
         }
+        let mut segments_x = start + label_w + 8.0;
+        if has_override {
+            let follow = Rect::new(
+                segments_x,
+                l.top_bar.y + (l.top_bar.h - SEGMENT_H) / 2.0,
+                follow_w,
+                SEGMENT_H,
+            );
+            let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::IndentFollow);
+            let palette = std::sync::Arc::clone(&app.palette);
+            let p = &*palette;
+            if hovered {
+                frame.rect_clipped(follow, RADIUS_ROW, p.hover, clip);
+            }
+            let text_w = frame.measure(Font::ui(app.fonts.ui_small), follow_label);
+            ui_text_small(
+                frame,
+                app,
+                follow.x + (follow.w - text_w) / 2.0,
+                follow,
+                follow_label,
+                if hovered { p.text } else { p.text_dim },
+                clip,
+            );
+            app.hits.toolkit.push((follow, ToolkitHit::IndentFollow));
+            segments_x += follow_w + follow_gap;
+        }
         draw_segments_at(
             app,
             frame,
-            start + label_w + 8.0,
+            segments_x,
             l.top_bar.y + (l.top_bar.h - SEGMENT_H) / 2.0,
             &options,
             clip,
@@ -214,6 +251,7 @@ pub(super) fn draw_json_header(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制输入、输出两侧的报告条：左侧修复 / 展开报告，右侧大数字精度警示。
 fn draw_json_banners(app: &mut App, frame: &mut Frame<'_>, y: f32, mid: f32) {
     let height = app.toolkit_banner_h();
+    app.toolkit.json_precision_anchor = None;
     if height <= 0.0 {
         return;
     }
@@ -251,18 +289,92 @@ fn draw_json_banners(app: &mut App, frame: &mut Frame<'_>, y: f32, mid: f32) {
             count = count,
             sample = sample
         );
-        let warning = app.palette.warning;
-        frame.rect(right, warning.alpha(0.08));
-        draw_banner(
-            app,
-            frame,
-            right,
-            &text,
-            icons::warning,
-            warning,
-            ToolkitHit::PrecisionClose,
-        );
+        app.toolkit.json_precision_anchor = Some(right);
+        draw_precision_banner(app, frame, right, &text);
     }
+}
+
+/// 绘制精度警示条：点击正文展开/收起完整问题列表，右侧关闭按钮清空警示。
+fn draw_precision_banner(app: &mut App, frame: &mut Frame<'_>, rect: Rect, text: &str) {
+    if rect.w <= 0.0 {
+        return;
+    }
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let warning = p.warning;
+    frame.rect(rect, warning.alpha(0.08));
+    let cy = rect.y + rect.h / 2.0;
+    icons::warning(frame, (rect.x + 14.0, cy), warning, rect);
+    let close_rect = Rect::new(rect.right() - 22.0, rect.y, 22.0, rect.h);
+    let room = (close_rect.x - 6.0 - (rect.x + 26.0)).max(0.0);
+    let shown = ellipsize(frame, text, app.fonts.ui_small, room);
+    ui_text_small(frame, app, rect.x + 26.0, rect, &shown, p.text_muted, rect);
+    let close_hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::PrecisionClose);
+    if close_hovered {
+        frame.rect_clipped(close_rect.inset(2.0, 3.0), RADIUS_ROW, p.hover, rect);
+    }
+    icons::close(
+        frame,
+        center(close_rect),
+        5.5,
+        if close_hovered { p.text } else { p.text_muted },
+        rect,
+    );
+    // 关闭按钮先登记，命中时优先于整条警示正文。
+    app.hits
+        .toolkit
+        .push((close_rect, ToolkitHit::PrecisionClose));
+    let body = Rect::new(rect.x, rect.y, (rect.w - 22.0).max(0.0), rect.h);
+    if body.w > 0.0 {
+        app.hits.toolkit.push((body, ToolkitHit::PrecisionDetails));
+    }
+}
+
+/// 绘制精度问题完整列表（最多 20 条，格式与 qraft 的提示一致：`L行:C列 原文`）。
+pub(super) fn draw_precision_panel(app: &mut App, frame: &mut Frame<'_>) {
+    if !app.toolkit.json_precision_open || app.toolkit.json_precision.is_empty() {
+        return;
+    }
+    let Some(anchor) = app.toolkit.json_precision_anchor else {
+        return;
+    };
+    let lines: Vec<String> = app
+        .toolkit
+        .json_precision
+        .iter()
+        .take(20)
+        .map(|issue| format!("L{}:C{} {}", issue.line, issue.column, issue.raw))
+        .collect();
+    let line_h = 18.0_f32;
+    let window = app.layout.window;
+    let width = (anchor.w - 16.0)
+        .max(160.0)
+        .min((window.w - 16.0).max(160.0));
+    let x = (anchor.x + 8.0).clamp(
+        window.x + 8.0,
+        (window.right() - width - 8.0).max(window.x + 8.0),
+    );
+    let top = anchor.bottom() + 2.0;
+    let max_h = (app.layout.status.y - top - 8.0).max(40.0);
+    let height = (lines.len() as f32 * line_h + 12.0).min(max_h);
+    let rect = Rect::new(x, top, width, height);
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, window);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, window);
+    for (index, line) in lines.iter().enumerate() {
+        let y = rect.y + 6.0 + index as f32 * line_h;
+        if y + line_h > rect.bottom() - 2.0 {
+            break;
+        }
+        let row = Rect::new(rect.x + 10.0, y, (rect.w - 20.0).max(1.0), line_h);
+        let shown = ellipsize(frame, line, app.fonts.ui_small, row.w);
+        ui_text_small(frame, app, row.x, row, &shown, p.text_muted, window);
+    }
+    app.hits
+        .toolkit_overlay
+        .push((rect, ToolkitHit::PrecisionPanelBlock));
 }
 
 /// 绘制 JSON 剪贴板填充确认条：提示 + “填入”按钮 + 忽略按钮。

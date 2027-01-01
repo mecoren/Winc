@@ -127,6 +127,26 @@ impl App {
         super::prefs::schedule_save(self);
     }
 
+    /// 清除当前文档的缩进覆盖，恢复跟随全局缩进，并立即重新格式化当前输入。
+    pub(super) fn json_follow_global_indent(&mut self) {
+        let Some(index) = self.json_active_index() else {
+            return;
+        };
+        if self.toolkit.json_docs[index].indent_override.is_none() {
+            return;
+        }
+        self.toolkit.json_docs[index].indent_override = None;
+        if self.toolkit_page() == Some(ToolId::JsonFormatter)
+            && self
+                .toolkit_docs_text(ToolId::JsonFormatter)
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            self.toolkit_format(false);
+        }
+        super::prefs::schedule_save(self);
+        self.request_redraw();
+    }
+
     /// 激活下标为 `index` 的 JSON 文档：把内容载入输入文档、清空输出，并在内容非空时
     /// 安排 400ms 后的自动格式化。
     fn json_activate_index(&mut self, index: usize, schedule_auto: bool) {

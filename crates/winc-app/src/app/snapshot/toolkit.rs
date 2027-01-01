@@ -1189,6 +1189,48 @@ fn json_formatter_repairs_sorts_converts_and_keeps_history() {
 }
 
 #[test]
+fn json_precision_panel_lists_issues_and_indent_follows_global() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::JsonFormatter);
+    app.run(winc_editor::Command::Insert(
+        "{\"n\":123456789012345678901234567890,\"m\":12345678901234567890}".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Format);
+    paint(&mut app);
+
+    // 点击警示正文展开完整问题列表（最多 20 条），列表遮挡输出区，再次点击收起。
+    assert!(has_hit(&app, ToolkitHit::PrecisionDetails));
+    press(&mut app, ToolkitHit::PrecisionDetails);
+    paint(&mut app);
+    assert!(app.toolkit.json_precision_open);
+    assert!(has_hit(&app, ToolkitHit::PrecisionPanelBlock));
+    press(&mut app, ToolkitHit::PrecisionDetails);
+    paint(&mut app);
+    assert!(!app.toolkit.json_precision_open);
+    assert!(!has_hit(&app, ToolkitHit::PrecisionPanelBlock));
+
+    // 选择缩进后出现「跟随全局」按钮；点击清除当前文档缩进覆盖并重新格式化。
+    press(
+        &mut app,
+        ToolkitHit::Indent(winc_toolkit::json::Indent::Four),
+    );
+    paint(&mut app);
+    assert!(
+        app.json_active_doc()
+            .is_some_and(|doc| doc.indent_override.is_some())
+    );
+    assert!(has_hit(&app, ToolkitHit::IndentFollow));
+    press(&mut app, ToolkitHit::IndentFollow);
+    paint(&mut app);
+    assert!(
+        app.json_active_doc()
+            .is_some_and(|doc| doc.indent_override.is_none())
+    );
+    assert!(!has_hit(&app, ToolkitHit::IndentFollow));
+}
+
+#[test]
 fn json_formatter_shows_and_closes_report_and_precision_banners() {
     use std::time::Instant;
 

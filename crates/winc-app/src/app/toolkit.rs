@@ -217,6 +217,12 @@ pub(crate) enum ToolkitHit {
     RepairReportClose,
     /// JSON：关闭精度警示条。
     PrecisionClose,
+    /// JSON：展开或收起精度问题完整列表。
+    PrecisionDetails,
+    /// JSON：清除当前文档的缩进覆盖，恢复跟随全局。
+    IndentFollow,
+    /// JSON 精度问题列表：遮挡下方内容，不触发动作。
+    PrecisionPanelBlock,
     /// JSON：选择一种键排序。
     SortPick(SortMode, bool),
     /// JSON：选择一种转换目标。
@@ -540,6 +546,10 @@ pub(crate) struct ToolkitState {
     pub json_repair_report: Option<String>,
     /// 最近一次格式化发现的大数字精度问题；为空时不显示警示条。
     pub json_precision: Vec<json_ops::PrecisionIssue>,
+    /// 精度警示条是否展开了完整问题列表。
+    pub json_precision_open: bool,
+    /// 精度警示条的屏幕矩形（绘制时更新，供问题列表定位）。
+    pub json_precision_anchor: Option<Rect>,
     /// 输入被识别为 JSON 之外的格式时的提示（如「已识别 YAML」）。
     pub json_format_hint: Option<String>,
     /// 输入是转义后的 JSON 字符串（显示一键去除转义提示）。
@@ -1135,7 +1145,17 @@ impl App {
             ToolkitHit::ExpandNested => self.toolkit_expand_nested(),
             ToolkitHit::JsonMenuOpen(menu) => self.toolkit_open_json_menu(menu),
             ToolkitHit::RepairReportClose => self.toolkit.json_repair_report = None,
-            ToolkitHit::PrecisionClose => self.toolkit.json_precision.clear(),
+            ToolkitHit::PrecisionClose => {
+                self.toolkit.json_precision.clear();
+                self.toolkit.json_precision_open = false;
+            }
+            ToolkitHit::PrecisionDetails => {
+                if !self.toolkit.json_precision.is_empty() {
+                    self.toolkit.json_precision_open = !self.toolkit.json_precision_open;
+                }
+            }
+            ToolkitHit::IndentFollow => self.json_follow_global_indent(),
+            ToolkitHit::PrecisionPanelBlock => {}
             ToolkitHit::SortPick(mode, descending) => {
                 self.toolkit.json_menu = None;
                 self.toolkit_sort_by(mode, descending);
@@ -1395,6 +1415,8 @@ impl App {
         self.toolkit.json_view = JsonView::Text;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
+        self.toolkit.json_precision_open = false;
+        self.toolkit.json_precision_anchor = None;
         self.toolkit.json_format_hint = None;
         self.toolkit.json_escaped_hint = false;
         self.toolkit.json_query_key = None;
@@ -1601,6 +1623,8 @@ impl App {
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.json_precision_open = false;
+        self.toolkit.json_precision_anchor = None;
         if self.focus == Focus::Toolkit {
             self.set_focus(Focus::Editor);
         }

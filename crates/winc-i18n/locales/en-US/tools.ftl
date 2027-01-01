@@ -23,6 +23,7 @@ tools-compare-a-title = Text A
 tools-compare-b-title = Text B
 tools-compare-diff-title = Text Compare
 tools-indent = Indent
+tools-indent-follow = Follow global
 tools-indent-two = 2 spaces
 tools-indent-four = 4 spaces
 tools-indent-tab = Tab

@@ -23,6 +23,7 @@ tools-compare-a-title = 文本 A
 tools-compare-b-title = 文本 B
 tools-compare-diff-title = 文本比较
 tools-indent = 缩进
+tools-indent-follow = 跟随全局
 tools-indent-two = 2 空格
 tools-indent-four = 4 空格
 tools-indent-tab = 制表符
