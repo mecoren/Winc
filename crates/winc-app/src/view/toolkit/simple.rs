@@ -1211,13 +1211,17 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
             let header_h = 26.0_f32;
             let row_h = 24.0_f32;
             let columns = table.headers.len().max(1);
-            let col_w = (inner.w / columns as f32).max(72.0);
+            let col_w = (inner.w / columns as f32).max(110.0);
             let view = Rect::new(
                 inner.x,
                 body_top,
                 inner.w,
                 (inner.bottom() - body_top).max(1.0),
             );
+            let max_scroll_x = (columns as f32 * col_w - view.w).max(0.0);
+            app.toolkit.simple_table_max_scroll_x = max_scroll_x;
+            let scroll_x = app.toolkit.simple_table_scroll_x.clamp(0.0, max_scroll_x);
+            app.toolkit.simple_table_scroll_x = scroll_x;
             if view.h > header_h {
                 let header = Rect::new(view.x, view.y, view.w, header_h);
                 frame.rect_clipped(header, 0.0, p.sidebar_bg, area);
@@ -1229,19 +1233,14 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 );
                 let sort_col = app.toolkit.simple_table_sort;
                 for column in 0..columns {
-                    let cell_x = header.x + column as f32 * col_w;
-                    if cell_x >= header.right() {
-                        break;
+                    let cell_x = header.x + column as f32 * col_w - scroll_x;
+                    if cell_x + col_w <= header.x || cell_x >= header.right() {
+                        continue;
                     }
-                    let cell = Rect::new(
-                        cell_x,
-                        header.y,
-                        col_w.min(header.right() - cell_x),
-                        header.h,
-                    );
+                    let cell = Rect::new(cell_x, header.y, col_w, header.h);
                     let hit = ToolkitHit::SimpleTableSort(column);
                     if table.sortable && app.pointer.hover == Hover::Toolkit(hit) {
-                        frame.rect_clipped(cell, 0.0, p.hover, area);
+                        frame.rect_clipped(cell, 0.0, p.hover, header);
                     }
                     let label = table.headers.get(column).map_or("", String::as_str);
                     let sorted = sort_col.filter(|(col, _)| *col == column);
@@ -1263,7 +1262,7 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                         } else {
                             p.text_muted
                         },
-                        area,
+                        header,
                     );
                     if let Some((_, descending)) = sorted {
                         let direction = if descending {
@@ -1277,11 +1276,11 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                             7.0,
                             direction,
                             p.text,
-                            area,
+                            header,
                         );
                     }
                     if table.sortable {
-                        let hit_rect = cell.intersect(area);
+                        let hit_rect = cell.intersect(header);
                         if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
                             app.hits.toolkit_overlay.push((hit_rect, hit));
                         }
@@ -1319,16 +1318,12 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                             }
                             if y + row_h > rows_clip.y {
                                 for column in 0..columns {
-                                    let cell_x = rows_clip.x + column as f32 * col_w;
-                                    if cell_x >= rows_clip.right() {
-                                        break;
+                                    let cell_x = rows_clip.x + column as f32 * col_w - scroll_x;
+                                    if cell_x + col_w <= rows_clip.x || cell_x >= rows_clip.right()
+                                    {
+                                        continue;
                                     }
-                                    let cell = Rect::new(
-                                        cell_x,
-                                        y,
-                                        col_w.min(rows_clip.right() - cell_x),
-                                        row_h,
-                                    );
+                                    let cell = Rect::new(cell_x, y, col_w, row_h);
                                     let value = row.get(column).map_or("", String::as_str);
                                     let text = ellipsize(
                                         frame,

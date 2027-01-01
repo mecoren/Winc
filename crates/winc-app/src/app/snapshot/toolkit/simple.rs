@@ -1067,9 +1067,20 @@ fn cron_presets_and_field_validation_match_qraft() {
         text(&app, output)
     );
 
-    // 开启秒字段后，预设自动补齐秒位并正常解析 6 段。
+    // 开启秒字段后，5 段表达式直接报字段数量错误；预设仍自动补齐秒位。
     press(&mut app, ToolkitHit::SimpleToggle(0));
     paint(&mut app);
+    app.set_focus(Focus::Editor);
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("*/5 * * * *".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(
+        text(&app, output).contains("must have 6 fields"),
+        "output: {:?}",
+        text(&app, output)
+    );
     press(&mut app, ToolkitHit::SimpleAction(1));
     paint(&mut app);
     assert_eq!(text(&app, input), "0 */5 * * * *");
@@ -2777,4 +2788,34 @@ fn structured_output_tools_render_copyable_rows_and_batch_table() {
         }
         _ => panic!("批量图像工具应生成结果表格"),
     }
+}
+
+#[test]
+fn wide_table_preview_scrolls_horizontally() {
+    use winit::event::MouseScrollDelta;
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_array_table");
+    app.run(winc_editor::Command::Insert(
+        r#"[{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8}]"#.into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(
+        app.toolkit.simple_table_max_scroll_x > 0.0,
+        "宽表格应允许横向滚动"
+    );
+    let rect = app.toolkit.simple_table_rect.expect("表格矩形");
+    let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    assert!(app.toolkit_scroll_wheel(point.0, point.1, MouseScrollDelta::LineDelta(0.0, -2.0)));
+    assert!(
+        app.toolkit.simple_table_scroll_x > 0.0,
+        "滚动后应立即更新横向偏移：dx_state={} max_x={}",
+        app.toolkit.simple_table_scroll_x,
+        app.toolkit.simple_table_max_scroll_x
+    );
+    paint(&mut app);
+    assert!(app.toolkit.simple_table_scroll_x > 0.0);
 }

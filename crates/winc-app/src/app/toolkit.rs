@@ -661,6 +661,10 @@ pub(crate) struct ToolkitState {
     pub simple_table_scroll: f32,
     /// 表格预览最大滚动量（绘制时更新）。
     pub simple_table_max_scroll: f32,
+    /// 表格预览的横向滚动位置（逻辑像素）。
+    pub simple_table_scroll_x: f32,
+    /// 表格预览最大横向滚动量（绘制时更新）。
+    pub simple_table_max_scroll_x: f32,
     /// 表格预览的屏幕矩形（绘制时更新，滚轮命中用）。
     pub simple_table_rect: Option<Rect>,
     /// 文本比较打开文件的目标侧：`true` 为文本 B。

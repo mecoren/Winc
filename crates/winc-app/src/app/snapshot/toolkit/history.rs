@@ -128,3 +128,24 @@ fn failed_run_is_not_recorded_in_history() {
     paint(&mut app);
     assert!(app.toolkit.history.is_empty(), "失败执行不入历史");
 }
+
+#[test]
+fn auto_run_executions_are_recorded_in_history() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Generic("color_converter"));
+    app.run(winc_editor::Command::Insert("#ff0000".into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .history
+            .iter()
+            .any(|entry| entry.tool_id == "color_converter"),
+        "防抖自动执行也应写入统一历史"
+    );
+}

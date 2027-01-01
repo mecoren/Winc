@@ -3522,11 +3522,7 @@ fn run_with_hooks(
             if raw.is_empty() {
                 return Ok(String::new());
             }
-            let expression = if toggles[0] && raw.split_whitespace().count() == 5 {
-                format!("0 {raw}")
-            } else {
-                raw.to_owned()
-            };
+            let expression = raw;
             let fields_count = expression.split_whitespace().count();
             if toggles[0] && fields_count != 6 {
                 return Err("cron expression with seconds must have 6 fields".into());
@@ -3543,7 +3539,7 @@ fn run_with_hooks(
             } else {
                 timezone
             };
-            winc_toolkit::utility_tools::cron_schedule(&expression, count, timezone)
+            winc_toolkit::utility_tools::cron_schedule(expression, count, timezone)
         }
         "folder_analyzer" => {
             let limit = fields[3].trim().parse::<usize>().unwrap_or(200);
@@ -3939,6 +3935,8 @@ impl App {
         ) {
             self.toolkit.simple_table_scroll = 0.0;
             self.toolkit.simple_table_max_scroll = 0.0;
+            self.toolkit.simple_table_scroll_x = 0.0;
+            self.toolkit.simple_table_max_scroll_x = 0.0;
             self.toolkit.simple_table_rect = None;
         }
         self.toolkit.simple_preview = preview;
@@ -4497,7 +4495,7 @@ impl App {
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
-            self.simple_run_impl(false);
+            self.simple_run_impl(true);
             return;
         }
         if !config_only(id) {
@@ -4512,7 +4510,7 @@ impl App {
                 return;
             }
         }
-        self.simple_run_impl(false);
+        self.simple_run_impl(true);
     }
 
     /// 输入框内容变化后触发自动执行（由字段编辑逻辑调用）。

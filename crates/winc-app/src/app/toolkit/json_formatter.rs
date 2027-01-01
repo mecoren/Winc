@@ -816,10 +816,23 @@ impl App {
             .simple_table_rect
             .is_some_and(|rect| rect.contains(x, y))
         {
-            let (_, dy) = self.wheel_distance(delta, false);
-            let max = self.toolkit.simple_table_max_scroll.max(0.0);
-            self.toolkit.simple_table_scroll =
-                (self.toolkit.simple_table_scroll - dy).clamp(0.0, max);
+            let (dx, dy) = self.wheel_distance(delta, false);
+            if matches!(self.toolkit.simple_preview, Some(SimplePreview::Table(_)))
+                && (self.pointer.modifiers.shift_key() || dx.abs() > dy.abs())
+            {
+                let delta = if self.pointer.modifiers.shift_key() && dy != 0.0 {
+                    dy
+                } else {
+                    dx
+                };
+                let max = self.toolkit.simple_table_max_scroll_x.max(0.0);
+                self.toolkit.simple_table_scroll_x =
+                    (self.toolkit.simple_table_scroll_x - delta).clamp(0.0, max);
+            } else {
+                let max = self.toolkit.simple_table_max_scroll.max(0.0);
+                self.toolkit.simple_table_scroll =
+                    (self.toolkit.simple_table_scroll - dy).clamp(0.0, max);
+            }
             self.request_redraw();
             return true;
         }
