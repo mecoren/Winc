@@ -541,56 +541,64 @@ fn linear_to_srgb(value: f32) -> u8 {
     (out * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+/// 色盲模拟矩阵：红色盲、绿色盲、蓝色盲、全色盲（线性 RGB 域，Viénot 1999 近似）。
+const COLOR_BLINDNESS_MATRICES: [[[f32; 3]; 3]; 4] = [
+    [
+        [0.112_38, 0.887_62, 0.0],
+        [0.112_38, 0.887_62, 0.0],
+        [0.004_01, -0.004_01, 1.0],
+    ],
+    [
+        [0.292_75, 0.707_25, 0.0],
+        [0.292_75, 0.707_25, 0.0],
+        [-0.022_34, 0.022_34, 1.0],
+    ],
+    [
+        [1.0, 0.144_61, -0.144_61],
+        [0.0, 0.859_24, 0.140_76],
+        [0.0, 0.859_24, 0.140_76],
+    ],
+    [
+        [0.2126, 0.7152, 0.0722],
+        [0.2126, 0.7152, 0.0722],
+        [0.2126, 0.7152, 0.0722],
+    ],
+];
+
+/// 对 RGBA8 像素就地应用指定色盲模拟矩阵（0=红色盲、1=绿色盲、2=蓝色盲、3=全色盲）。
+///
+/// # Errors
+///
+/// 预设下标越界时返回错误。
+pub fn color_blindness_rgba(rgba: &mut [u8], preset: usize) -> Result<(), String> {
+    let matrix = COLOR_BLINDNESS_MATRICES
+        .get(preset)
+        .ok_or_else(|| format!("unknown color blindness preset: {preset}"))?;
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let rl = srgb_to_linear(pixel[0]);
+        let gl = srgb_to_linear(pixel[1]);
+        let bl = srgb_to_linear(pixel[2]);
+        let convert = |row: [f32; 3]| linear_to_srgb(row[0] * rl + row[1] * gl + row[2] * bl);
+        pixel[0] = convert(matrix[0]);
+        pixel[1] = convert(matrix[1]);
+        pixel[2] = convert(matrix[2]);
+    }
+    Ok(())
+}
+
 /// 色盲模拟（对齐 qraft：线性 RGB 矩阵、1200px 最大边长、四种预设）。
 ///
 /// # Errors
 ///
 /// 读取/保存失败或预设未知时返回错误。
 pub fn color_blindness(path: &str, preset: usize) -> Result<String, String> {
-    const MATRICES: [[[f32; 3]; 3]; 4] = [
-        [
-            [0.112_38, 0.887_62, 0.0],
-            [0.112_38, 0.887_62, 0.0],
-            [0.004_01, -0.004_01, 1.0],
-        ],
-        [
-            [0.292_75, 0.707_25, 0.0],
-            [0.292_75, 0.707_25, 0.0],
-            [-0.022_34, 0.022_34, 1.0],
-        ],
-        [
-            [1.0, 0.144_61, -0.144_61],
-            [0.0, 0.859_24, 0.140_76],
-            [0.0, 0.859_24, 0.140_76],
-        ],
-        [
-            [0.2126, 0.7152, 0.0722],
-            [0.2126, 0.7152, 0.0722],
-            [0.2126, 0.7152, 0.0722],
-        ],
-    ];
-    let matrix = MATRICES
-        .get(preset)
-        .ok_or_else(|| format!("unknown color blindness preset: {preset}"))?;
     let source = Path::new(path.trim());
     let mut dynamic = image::open(source).map_err(|e| format!("open image: {e}"))?;
     if dynamic.width() > 1200 || dynamic.height() > 1200 {
         dynamic = dynamic.thumbnail(1200, 1200);
     }
     let mut image = dynamic.to_rgba8();
-    for pixel in image.pixels_mut() {
-        let [r, g, b, a] = pixel.0;
-        let rl = srgb_to_linear(r);
-        let gl = srgb_to_linear(g);
-        let bl = srgb_to_linear(b);
-        let convert = |row: [f32; 3]| linear_to_srgb(row[0] * rl + row[1] * gl + row[2] * bl);
-        pixel.0 = [
-            convert(matrix[0]),
-            convert(matrix[1]),
-            convert(matrix[2]),
-            a,
-        ];
-    }
+    color_blindness_rgba(image.as_mut(), preset)?;
     let dest = output_for(source, "-simulated", "png");
     image.save(&dest).map_err(|e| format!("save image: {e}"))?;
     Ok(format!(

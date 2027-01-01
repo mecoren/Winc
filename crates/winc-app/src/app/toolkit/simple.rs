@@ -2824,6 +2824,51 @@ fn batch_paths(field: &str) -> Vec<&str> {
         .collect()
 }
 
+/// 读取图片文件并缩放到预览尺寸上限以内；失败时返回 `None`。
+fn preview_load(path: &std::path::Path, max_dim: u32) -> Option<winc_preview::image::Pixels> {
+    let pixels = winc_preview::image::load_full(path).ok()?;
+    let longest = pixels.width.max(pixels.height);
+    if longest <= max_dim || longest == 0 {
+        return Some(pixels);
+    }
+    let scale = max_dim as f64 / longest as f64;
+    let width = ((pixels.width as f64 * scale).round() as u32).max(1);
+    let height = ((pixels.height as f64 * scale).round() as u32).max(1);
+    Some(winc_preview::image::resize(&pixels, width, height))
+}
+
+/// 解析 `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` 的 RGB 分量。
+fn preview_hex_rgb(hex: &str) -> Option<[u8; 3]> {
+    let raw = hex.trim().trim_start_matches('#');
+    let expanded: String = match raw.len() {
+        3 | 4 => raw.chars().take(3).flat_map(|c| [c, c]).collect(),
+        6 | 8 => raw.chars().take(6).collect(),
+        _ => return None,
+    };
+    let channel = |start: usize| u8::from_str_radix(&expanded[start..start + 2], 16).ok();
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// 与目标色（黑/白）按 `ratio` 混合，返回 `#rrggbb`。
+fn preview_mix(rgb: [u8; 3], target: u8, ratio: f64) -> String {
+    let mix = |channel: u8| {
+        (f64::from(channel) + (f64::from(target) - f64::from(channel)) * ratio).round() as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", mix(rgb[0]), mix(rgb[1]), mix(rgb[2]))
+}
+
+/// 生成 11 阶明暗梯度（5 阶变暗 + 原色 + 5 阶变亮），与 qraft 的 `shadeScale` 一致。
+fn preview_shades(hex: &str) -> Option<Vec<String>> {
+    let rgb = preview_hex_rgb(hex)?;
+    let mut shades: Vec<String> = (1..=5)
+        .rev()
+        .map(|step| preview_mix(rgb, 0, f64::from(step) / 6.0))
+        .collect();
+    shades.push(format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]));
+    shades.extend((1..=5).map(|step| preview_mix(rgb, 255, f64::from(step) / 6.0)));
+    Some(shades)
+}
+
 pub(crate) fn run(
     tool_id: &str,
     input: &str,
@@ -3523,6 +3568,142 @@ pub(crate) fn picks_folder(tool_id: &str, choices: &[usize; MAX_CHOICES]) -> boo
 }
 
 impl App {
+    /// 计算当前通用工具的图片预览，并更新输出区预览状态。
+    pub(super) fn simple_refresh_preview(&mut self) {
+        let preview = self.compute_simple_preview();
+        self.toolkit.simple_preview = preview;
+        self.request_redraw();
+    }
+
+    /// 根据当前工具状态生成原生图片预览：二维码、色盲四宫格、PNG 压缩前后对比。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：预览用户通过工具页选择的图片文件"
+    )]
+    fn compute_simple_preview(&self) -> Option<SimplePreview> {
+        let tool = self.toolkit.active?;
+        let id = tool.id();
+        if self
+            .toolkit
+            .message
+            .as_ref()
+            .is_some_and(|message| message.error)
+        {
+            return None;
+        }
+        let output = self
+            .toolkit
+            .generic
+            .output
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
+        match id {
+            "qrcode_tool" => {
+                if self.toolkit.simple.choices[0] != 0 || !output.contains("<svg") {
+                    return None;
+                }
+                let input = self.toolkit_docs_text(tool)?;
+                if input.is_empty() {
+                    return None;
+                }
+                let ec = winc_toolkit::utility_tools::QrEcLevel::from_index(
+                    self.toolkit.simple.choices[1],
+                );
+                let bytes = winc_toolkit::utility_tools::qrcode_png_with(&input, ec, 256).ok()?;
+                winc_preview::image::decode_bytes(&bytes)
+                    .ok()
+                    .map(SimplePreview::QrCode)
+            }
+            "color_blindness_simulator" => {
+                if !output.contains("Saved:") {
+                    return None;
+                }
+                let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                if path.is_empty() {
+                    return None;
+                }
+                let original = preview_load(std::path::Path::new(&path), 480)?;
+                let mut protanopia = original.clone();
+                let mut deuteranopia = original.clone();
+                let mut tritanopia = original.clone();
+                winc_toolkit::extra_tools::color_blindness_rgba(&mut protanopia.rgba, 0).ok()?;
+                winc_toolkit::extra_tools::color_blindness_rgba(&mut deuteranopia.rgba, 1).ok()?;
+                winc_toolkit::extra_tools::color_blindness_rgba(&mut tritanopia.rgba, 2).ok()?;
+                Some(SimplePreview::ColorBlindness {
+                    original,
+                    protanopia,
+                    deuteranopia,
+                    tritanopia,
+                })
+            }
+            "png_compressor" => {
+                if !output.contains("Saved:") {
+                    return None;
+                }
+                let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                if path.is_empty() {
+                    return None;
+                }
+                let source = std::path::Path::new(&path);
+                let dest = winc_toolkit::extra_tools::png_compressor_output_path(
+                    &path,
+                    self.toolkit.simple.choices[0] == 1,
+                );
+                if !source.exists() || !dest.exists() {
+                    return None;
+                }
+                let before = preview_load(source, 360)?;
+                let after = preview_load(&dest, 360)?;
+                let before_bytes = std::fs::metadata(source).map_or(0, |meta| meta.len());
+                let after_bytes = std::fs::metadata(&dest).map_or(0, |meta| meta.len());
+                let saving = if before_bytes == 0 {
+                    0.0
+                } else {
+                    (1.0 - after_bytes as f64 / before_bytes as f64) * 100.0
+                };
+                let colors_used = output.lines().find_map(|line| {
+                    line.strip_prefix("Colors used: ")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                });
+                Some(SimplePreview::PngCompare {
+                    before,
+                    before_bytes,
+                    after,
+                    after_bytes,
+                    saving,
+                    colors_used,
+                })
+            }
+            "color_converter" => {
+                let rows: Vec<(String, String)> = output
+                    .lines()
+                    .filter_map(|line| line.split_once(": "))
+                    .map(|(label, value)| (label.trim().to_owned(), value.trim().to_owned()))
+                    .collect();
+                let hex = rows
+                    .iter()
+                    .find(|(label, _)| label.eq_ignore_ascii_case("HEX"))
+                    .map(|(_, value)| value.clone())?;
+                let shades = preview_shades(&hex)?;
+                Some(SimplePreview::Color { hex, shades, rows })
+            }
+            _ => None,
+        }
+    }
+
+    /// 颜色转换预览：点击取值行复制对应文本。
+    pub(super) fn simple_preview_copy(&mut self, index: usize) {
+        let Some(SimplePreview::Color { rows, .. }) = self.toolkit.simple_preview.as_ref() else {
+            return;
+        };
+        let Some((_, value)) = rows.get(index).cloned() else {
+            return;
+        };
+        self.set_clipboard(value, false);
+        self.flash(t!("tools-copied"));
+        self.request_redraw();
+    }
+
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
         let id = tool.id();
@@ -3544,6 +3725,7 @@ impl App {
         if auto_run(id) && config_only(id) {
             self.simple_run_impl(false);
         }
+        self.simple_refresh_preview();
     }
 
     /// 执行当前通用工具并写入输出文档。
@@ -3565,6 +3747,7 @@ impl App {
             if record {
                 self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             }
+            self.toolkit.simple_preview = None;
             return;
         };
         let started = Instant::now();
@@ -3659,13 +3842,16 @@ impl App {
                     self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
                 }
                 prefs::schedule_save(self);
+                self.simple_refresh_preview();
             }
             Err(_error) if !record && input.trim().is_empty() => {
                 self.toolkit.message = None;
+                self.toolkit.simple_preview = None;
             }
             Err(error) => {
                 self.toolkit.message = Some(toolkit_error(error.clone()));
                 self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+                self.toolkit.simple_preview = None;
             }
         }
     }
@@ -3683,6 +3869,7 @@ impl App {
         if id == "qrcode_tool" && self.toolkit.simple.choices[0] == 1 {
             if self.toolkit.simple.fields[0].text().trim().is_empty() {
                 self.toolkit.message = None;
+                self.toolkit.simple_preview = None;
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
@@ -3695,6 +3882,7 @@ impl App {
             let input = self.toolkit_docs_text(tool).unwrap_or_default();
             if !input_optional && input.trim().is_empty() {
                 self.toolkit.message = None;
+                self.toolkit.simple_preview = None;
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
@@ -4265,8 +4453,10 @@ impl App {
             Err(error) => {
                 self.toolkit.message = Some(toolkit_error(error.clone()));
                 self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+                self.toolkit.simple_preview = None;
             }
         }
+        self.simple_refresh_preview();
         self.request_redraw();
     }
 
@@ -4298,6 +4488,7 @@ impl App {
             _ => {}
         }
         self.toolkit.message = None;
+        self.toolkit.simple_preview = None;
         self.toolkit_write_output(tool, t!("tools-output"), "", None);
     }
 

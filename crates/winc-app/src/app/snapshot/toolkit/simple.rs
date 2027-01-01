@@ -2050,3 +2050,149 @@ fn regex_tester_reference_and_templates_panel_insert_and_apply() {
     paint(&mut app);
     assert_eq!(app.toolkit.regex_panel, None);
 }
+
+#[test]
+fn image_tools_render_native_preview_cards() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let image_path = dir.path().join("in.png");
+    std::fs::write(
+        &image_path,
+        winc_toolkit::utility_tools::qrcode_png("preview", 96).expect("png"),
+    )
+    .expect("write");
+    let image_text = image_path.to_string_lossy().into_owned();
+
+    // 二维码：生成后出现原生预览卡片，切到扫描模式后清除。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "qrcode_tool");
+    press(&mut app, ToolkitHit::SimpleOption(0, 0));
+    app.run(winc_editor::Command::Insert("hello qr".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(
+        matches!(
+            app.toolkit.simple_preview,
+            Some(crate::app::toolkit::SimplePreview::QrCode(ref pixels)) if pixels.width >= 64
+        ),
+        "二维码预览应根据生成结果构建"
+    );
+    assert!(has_hit(&app, ToolkitHit::SimplePreviewPane));
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    assert!(app.toolkit.simple_preview.is_none());
+
+    // 色盲模拟：四宫格包含原图与三种色觉缺陷（用彩色 BMP 验证矩阵确实改变像素）。
+    let color_path = dir.path().join("color.bmp");
+    write_color_bmp(&color_path);
+    let color_text = color_path.to_string_lossy().into_owned();
+    let mut app = toolkit_app();
+    open_generic(&mut app, "color_blindness_simulator");
+    app.toolkit.simple.fields[0].set_text(&color_text);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::ColorBlindness {
+            ref original,
+            ref protanopia,
+            ref deuteranopia,
+            ref tritanopia,
+        }) => {
+            assert_eq!(original.width, protanopia.width);
+            assert_eq!(original.width, deuteranopia.width);
+            assert_eq!(original.width, tritanopia.width);
+            assert_ne!(original.rgba, protanopia.rgba);
+            assert_ne!(original.rgba, deuteranopia.rgba);
+            assert_ne!(original.rgba, tritanopia.rgba);
+        }
+        _ => panic!("应生成色盲四宫格预览"),
+    }
+
+    // PNG 压缩：输出成功后出现压缩前后对比卡片。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "png_compressor");
+    app.toolkit.simple.fields[0].set_text(&image_text);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::PngCompare {
+            ref before,
+            before_bytes,
+            ref after,
+            after_bytes,
+            ..
+        }) => {
+            assert!(before_bytes > 0 && after_bytes > 0);
+            assert_eq!(before.width, after.width);
+            assert_eq!(before.height, after.height);
+        }
+        _ => panic!("应生成 PNG 压缩前后预览"),
+    }
+    assert!(dir.path().join("in.min.png").exists());
+
+    // 颜色转换：原生色样 + 11 阶明暗梯度 + 取值行，点击行复制。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "color_converter");
+    app.run(winc_editor::Command::Insert("#ff0000".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Color {
+            ref hex,
+            ref shades,
+            ref rows,
+        }) => {
+            assert_eq!(hex, "#ff0000");
+            assert_eq!(shades.len(), 11);
+            assert_eq!(shades[5], "#ff0000");
+            assert!(
+                rows.iter()
+                    .any(|(label, value)| label == "RGB" && value == "rgb(255, 0, 0)")
+            );
+        }
+        _ => panic!("应生成颜色预览"),
+    }
+    let hex_row = app
+        .toolkit
+        .simple_preview
+        .as_ref()
+        .and_then(|preview| match preview {
+            crate::app::toolkit::SimplePreview::Color { rows, .. } => {
+                rows.iter().position(|(label, _)| label == "HEX")
+            }
+            _ => None,
+        })
+        .expect("HEX 行");
+    press(&mut app, ToolkitHit::SimplePreviewCopy(hex_row));
+    paint(&mut app);
+    assert_eq!(app.clipboard_text().as_deref(), Some("#ff0000"));
+}
+
+/// 写一张 2×2 24 位 BMP：红、绿、蓝、白四色，用于验证色盲矩阵。
+fn write_color_bmp(path: &std::path::Path) {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"BM");
+    bytes.extend_from_slice(&(54_u32 + 16).to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&54_u32.to_le_bytes());
+    bytes.extend_from_slice(&40_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_i32.to_le_bytes());
+    bytes.extend_from_slice(&2_i32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&24_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0_u8; 16]);
+    // 每行 2 像素 × 3 字节 = 6 字节，补齐到 4 字节对齐（8 字节）。
+    let rows: [[[u8; 3]; 2]; 2] = [[[255, 0, 0], [0, 255, 0]], [[0, 0, 255], [255, 255, 255]]];
+    for row in rows {
+        for pixel in row {
+            bytes.extend_from_slice(&pixel);
+        }
+        bytes.extend_from_slice(&[0, 0]);
+    }
+    std::fs::write(path, bytes).expect("write bmp");
+}

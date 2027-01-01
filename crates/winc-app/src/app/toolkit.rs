@@ -102,6 +102,48 @@ pub(crate) enum RegexPanel {
     Templates,
 }
 
+/// 通用工具输出区的原生图片预览（对应 qraft 的内嵌 `<img>` 卡片）。
+#[derive(Debug, Clone)]
+pub(crate) enum SimplePreview {
+    /// 二维码生成结果的预览位图。
+    QrCode(winc_preview::image::Pixels),
+    /// 色盲模拟四宫格：原图与三种色觉缺陷。
+    ColorBlindness {
+        /// 原图（已限制预览尺寸）。
+        original: winc_preview::image::Pixels,
+        /// 红色盲。
+        protanopia: winc_preview::image::Pixels,
+        /// 绿色盲。
+        deuteranopia: winc_preview::image::Pixels,
+        /// 蓝色盲。
+        tritanopia: winc_preview::image::Pixels,
+    },
+    /// PNG 压缩前后对比。
+    PngCompare {
+        /// 压缩前位图。
+        before: winc_preview::image::Pixels,
+        /// 压缩前字节数。
+        before_bytes: u64,
+        /// 压缩后位图。
+        after: winc_preview::image::Pixels,
+        /// 压缩后字节数。
+        after_bytes: u64,
+        /// 节省百分比。
+        saving: f64,
+        /// 有损模式实际使用的颜色数。
+        colors_used: Option<usize>,
+    },
+    /// 颜色转换结果：色样、明暗梯度与逐项取值（点击行复制）。
+    Color {
+        /// 主色值（`#rrggbb` 或 `#rrggbbaa`）。
+        hex: String,
+        /// 11 阶明暗梯度（从暗到亮）。
+        shades: Vec<String>,
+        /// 取值行（标签、值）。
+        rows: Vec<(String, String)>,
+    },
+}
+
 /// 「发送到」菜单的目标工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SendTarget {
@@ -223,6 +265,10 @@ pub(crate) enum ToolkitHit {
     RegexPanelClose,
     /// Regex Lab 右侧面板空白区域：遮挡下方内容，不触发动作。
     RegexPanelBlock,
+    /// 通用工具图片预览卡片：遮挡输出区，不触发动作。
+    SimplePreviewPane,
+    /// 颜色转换预览：点击取值行复制对应文本。
+    SimplePreviewCopy(usize),
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -542,6 +588,8 @@ pub(crate) struct ToolkitState {
     pub regex_panel_max_scroll: f32,
     /// Regex Lab 面板的矩形（绘制时更新，滚轮命中用）。
     pub regex_panel_rect: Option<Rect>,
+    /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
+    pub simple_preview: Option<SimplePreview>,
     /// 文本比较打开文件的目标侧：`true` 为文本 B。
     pub compare_open_side: Option<bool>,
     /// Base64 的转换方向。
@@ -1129,6 +1177,8 @@ impl App {
                 self.toolkit.regex_panel = None;
             }
             ToolkitHit::RegexPanelBlock => {}
+            ToolkitHit::SimplePreviewPane => {}
+            ToolkitHit::SimplePreviewCopy(index) => self.simple_preview_copy(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1341,6 +1391,7 @@ impl App {
         self.toolkit.regex_panel = None;
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
+        self.toolkit.simple_preview = None;
         self.toolkit.json_view = JsonView::Text;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
@@ -1549,6 +1600,7 @@ impl App {
         self.toolkit.regex_panel = None;
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
+        self.toolkit.simple_preview = None;
         if self.focus == Focus::Toolkit {
             self.set_focus(Focus::Editor);
         }

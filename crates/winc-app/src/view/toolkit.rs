@@ -99,6 +99,11 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     {
         simple::draw_regex_panel(app, frame);
     }
+    if matches!(app.toolkit_page(), Some(ToolId::Generic(_)))
+        && app.toolkit.simple_preview.is_some()
+    {
+        simple::draw_simple_preview(app, frame);
+    }
     if app.toolkit.send_open {
         draw_send_menu(app, frame);
     }

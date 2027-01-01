@@ -6,7 +6,7 @@ use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
     actions, config_h, extras, field_visible, option_visible, spec, toggle_visible,
 };
-use crate::app::toolkit::{RegexPanel, TOOL_HEADER_H};
+use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H};
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
 
@@ -636,4 +636,310 @@ fn regex_panel_content_height(panel: RegexPanel, collapsed: &[bool; 9]) -> f32 {
         }
     }
     height
+}
+
+/// 返回通用工具输出窗格的屏幕区域。
+fn simple_output_rect(app: &App) -> Rect {
+    let Some(id) = app.toolkit.generic.output else {
+        return app.layout.editor;
+    };
+    app.panes
+        .rects
+        .iter()
+        .find(|pane| app.editor.pane_tabs(pane.id).0.contains(&id))
+        .map_or(app.layout.editor, |pane| pane.editor)
+}
+
+/// 在输出窗格上绘制通用工具的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
+pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
+    let Some(preview) = app.toolkit.simple_preview.clone() else {
+        return;
+    };
+    let area = simple_output_rect(app);
+    if area.w <= 8.0 || area.h <= 8.0 {
+        return;
+    }
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect(area, p.editor_bg);
+
+    match preview {
+        SimplePreview::QrCode(pixels) => {
+            let pad = 18.0;
+            let card = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                (area.w - pad * 2.0).max(1.0),
+                (area.h - pad * 2.0).max(1.0),
+            );
+            frame.rect_clipped(card, RADIUS_ROW, cpui_render::Color::hex(0xFF_FFFF), area);
+            let image = Rect::new(
+                card.x + 16.0,
+                card.y + 16.0,
+                (card.w - 32.0).max(1.0),
+                (card.h - 32.0).max(1.0),
+            );
+            draw_preview_pixels(frame, image, &pixels, area);
+        }
+        SimplePreview::ColorBlindness {
+            original,
+            protanopia,
+            deuteranopia,
+            tritanopia,
+        } => {
+            let pad = 14.0_f32;
+            let gap = 10.0_f32;
+            let cell_w = ((area.w - pad * 2.0 - gap) / 2.0).max(1.0);
+            let cell_h = ((area.h - pad * 2.0 - gap) / 2.0).max(1.0);
+            let cells = [
+                (original, t!("tools-preview-original").to_string()),
+                (protanopia, t!("tools-preview-protanopia").to_string()),
+                (deuteranopia, t!("tools-preview-deuteranopia").to_string()),
+                (tritanopia, t!("tools-preview-tritanopia").to_string()),
+            ];
+            for (index, (pixels, label)) in cells.into_iter().enumerate() {
+                let column = index % 2;
+                let row = index / 2;
+                let cell = Rect::new(
+                    area.x + pad + column as f32 * (cell_w + gap),
+                    area.y + pad + row as f32 * (cell_h + gap),
+                    cell_w,
+                    cell_h,
+                );
+                draw_preview_cell(app, frame, cell, &label, &pixels, area);
+            }
+        }
+        SimplePreview::PngCompare {
+            before,
+            before_bytes,
+            after,
+            after_bytes,
+            saving,
+            colors_used,
+        } => {
+            let pad = 14.0_f32;
+            let gap = 12.0_f32;
+            let footer_h = 26.0_f32;
+            let cell_w = ((area.w - pad * 2.0 - gap) / 2.0).max(1.0);
+            let cell_h = (area.h - pad * 2.0 - footer_h).max(1.0);
+            let before_label = format!(
+                "{} · {}",
+                t!("tools-preview-original"),
+                t!("tools-preview-bytes", bytes = before_bytes)
+            );
+            let mut after_label = format!(
+                "{} · {} · {}",
+                t!("tools-preview-compressed"),
+                t!("tools-preview-bytes", bytes = after_bytes),
+                t!("tools-preview-saving", percent = format!("{saving:.1}"))
+            );
+            if let Some(colors) = colors_used {
+                after_label.push_str(&format!(
+                    " · {}",
+                    t!("tools-preview-colors", count = colors as u64)
+                ));
+            }
+            let left = Rect::new(area.x + pad, area.y + pad, cell_w, cell_h);
+            let right = Rect::new(left.right() + gap, left.y, cell_w, cell_h);
+            draw_preview_cell(app, frame, left, &before_label, &before, area);
+            draw_preview_cell(app, frame, right, &after_label, &after, area);
+            let footer = Rect::new(
+                area.x + pad,
+                left.bottom() + 2.0,
+                (area.w - pad * 2.0).max(1.0),
+                footer_h - 4.0,
+            );
+            let status = ellipsize(frame, &after_label, app.fonts.ui_small, footer.w);
+            ui_text_small(
+                frame,
+                app,
+                footer.x,
+                footer,
+                &status,
+                app.palette.text_muted,
+                area,
+            );
+        }
+        SimplePreview::Color { hex, shades, rows } => {
+            let pad = 14.0_f32;
+            let inner_w = (area.w - pad * 2.0).max(1.0);
+            let swatch = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                inner_w,
+                (area.h * 0.22).clamp(48.0, 96.0),
+            );
+            frame.rect_clipped(swatch, RADIUS_ROW, p.sidebar_bg, area);
+            if let Some(color) = preview_hex_color(&hex) {
+                frame.rect_clipped(
+                    Rect::new(
+                        swatch.x + 1.0,
+                        swatch.y + 1.0,
+                        (swatch.w - 2.0).max(1.0),
+                        (swatch.h - 2.0).max(1.0),
+                    ),
+                    RADIUS_ROW,
+                    color,
+                    area,
+                );
+            }
+            let border = Stroke::rounded_rect(swatch, RADIUS_ROW);
+            frame.stroke(&border, 1.0, p.border, area);
+            let sample_text = format!("{} · {hex}", t!("tools-preview-color-sample"));
+            let sample_label = ellipsize(frame, &sample_text, app.fonts.ui_small, swatch.w - 20.0);
+            ui_text_small(
+                frame,
+                app,
+                swatch.x + 10.0,
+                Rect::new(swatch.x + 10.0, swatch.y + 4.0, swatch.w - 20.0, 16.0),
+                &sample_label,
+                p.text_muted,
+                area,
+            );
+
+            let shade_y = swatch.bottom() + 8.0;
+            let segment_w = inner_w / shades.len().max(1) as f32;
+            for (index, shade) in shades.iter().enumerate() {
+                if let Some(color) = preview_hex_color(shade) {
+                    let rect = Rect::new(
+                        area.x + pad + index as f32 * segment_w,
+                        shade_y,
+                        segment_w.max(1.0),
+                        22.0,
+                    );
+                    frame.rect_clipped(rect, 0.0, color, area);
+                }
+            }
+            let shade_rect = Rect::new(area.x + pad, shade_y, inner_w, 22.0);
+            let shade_border = Stroke::rounded_rect(shade_rect, RADIUS_ROW);
+            frame.stroke(&shade_border, 1.0, p.border, area);
+
+            let copy_label = t!("tools-preview-copy").to_string();
+            let mut row_y = shade_y + 30.0;
+            let row_h = 28.0_f32;
+            for (index, (label, value)) in rows.iter().enumerate() {
+                if row_y + row_h > area.bottom() - 4.0 {
+                    break;
+                }
+                let row = Rect::new(area.x + pad, row_y, inner_w, row_h - 2.0);
+                let hit = ToolkitHit::SimplePreviewCopy(index);
+                let hovered = app.pointer.hover == Hover::Toolkit(hit);
+                if hovered {
+                    frame.rect_clipped(row, RADIUS_ROW, p.hover, area);
+                }
+                let label_w = 110.0_f32.min(row.w * 0.3);
+                let label_text = ellipsize(frame, label, app.fonts.ui_small, label_w);
+                ui_text_small(
+                    frame,
+                    app,
+                    row.x + 8.0,
+                    Rect::new(row.x + 8.0, row.y, label_w, row.h),
+                    &label_text,
+                    p.text_muted,
+                    area,
+                );
+                let copy_w = frame.measure(Font::ui(app.fonts.ui_small), &copy_label) + 4.0;
+                let value_x = row.x + 8.0 + label_w + 8.0;
+                let value_w = (row.right() - copy_w - 16.0 - value_x).max(1.0);
+                let value_text = ellipsize(frame, value, app.fonts.ui_small, value_w);
+                ui_text_small(
+                    frame,
+                    app,
+                    value_x,
+                    Rect::new(value_x, row.y, value_w, row.h),
+                    &value_text,
+                    p.text,
+                    area,
+                );
+                ui_text_small(
+                    frame,
+                    app,
+                    row.right() - copy_w - 8.0,
+                    Rect::new(row.right() - copy_w - 8.0, row.y, copy_w, row.h),
+                    &copy_label,
+                    if hovered { p.text } else { p.text_dim },
+                    area,
+                );
+                let hit_rect = row.intersect(area);
+                if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                    app.hits.toolkit_overlay.push((hit_rect, hit));
+                }
+                row_y += row_h;
+            }
+        }
+    }
+
+    app.hits
+        .toolkit_overlay
+        .push((area, ToolkitHit::SimplePreviewPane));
+}
+
+/// 绘制单个预览卡片：标题 + 居中缩放后的图片。
+fn draw_preview_cell(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    pixels: &winc_preview::image::Pixels,
+    parent: Rect,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, parent);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, parent);
+    let label_row = Rect::new(rect.x + 10.0, rect.y + 4.0, (rect.w - 20.0).max(1.0), 18.0);
+    let label = ellipsize(frame, label, app.fonts.ui_small, label_row.w);
+    ui_text_small(
+        frame,
+        app,
+        label_row.x,
+        label_row,
+        &label,
+        p.text_muted,
+        parent,
+    );
+    let image = Rect::new(
+        rect.x + 8.0,
+        rect.y + 24.0,
+        (rect.w - 16.0).max(1.0),
+        (rect.h - 30.0).max(1.0),
+    );
+    draw_preview_pixels(frame, image, pixels, parent);
+}
+
+/// 把 `#rrggbb`（或带 alpha 的 8 位形式）转为渲染颜色。
+fn preview_hex_color(hex: &str) -> Option<cpui_render::Color> {
+    let raw = hex.trim().trim_start_matches('#');
+    let expanded: String = match raw.len() {
+        3 | 4 => raw.chars().take(3).flat_map(|c| [c, c]).collect(),
+        6 | 8 => raw.chars().take(6).collect(),
+        _ => return None,
+    };
+    let value = u32::from_str_radix(&expanded, 16).ok()?;
+    Some(cpui_render::Color::hex(value))
+}
+
+/// 在 `area` 内按原始比例居中绘制位图（不放大超过原始像素尺寸）。
+fn draw_preview_pixels(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    pixels: &winc_preview::image::Pixels,
+    clip: Rect,
+) {
+    if pixels.width == 0 || pixels.height == 0 || area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    let scale = (area.w / pixels.width as f32)
+        .min(area.h / pixels.height as f32)
+        .min(1.0);
+    let width = (pixels.width as f32 * scale).max(1.0);
+    let height = (pixels.height as f32 * scale).max(1.0);
+    let dest = Rect::new(
+        area.x + (area.w - width) / 2.0,
+        area.y + (area.h - height) / 2.0,
+        width,
+        height,
+    );
+    frame.pixels_scaled(dest, pixels.width, pixels.height, &pixels.rgba, clip);
 }
