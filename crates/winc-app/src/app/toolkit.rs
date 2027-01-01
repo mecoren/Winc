@@ -122,7 +122,7 @@ pub(crate) struct SimpleTable {
 pub(crate) enum SimplePreview {
     /// 二维码生成结果的预览位图。
     QrCode(winc_preview::image::Pixels),
-    /// 色盲模拟四宫格：原图与三种色觉缺陷。
+    /// 色盲模拟预览：原图与三种色觉缺陷，选中全色盲时追加第五格。
     ColorBlindness {
         /// 原图（已限制预览尺寸）。
         original: winc_preview::image::Pixels,
@@ -132,6 +132,8 @@ pub(crate) enum SimplePreview {
         deuteranopia: winc_preview::image::Pixels,
         /// 蓝色盲。
         tritanopia: winc_preview::image::Pixels,
+        /// 全色盲（仅选中该预设时显示）。
+        achromatopsia: Option<winc_preview::image::Pixels>,
     },
     /// PNG 压缩前后对比。
     PngCompare {
@@ -173,6 +175,13 @@ pub(crate) enum SimplePreview {
         /// 转换结果。
         after: winc_preview::image::Pixels,
         /// 格式、尺寸与体积信息。
+        info: String,
+    },
+    /// 单个结果图预览：视频转 GIF 首帧与统计信息。
+    SingleImage {
+        /// 结果图。
+        pixels: winc_preview::image::Pixels,
+        /// 统计信息（帧数 / FPS / 范围）。
         info: String,
     },
 }

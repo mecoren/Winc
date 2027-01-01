@@ -221,9 +221,8 @@ pub(crate) fn actions(tool_id: &str) -> &'static [SimpleAction] {
         "markdown_editor" => MARKDOWN_ACTIONS,
         "office_editor" => OFFICE_ACTIONS,
         "regex_tester" => REGEX_ACTIONS,
-        "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif" => {
-            OPEN_IN_EDITOR_ACTIONS
-        }
+        "color_blindness_simulator" => COLOR_BLIND_ACTIONS,
+        "image_converter" | "png_compressor" | "video_to_gif" => OPEN_IN_EDITOR_ACTIONS,
         _ => &[],
     }
 }
@@ -339,6 +338,23 @@ const OPEN_IN_EDITOR_ACTIONS: &[SimpleAction] = &[SimpleAction {
     },
     op: 0,
 }];
+
+const COLOR_BLIND_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "在编辑器中打开",
+            en: "Open in editor",
+        },
+        op: 0,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出全部变体",
+            en: "Export all variants",
+        },
+        op: 1,
+    },
+];
 
 /// Regex Lab 的右侧面板入口：快速参考与常用模板。
 const REGEX_ACTIONS: &[SimpleAction] = &[
@@ -4129,12 +4145,45 @@ impl App {
                 winc_toolkit::extra_tools::color_blindness_rgba(&mut protanopia.rgba, 0).ok()?;
                 winc_toolkit::extra_tools::color_blindness_rgba(&mut deuteranopia.rgba, 1).ok()?;
                 winc_toolkit::extra_tools::color_blindness_rgba(&mut tritanopia.rgba, 2).ok()?;
+                let achromatopsia = if self.toolkit.simple.choices[0] == 3 {
+                    let mut achromatopsia = original.clone();
+                    winc_toolkit::extra_tools::color_blindness_rgba(&mut achromatopsia.rgba, 3)
+                        .ok()?;
+                    Some(achromatopsia)
+                } else {
+                    None
+                };
                 Some(SimplePreview::ColorBlindness {
                     original,
                     protanopia,
                     deuteranopia,
                     tritanopia,
+                    achromatopsia,
                 })
+            }
+            "video_to_gif" => {
+                if !output.contains("Saved:") {
+                    return None;
+                }
+                let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                if path.is_empty() {
+                    return None;
+                }
+                let dest = winc_toolkit::extra_tools::video_gif_output_path(&path);
+                if !dest.exists() {
+                    return None;
+                }
+                let pixels = preview_load(&dest, 480)?;
+                let info = output
+                    .lines()
+                    .filter(|line| {
+                        line.starts_with("Frames:")
+                            || line.starts_with("FPS:")
+                            || line.starts_with("Range:")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                Some(SimplePreview::SingleImage { pixels, info })
             }
             "png_compressor" => {
                 if let Some(table) = preview_batch_table(&output) {
@@ -4386,6 +4435,26 @@ impl App {
         };
         self.set_clipboard(value, false);
         self.flash(t!("tools-copied"));
+        self.request_redraw();
+    }
+
+    /// 色盲模拟器：导出 protanopia / deuteranopia / tritanopia / achromatopsia 四个文件。
+    pub(super) fn color_blindness_export_all(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let result = winc_toolkit::extra_tools::color_blindness_export_all(&source);
+        match result {
+            Ok(output) => {
+                self.toolkit.message = None;
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error.clone()));
+                self.toolkit_write_output(tool, t!("tools-output"), &error, None);
+            }
+        }
         self.request_redraw();
     }
 
@@ -5658,6 +5727,10 @@ impl App {
         }
         if tool.id() == "pdf_editor" && action.op == 6 {
             self.pdf_annotate();
+            return;
+        }
+        if tool.id() == "color_blindness_simulator" && action.op == 1 {
+            self.color_blindness_export_all();
             return;
         }
         if action.op == 0

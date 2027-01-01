@@ -461,6 +461,35 @@ pub fn color_blindness_rgba(rgba: &mut [u8], preset: usize) -> Result<(), String
     Ok(())
 }
 
+/// 导出色盲模拟的四种变体文件（`-protanopia/-deuteranopia/-tritanopia/-achromatopsia.png`）。
+///
+/// # Errors
+///
+/// 读取源图、编码或写出任一变体失败时返回错误。
+pub fn color_blindness_export_all(path: &str) -> Result<String, String> {
+    let source = Path::new(path.trim());
+    let mut dynamic = image::open(source).map_err(|e| format!("open image: {e}"))?;
+    if dynamic.width() > 1200 || dynamic.height() > 1200 {
+        dynamic = dynamic.thumbnail(1200, 1200);
+    }
+    let original = dynamic.to_rgba8();
+    let names = ["protanopia", "deuteranopia", "tritanopia", "achromatopsia"];
+    let mut saved = Vec::new();
+    for (preset, name) in names.into_iter().enumerate() {
+        let mut image = original.clone();
+        color_blindness_rgba(image.as_mut(), preset)?;
+        let dest = output_for(source, &format!("-{name}"), "png");
+        image.save(&dest).map_err(|e| format!("save image: {e}"))?;
+        saved.push(dest.display().to_string());
+    }
+    let mut report = format!("Saved {} variants:", saved.len());
+    for path in &saved {
+        use std::fmt::Write as _;
+        let _ = write!(report, "\n- {path}");
+    }
+    Ok(report)
+}
+
 /// 色盲模拟（对齐 qraft：线性 RGB 矩阵、1200px 最大边长、四种预设）。
 ///
 /// # Errors

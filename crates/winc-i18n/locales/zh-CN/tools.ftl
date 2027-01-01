@@ -312,3 +312,4 @@ tools-markdown-discard = 不保存
 tools-markdown-close-title = 关闭"{ $title }"？
 tools-markdown-close-pinned-desc = 该标签已固定，关闭后无法恢复。
 tools-markdown-close-dirty-desc = 该文档有未保存的修改。
+tools-preview-achromatopsia = 全色盲

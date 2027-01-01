@@ -1184,20 +1184,27 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
             protanopia,
             deuteranopia,
             tritanopia,
+            achromatopsia,
         } => {
             let pad = 14.0_f32;
             let gap = 10.0_f32;
-            let cell_w = ((area.w - pad * 2.0 - gap) / 2.0).max(1.0);
-            let cell_h = ((area.h - pad * 2.0 - gap) / 2.0).max(1.0);
-            let cells = [
+            let mut cells = vec![
                 (original, t!("tools-preview-original").to_string()),
                 (protanopia, t!("tools-preview-protanopia").to_string()),
                 (deuteranopia, t!("tools-preview-deuteranopia").to_string()),
                 (tritanopia, t!("tools-preview-tritanopia").to_string()),
             ];
+            if let Some(pixels) = achromatopsia {
+                cells.push((pixels, t!("tools-preview-achromatopsia").to_string()));
+            }
+            let columns = if cells.len() > 4 { 3 } else { 2 };
+            let rows = cells.len().div_ceil(columns).max(1);
+            let cell_w =
+                ((area.w - pad * 2.0 - gap * (columns as f32 - 1.0)) / columns as f32).max(1.0);
+            let cell_h = ((area.h - pad * 2.0 - gap * (rows as f32 - 1.0)) / rows as f32).max(1.0);
             for (index, (pixels, label)) in cells.into_iter().enumerate() {
-                let column = index % 2;
-                let row = index / 2;
+                let column = index % columns;
+                let row = index / columns;
                 let cell = Rect::new(
                     area.x + pad + column as f32 * (cell_w + gap),
                     area.y + pad + row as f32 * (cell_h + gap),
@@ -1446,6 +1453,33 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 (area.h - pad * 2.0).max(1.0),
             );
             draw_preview_pixels(frame, inner, &pixels, area);
+        }
+        SimplePreview::SingleImage { pixels, info } => {
+            let pad = 14.0_f32;
+            let footer_h = 26.0_f32;
+            let image = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                (area.w - pad * 2.0).max(1.0),
+                (area.h - pad * 2.0 - footer_h).max(1.0),
+            );
+            draw_preview_pixels(frame, image, &pixels, area);
+            let footer = Rect::new(
+                area.x + pad,
+                image.bottom() + 2.0,
+                (area.w - pad * 2.0).max(1.0),
+                footer_h - 4.0,
+            );
+            let status = ellipsize(frame, &info, app.fonts.ui_small, footer.w);
+            ui_text_small(
+                frame,
+                app,
+                footer.x,
+                footer,
+                &status,
+                app.palette.text_muted,
+                area,
+            );
         }
         SimplePreview::ImageCompare {
             before,

@@ -2440,6 +2440,7 @@ fn image_tools_render_native_preview_cards() {
             ref protanopia,
             ref deuteranopia,
             ref tritanopia,
+            ..
         }) => {
             assert_eq!(original.width, protanopia.width);
             assert_eq!(original.width, deuteranopia.width);
@@ -2622,6 +2623,86 @@ fn image_tools_paste_clipboard_image_and_files() {
     assert!(app.toolkit.simple.fields[0].text().is_empty());
     let input = app.toolkit.generic.input.expect("输入文档");
     assert!(text(&app, input).contains("plain text"));
+}
+
+#[test]
+fn video_gif_and_color_blindness_preview_and_export_variants() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    // 生成一个两帧 GIF 作为输入，验证视频转 GIF 的结果预览。
+    let seed = dir.path().join("in.gif");
+    let frames = vec![
+        winc_toolkit::extra_tools::GifFrame {
+            width: 4,
+            height: 4,
+            rgba: [255, 0, 0, 255].repeat(16),
+        },
+        winc_toolkit::extra_tools::GifFrame {
+            width: 4,
+            height: 4,
+            rgba: [0, 255, 0, 255].repeat(16),
+        },
+    ];
+    winc_toolkit::extra_tools::encode_gif_frames(
+        seed.to_str().expect("path"),
+        None,
+        Some(10),
+        &frames,
+    )
+    .expect("encode gif");
+    let gif = dir.path().join("in-output.gif");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "video_to_gif");
+    app.toolkit.simple.fields[0].set_text(&gif.to_string_lossy());
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::SingleImage { pixels, info }) => {
+            assert_eq!((pixels.width, pixels.height), (4, 4));
+            assert!(info.contains("Frames:"), "{info}");
+            assert!(info.contains("FPS:"), "{info}");
+        }
+        _ => panic!("视频转 GIF 应生成结果预览"),
+    }
+
+    // 色盲模拟：全色盲模式显示第五格；可一次导出全部四种变体。
+    let png = dir.path().join("source.png");
+    std::fs::write(
+        &png,
+        winc_toolkit::utility_tools::qrcode_png("color", 32).expect("png"),
+    )
+    .expect("save png");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "color_blindness_simulator");
+    app.toolkit.simple.fields[0].set_text(&png.to_string_lossy());
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::ColorBlindness { achromatopsia, .. }) => {
+            assert!(achromatopsia.is_none());
+        }
+        _ => panic!("色盲工具应生成四宫格预览"),
+    }
+    press(&mut app, ToolkitHit::SimpleOption(0, 3));
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::ColorBlindness { achromatopsia, .. }) => {
+            assert!(achromatopsia.is_some());
+        }
+        _ => panic!("全色盲模式应保留预览"),
+    }
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    for name in [
+        "source-protanopia.png",
+        "source-deuteranopia.png",
+        "source-tritanopia.png",
+        "source-achromatopsia.png",
+    ] {
+        assert!(dir.path().join(name).exists(), "应导出 {name}");
+    }
 }
 
 #[test]

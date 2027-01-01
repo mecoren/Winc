@@ -312,3 +312,4 @@ tools-markdown-discard = Don't save
 tools-markdown-close-title = Close "{ $title }"?
 tools-markdown-close-pinned-desc = This tab is pinned and closing it cannot be undone.
 tools-markdown-close-dirty-desc = This document has unsaved changes.
+tools-preview-achromatopsia = Achromatopsia
