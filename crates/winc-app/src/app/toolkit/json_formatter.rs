@@ -808,6 +808,19 @@ impl App {
         y: f32,
         delta: MouseScrollDelta,
     ) -> bool {
+        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Table(_)))
+            && self
+                .toolkit
+                .simple_table_rect
+                .is_some_and(|rect| rect.contains(x, y))
+        {
+            let (_, dy) = self.wheel_distance(delta, false);
+            let max = self.toolkit.simple_table_max_scroll.max(0.0);
+            self.toolkit.simple_table_scroll =
+                (self.toolkit.simple_table_scroll - dy).clamp(0.0, max);
+            self.request_redraw();
+            return true;
+        }
         if self.toolkit.regex_panel.is_some()
             && self
                 .toolkit

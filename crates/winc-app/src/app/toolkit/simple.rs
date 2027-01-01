@@ -2869,6 +2869,28 @@ fn preview_shades(hex: &str) -> Option<Vec<String>> {
     Some(shades)
 }
 
+/// 表格单元格比较：空串排最后，两侧均为有限数字时按数值，否则按忽略大小写的字符串序。
+fn table_cell_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if left.is_empty() || right.is_empty() {
+        return match (left.is_empty(), right.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            _ => Ordering::Equal,
+        };
+    }
+    if let (Ok(left_num), Ok(right_num)) = (left.parse::<f64>(), right.parse::<f64>())
+        && left_num.is_finite()
+        && right_num.is_finite()
+    {
+        return left_num.partial_cmp(&right_num).unwrap_or(Ordering::Equal);
+    }
+    left.to_lowercase()
+        .cmp(&right.to_lowercase())
+        .then_with(|| left.cmp(right))
+}
+
 pub(crate) fn run(
     tool_id: &str,
     input: &str,
@@ -3622,9 +3644,14 @@ pub(crate) fn picks_folder(tool_id: &str, choices: &[usize; MAX_CHOICES]) -> boo
 }
 
 impl App {
-    /// 计算当前通用工具的图片预览，并更新输出区预览状态。
+    /// 计算当前通用工具的图片 / 表格预览，并更新输出区预览状态。
     pub(super) fn simple_refresh_preview(&mut self) {
         let preview = self.compute_simple_preview();
+        if !matches!(preview, Some(SimplePreview::Table(_))) {
+            self.toolkit.simple_table_scroll = 0.0;
+            self.toolkit.simple_table_max_scroll = 0.0;
+            self.toolkit.simple_table_rect = None;
+        }
         self.toolkit.simple_preview = preview;
         self.request_redraw();
     }
@@ -3741,8 +3768,120 @@ impl App {
                 let shades = preview_shades(&hex)?;
                 Some(SimplePreview::Color { hex, shades, rows })
             }
+            "json_array_table" => {
+                let input = self.toolkit_docs_text(tool)?;
+                if input.trim().is_empty() {
+                    return None;
+                }
+                let (headers, mut rows) = winc_toolkit::converter_tools::json_array_table_data(
+                    &input,
+                    self.toolkit.simple.toggles[0],
+                    self.toolkit.simple.toggles[1],
+                )
+                .ok()?;
+                if headers.is_empty() && rows.is_empty() {
+                    return None;
+                }
+                if let Some((column, descending)) = self.toolkit.simple_table_sort
+                    && column < headers.len()
+                {
+                    rows.sort_by(|left, right| {
+                        let ordering = table_cell_cmp(
+                            left.get(column).map_or("", String::as_str),
+                            right.get(column).map_or("", String::as_str),
+                        );
+                        if descending {
+                            ordering.reverse()
+                        } else {
+                            ordering
+                        }
+                    });
+                }
+                let mut summary = t!(
+                    "tools-table-summary",
+                    rows = rows.len() as u64,
+                    cols = headers.len() as u64
+                );
+                if rows.len() > 2000 {
+                    summary.push_str(" · ");
+                    summary.push_str(&t!(
+                        "tools-table-truncated",
+                        shown = 2000_u64,
+                        rows = rows.len() as u64
+                    ));
+                }
+                Some(SimplePreview::Table(SimpleTable {
+                    headers,
+                    rows,
+                    summary,
+                    sortable: true,
+                }))
+            }
+            "duplicate_detector" => {
+                let input = self.toolkit_docs_text(tool)?;
+                if input.is_empty() {
+                    return None;
+                }
+                let substring = if self.toolkit.simple.choices[0] == 1 {
+                    let parse = |value: &str| -> Option<usize> {
+                        let trimmed = value.trim();
+                        if trimmed.is_empty() {
+                            Some(0)
+                        } else {
+                            trimmed.parse::<usize>().ok()
+                        }
+                    };
+                    let offset = parse(self.toolkit.simple.fields[0].text())?;
+                    let length = parse(self.toolkit.simple.fields[1].text())?;
+                    Some((offset, length))
+                } else {
+                    None
+                };
+                let rows: Vec<Vec<String>> = winc_toolkit::converter_tools::duplicate_rows(
+                    &input,
+                    substring,
+                    self.toolkit.simple.toggles[0],
+                )
+                .into_iter()
+                .map(|(value, count)| vec![value, count.to_string()])
+                .collect();
+                let (total, unique, duplicates) =
+                    winc_toolkit::converter_tools::duplicate_stats(&input, substring);
+                let summary = t!(
+                    "tools-table-duplicate-summary",
+                    total = total as u64,
+                    unique = unique as u64,
+                    duplicates = duplicates as u64
+                );
+                Some(SimplePreview::Table(SimpleTable {
+                    headers: vec![
+                        t!("tools-table-value").to_owned(),
+                        t!("tools-table-count").to_owned(),
+                    ],
+                    rows,
+                    summary,
+                    sortable: false,
+                }))
+            }
             _ => None,
         }
+    }
+
+    /// 表格预览：点击表头切换排序（升序 → 降序 → 取消），并重置纵向滚动。
+    pub(super) fn simple_preview_sort(&mut self, column: usize) {
+        let Some(SimplePreview::Table(table)) = self.toolkit.simple_preview.as_ref() else {
+            return;
+        };
+        if !table.sortable || column >= table.headers.len() {
+            return;
+        }
+        self.toolkit.simple_table_sort = match self.toolkit.simple_table_sort {
+            Some((existing, false)) if existing == column => Some((column, true)),
+            Some((existing, true)) if existing == column => None,
+            _ => Some((column, false)),
+        };
+        self.toolkit.simple_table_scroll = 0.0;
+        self.simple_refresh_preview();
     }
 
     /// 颜色转换预览：点击取值行复制对应文本。
@@ -3775,6 +3914,10 @@ impl App {
         }
         self.toolkit.simple_auto_due = None;
         self.toolkit.simple_seen_revision = None;
+        self.toolkit.simple_table_sort = None;
+        self.toolkit.simple_table_scroll = 0.0;
+        self.toolkit.simple_table_max_scroll = 0.0;
+        self.toolkit.simple_table_rect = None;
         self.toolkit_open_pair(tool, t!("tools-input"), t!("tools-output"), None);
         if auto_run(id) && config_only(id) {
             self.simple_run_impl(false);

@@ -2256,3 +2256,61 @@ fn image_tools_paste_clipboard_image_and_files() {
     let input = app.toolkit.generic.input.expect("输入文档");
     assert!(text(&app, input).contains("plain text"));
 }
+
+#[test]
+fn table_tools_render_native_table_preview_and_sort() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_array_table");
+    app.run(winc_editor::Command::Insert(
+        r#"[{"name":"Bob","age":30},{"name":"Alice","age":25},{"name":"Carl","age":40}]"#.into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => {
+            assert_eq!(table.headers, vec!["name".to_owned(), "age".to_owned()]);
+            assert_eq!(table.rows.len(), 3);
+            assert_eq!(table.rows[0][0], "Bob");
+            assert!(table.summary.contains("3 行"), "{}", table.summary);
+            assert!(table.sortable);
+        }
+        _ => panic!("应生成表格预览"),
+    }
+    // 点击 name 表头：升序 → 降序 → 取消。
+    assert!(has_hit(&app, ToolkitHit::SimpleTableSort(0)));
+    press(&mut app, ToolkitHit::SimpleTableSort(0));
+    paint(&mut app);
+    let first = |app: &App| match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => table.rows[0][0].clone(),
+        _ => panic!("应保留表格预览"),
+    };
+    assert_eq!(first(&app), "Alice");
+    press(&mut app, ToolkitHit::SimpleTableSort(0));
+    paint(&mut app);
+    assert_eq!(first(&app), "Carl");
+    press(&mut app, ToolkitHit::SimpleTableSort(0));
+    paint(&mut app);
+    assert_eq!(first(&app), "Bob");
+    assert_eq!(app.toolkit.simple_table_sort, None);
+
+    // 重复检测：原生表格带顶部汇总，不可排序。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "duplicate_detector");
+    app.run(winc_editor::Command::Insert("a\nb\na\nc\nb".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => {
+            assert_eq!(table.headers, vec!["值".to_owned(), "数量".to_owned()]);
+            assert!(table.summary.contains("总计 5"), "{}", table.summary);
+            assert!(table.summary.contains("不重复 1"), "{}", table.summary);
+            assert!(table.summary.contains("重复 4"), "{}", table.summary);
+            assert!(!table.sortable);
+            assert_eq!(table.rows[0], vec!["a".to_owned(), "2".to_owned()]);
+        }
+        _ => panic!("应生成重复检测表格预览"),
+    }
+    assert!(!has_hit(&app, ToolkitHit::SimpleTableSort(0)));
+}

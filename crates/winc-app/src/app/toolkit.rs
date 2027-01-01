@@ -102,7 +102,20 @@ pub(crate) enum RegexPanel {
     Templates,
 }
 
-/// 通用工具输出区的原生图片预览（对应 qraft 的内嵌 `<img>` 卡片）。
+/// 通用工具输出区的原生表格预览（对应 qraft 的表格面板）。
+#[derive(Debug, Clone)]
+pub(crate) struct SimpleTable {
+    /// 表头文字。
+    pub headers: Vec<String>,
+    /// 数据行（每行与表头等长）。
+    pub rows: Vec<Vec<String>>,
+    /// 顶部汇总文字（行数列数 / 重复统计）。
+    pub summary: String,
+    /// 是否支持点击表头排序（`json_array_table`）。
+    pub sortable: bool,
+}
+
+/// 通用工具输出区的原生预览（对应 qraft 的图片卡片 / 表格面板）。
 #[derive(Debug, Clone)]
 pub(crate) enum SimplePreview {
     /// 二维码生成结果的预览位图。
@@ -142,6 +155,8 @@ pub(crate) enum SimplePreview {
         /// 取值行（标签、值）。
         rows: Vec<(String, String)>,
     },
+    /// 原生表格预览：JSON 数组表格与重复检测统计表。
+    Table(SimpleTable),
 }
 
 /// 「发送到」菜单的目标工具。
@@ -275,6 +290,8 @@ pub(crate) enum ToolkitHit {
     SimplePreviewPane,
     /// 颜色转换预览：点击取值行复制对应文本。
     SimplePreviewCopy(usize),
+    /// 表格预览：点击第 `col` 列表头排序（升序 → 降序 → 取消）。
+    SimpleTableSort(usize),
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -600,6 +617,14 @@ pub(crate) struct ToolkitState {
     pub regex_panel_rect: Option<Rect>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
+    /// 表格预览当前排序列与方向：`(列下标, true 为降序)`。
+    pub simple_table_sort: Option<(usize, bool)>,
+    /// 表格预览的纵向滚动位置（逻辑像素）。
+    pub simple_table_scroll: f32,
+    /// 表格预览最大滚动量（绘制时更新）。
+    pub simple_table_max_scroll: f32,
+    /// 表格预览的屏幕矩形（绘制时更新，滚轮命中用）。
+    pub simple_table_rect: Option<Rect>,
     /// 文本比较打开文件的目标侧：`true` 为文本 B。
     pub compare_open_side: Option<bool>,
     /// Base64 的转换方向。
@@ -1199,6 +1224,7 @@ impl App {
             ToolkitHit::RegexPanelBlock => {}
             ToolkitHit::SimplePreviewPane => {}
             ToolkitHit::SimplePreviewCopy(index) => self.simple_preview_copy(index),
+            ToolkitHit::SimpleTableSort(index) => self.simple_preview_sort(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1412,6 +1438,10 @@ impl App {
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.simple_table_sort = None;
+        self.toolkit.simple_table_scroll = 0.0;
+        self.toolkit.simple_table_max_scroll = 0.0;
+        self.toolkit.simple_table_rect = None;
         self.toolkit.json_view = JsonView::Text;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
@@ -1623,6 +1653,10 @@ impl App {
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.simple_table_sort = None;
+        self.toolkit.simple_table_scroll = 0.0;
+        self.toolkit.simple_table_max_scroll = 0.0;
+        self.toolkit.simple_table_rect = None;
         self.toolkit.json_precision_open = false;
         self.toolkit.json_precision_anchor = None;
         if self.focus == Focus::Toolkit {

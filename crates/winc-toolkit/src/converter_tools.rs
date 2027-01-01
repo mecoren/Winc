@@ -237,16 +237,13 @@ fn duplicate_line_key(line: &str, substring: Option<(usize, usize)>) -> String {
     }
 }
 
-/// 重复检测表格（`value\tcount`，首次出现顺序，可选 substring 模式）。
-/// 子串模式下 value 为首个匹配行的原始整行文本（对齐 qraft），行模式即整行本身。
-#[must_use]
-pub fn duplicate_table(
+/// 按首次出现顺序统计重复行分组：`(键, 展示文本, 出现次数)`。
+fn duplicate_groups(
     input: &str,
     substring: Option<(usize, usize)>,
-    include_unique: bool,
-) -> String {
+) -> Vec<(String, String, usize)> {
     if input.is_empty() {
-        return String::new();
+        return Vec::new();
     }
     let mut rows: Vec<(String, String, usize)> = Vec::new();
     for line in input.split('\n') {
@@ -266,9 +263,52 @@ pub fn duplicate_table(
             rows.push((key, display, 1));
         }
     }
-    rows.into_iter()
+    rows
+}
+
+/// 重复统计的结构化结果（`值 / 数量`，首次出现顺序，可按需含唯一行）。
+#[must_use]
+pub fn duplicate_rows(
+    input: &str,
+    substring: Option<(usize, usize)>,
+    include_unique: bool,
+) -> Vec<(String, usize)> {
+    duplicate_groups(input, substring)
+        .into_iter()
         .filter(|(_, _, count)| include_unique || *count > 1)
-        .map(|(_, value, count)| format!("{value}\t{count}"))
+        .map(|(_, value, count)| (value, count))
+        .collect()
+}
+
+/// 重复统计汇总：`(总行数, 不重复项数, 重复项计入行数)`，与 qraft 的汇总口径一致。
+#[must_use]
+pub fn duplicate_stats(input: &str, substring: Option<(usize, usize)>) -> (usize, usize, usize) {
+    if input.is_empty() {
+        return (0, 0, 0);
+    }
+    let total = input.split('\n').count();
+    let (mut unique, mut duplicates) = (0_usize, 0_usize);
+    for (_, _, count) in duplicate_groups(input, substring) {
+        if count == 1 {
+            unique += 1;
+        } else {
+            duplicates += count;
+        }
+    }
+    (total, unique, duplicates)
+}
+
+/// 重复检测表格（`value\tcount`，首次出现顺序，可选 substring 模式）。
+/// 子串模式下 value 为首个匹配行的原始整行文本（对齐 qraft），行模式即整行本身。
+#[must_use]
+pub fn duplicate_table(
+    input: &str,
+    substring: Option<(usize, usize)>,
+    include_unique: bool,
+) -> String {
+    duplicate_rows(input, substring, include_unique)
+        .into_iter()
+        .map(|(value, count)| format!("{value}\t{count}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -345,27 +385,26 @@ fn escape_csv_cell(text: &str, delimiter: char) -> String {
     }
 }
 
-/// JSON 数组 → 表格（对齐 qraft：对象/混合数组、矩阵、标量数组、深层展平、首行表头、
-/// Markdown/TSV/CSV 输出与转义；不截断导出行）。
+/// JSON 数组 → 表格结构化数据 `(表头, 数据行)`（对象/混合数组、矩阵、标量数组、深层展平、
+/// 首行表头），供文本导出与原生表格预览共用。
 ///
 /// # Errors
 ///
-/// 输入不是合法 JSON 数组时返回错误。
-pub fn json_array_table_with(
+/// 输入不是合法 JSON 数组或数组中没有可用内容时返回错误。
+pub fn json_array_table_data(
     input: &str,
-    format: usize,
     deep: bool,
     first_row_header: bool,
-) -> Result<String, String> {
+) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let value: serde_json::Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let array = value
         .as_array()
         .ok_or_else(|| "root must be a JSON array".to_owned())?;
     if array.is_empty() {
-        return Ok(String::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let all_arrays = array.iter().all(serde_json::Value::is_array);
-    let (headers, rows): (Vec<String>, Vec<Vec<String>>) = if all_arrays {
+    if all_arrays {
         let width = array
             .iter()
             .filter_map(serde_json::Value::as_array)
@@ -393,12 +432,12 @@ pub fn json_array_table_with(
                     }
                 })
                 .collect();
-            (headers, matrix[1..].to_vec())
+            Ok((headers, matrix[1..].to_vec()))
         } else {
             let headers = (0..width)
                 .map(|index| format!("Column {}", index + 1))
                 .collect();
-            (headers, matrix)
+            Ok((headers, matrix))
         }
     } else {
         // 对象数组与混合数组：汇总对象键为列；非对象元素归入 value 列。
@@ -442,8 +481,26 @@ pub fn json_array_table_with(
                     .collect()
             })
             .collect();
-        (columns, rows)
-    };
+        Ok((columns, rows))
+    }
+}
+
+/// JSON 数组 → 表格（对齐 qraft：对象/混合数组、矩阵、标量数组、深层展平、首行表头、
+/// Markdown/TSV/CSV 输出与转义；不截断导出行）。
+///
+/// # Errors
+///
+/// 输入不是合法 JSON 数组时返回错误。
+pub fn json_array_table_with(
+    input: &str,
+    format: usize,
+    deep: bool,
+    first_row_header: bool,
+) -> Result<String, String> {
+    let (headers, rows) = json_array_table_data(input, deep, first_row_header)?;
+    if headers.is_empty() && rows.is_empty() {
+        return Ok(String::new());
+    }
     let mut out = String::new();
     match format {
         1 => {
@@ -1102,5 +1159,36 @@ mod tests {
             "a\nb\na",
             "子串长度为 0 时不存在重复，不改写输入"
         );
+    }
+
+    #[test]
+    fn table_data_and_duplicate_stats_are_structured() {
+        let (headers, rows) =
+            json_array_table_data(r#"[{"name":"A","age":2},{"name":"B"}]"#, false, false)
+                .expect("data");
+        assert_eq!(headers, vec!["name".to_owned(), "age".to_owned()]);
+        assert_eq!(
+            rows,
+            vec![
+                vec!["A".to_owned(), "2".to_owned()],
+                vec!["B".to_owned(), String::new()]
+            ]
+        );
+        let (headers, rows) = json_array_table_data("[]", false, false).expect("empty");
+        assert!(headers.is_empty() && rows.is_empty());
+
+        let rows = duplicate_rows("a\nb\na\nc\nb", None, true);
+        assert_eq!(
+            rows,
+            vec![
+                ("a".to_owned(), 2),
+                ("b".to_owned(), 2),
+                ("c".to_owned(), 1)
+            ]
+        );
+        let (total, unique, duplicates) = duplicate_stats("a\nb\na\nc\nb", None);
+        assert_eq!((total, unique, duplicates), (5, 1, 4));
+        let rows = duplicate_rows("xa12\nxb12\nxc34", Some((2, 2)), true);
+        assert_eq!(rows, vec![("xa12".to_owned(), 2), ("xc34".to_owned(), 1)]);
     }
 }

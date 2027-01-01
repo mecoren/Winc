@@ -662,6 +662,7 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
     let palette = std::sync::Arc::clone(&app.palette);
     let p = &*palette;
     frame.rect(area, p.editor_bg);
+    app.toolkit.simple_table_rect = None;
 
     match preview {
         SimplePreview::QrCode(pixels) => {
@@ -865,6 +866,180 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                     app.hits.toolkit_overlay.push((hit_rect, hit));
                 }
                 row_y += row_h;
+            }
+        }
+        SimplePreview::Table(table) => {
+            let pad = 10.0_f32;
+            let inner = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                (area.w - pad * 2.0).max(1.0),
+                (area.h - pad * 2.0).max(1.0),
+            );
+            let mut body_top = inner.y;
+            if !table.summary.is_empty() {
+                let summary_h = 26.0_f32;
+                let summary = ellipsize(frame, &table.summary, app.fonts.ui_small, inner.w);
+                ui_text_small(
+                    frame,
+                    app,
+                    inner.x,
+                    Rect::new(inner.x, inner.y, inner.w, summary_h),
+                    &summary,
+                    p.text_muted,
+                    area,
+                );
+                body_top += summary_h;
+            }
+            let header_h = 26.0_f32;
+            let row_h = 24.0_f32;
+            let columns = table.headers.len().max(1);
+            let col_w = (inner.w / columns as f32).max(72.0);
+            let view = Rect::new(
+                inner.x,
+                body_top,
+                inner.w,
+                (inner.bottom() - body_top).max(1.0),
+            );
+            if view.h > header_h {
+                let header = Rect::new(view.x, view.y, view.w, header_h);
+                frame.rect_clipped(header, 0.0, p.sidebar_bg, area);
+                frame.rect_clipped(
+                    Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+                    0.0,
+                    p.border,
+                    area,
+                );
+                let sort_col = app.toolkit.simple_table_sort;
+                for column in 0..columns {
+                    let cell_x = header.x + column as f32 * col_w;
+                    if cell_x >= header.right() {
+                        break;
+                    }
+                    let cell = Rect::new(
+                        cell_x,
+                        header.y,
+                        col_w.min(header.right() - cell_x),
+                        header.h,
+                    );
+                    let hit = ToolkitHit::SimpleTableSort(column);
+                    if table.sortable && app.pointer.hover == Hover::Toolkit(hit) {
+                        frame.rect_clipped(cell, 0.0, p.hover, area);
+                    }
+                    let label = table.headers.get(column).map_or("", String::as_str);
+                    let sorted = sort_col.filter(|(col, _)| *col == column);
+                    let arrow_w = if sorted.is_some() { 14.0 } else { 0.0 };
+                    let text = ellipsize(
+                        frame,
+                        label,
+                        app.fonts.ui_small,
+                        (cell.w - 16.0 - arrow_w).max(1.0),
+                    );
+                    ui_text_small(
+                        frame,
+                        app,
+                        cell.x + 8.0,
+                        cell,
+                        &text,
+                        if sorted.is_some() {
+                            p.text
+                        } else {
+                            p.text_muted
+                        },
+                        area,
+                    );
+                    if let Some((_, descending)) = sorted {
+                        let direction = if descending {
+                            icons::Direction::Down
+                        } else {
+                            icons::Direction::Up
+                        };
+                        icons::chevron(
+                            frame,
+                            (cell.x + cell.w - 14.0, cell.y + cell.h / 2.0),
+                            7.0,
+                            direction,
+                            p.text,
+                            area,
+                        );
+                    }
+                    if table.sortable {
+                        let hit_rect = cell.intersect(area);
+                        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                            app.hits.toolkit_overlay.push((hit_rect, hit));
+                        }
+                    }
+                }
+                let rows_clip = Rect::new(
+                    view.x,
+                    view.y + header_h,
+                    view.w,
+                    (view.h - header_h).max(0.0),
+                );
+                if rows_clip.h > 0.0 {
+                    let max_scroll = (table.rows.len() as f32 * row_h - rows_clip.h).max(0.0);
+                    app.toolkit.simple_table_max_scroll = max_scroll;
+                    let scroll = app.toolkit.simple_table_scroll.clamp(0.0, max_scroll);
+                    app.toolkit.simple_table_scroll = scroll;
+                    app.toolkit.simple_table_rect = Some(view);
+                    if table.rows.is_empty() {
+                        let empty = t!("tools-table-empty");
+                        let row = Rect::new(
+                            rows_clip.x + 8.0,
+                            rows_clip.y + 8.0,
+                            (rows_clip.w - 16.0).max(1.0),
+                            row_h,
+                        );
+                        ui_text_small(frame, app, row.x, row, empty, p.text_dim, area);
+                    } else {
+                        let first = (scroll / row_h).floor() as usize;
+                        let offset = scroll - first as f32 * row_h;
+                        let mut y = rows_clip.y - offset;
+                        let limit = table.rows.len().min(2000);
+                        for row in table.rows.iter().take(limit).skip(first) {
+                            if y >= rows_clip.bottom() {
+                                break;
+                            }
+                            if y + row_h > rows_clip.y {
+                                for column in 0..columns {
+                                    let cell_x = rows_clip.x + column as f32 * col_w;
+                                    if cell_x >= rows_clip.right() {
+                                        break;
+                                    }
+                                    let cell = Rect::new(
+                                        cell_x,
+                                        y,
+                                        col_w.min(rows_clip.right() - cell_x),
+                                        row_h,
+                                    );
+                                    let value = row.get(column).map_or("", String::as_str);
+                                    let text = ellipsize(
+                                        frame,
+                                        value,
+                                        app.fonts.ui_small,
+                                        (cell.w - 16.0).max(1.0),
+                                    );
+                                    ui_text_small(
+                                        frame,
+                                        app,
+                                        cell.x + 8.0,
+                                        cell,
+                                        &text,
+                                        p.text,
+                                        rows_clip,
+                                    );
+                                }
+                                frame.rect_clipped(
+                                    Rect::new(rows_clip.x, y + row_h - 1.0, rows_clip.w, 1.0),
+                                    0.0,
+                                    p.border,
+                                    rows_clip,
+                                );
+                            }
+                            y += row_h;
+                        }
+                    }
+                }
             }
         }
     }
