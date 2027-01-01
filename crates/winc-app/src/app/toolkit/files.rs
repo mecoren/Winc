@@ -266,6 +266,76 @@ impl App {
                 "image_converter" | "png_compressor" | "color_blindness_simulator" | "video_to_gif"
             ) {
                 let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+                // 批量结果：每个产物按自身文件名写入所选保存路径所在目录（对应 qraft 的“全部下载”）。
+                let batch: Vec<&str> = source
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .collect();
+                if batch.len() > 1 && matches!(id, "image_converter" | "png_compressor") {
+                    let dir = path
+                        .parent()
+                        .filter(|parent| !parent.as_os_str().is_empty())
+                        .unwrap_or_else(|| Path::new("."))
+                        .to_path_buf();
+                    let (mut saved, mut failed) = (0_usize, Vec::new());
+                    for item in &batch {
+                        let generated = if id == "image_converter" {
+                            winc_toolkit::extra_tools::image_converter_output_path(
+                                item,
+                                self.toolkit.simple.choices[0],
+                            )
+                        } else {
+                            Some(winc_toolkit::extra_tools::png_compressor_output_path(
+                                item,
+                                self.toolkit.simple.choices[0] == 1,
+                            ))
+                        };
+                        let Some(generated) = generated else {
+                            failed.push(format!("{item}: unsupported output format"));
+                            continue;
+                        };
+                        let Some(name) = generated.file_name() else {
+                            failed.push(format!("{item}: missing output file"));
+                            continue;
+                        };
+                        let target = dir.join(name);
+                        match std::fs::read(&generated)
+                            .map_err(|error| error.to_string())
+                            .and_then(|bytes| {
+                                winc_config::files::write_private(&target, &bytes)
+                                    .map_err(|error| error.to_string())
+                            }) {
+                            Ok(()) => saved += 1,
+                            Err(error) => {
+                                failed.push(format!("{}: {error}", name.to_string_lossy()))
+                            }
+                        }
+                    }
+                    let text = if failed.is_empty() {
+                        t!(
+                            "tools-batch-saved",
+                            count = saved as u64,
+                            dir = dir.display().to_string()
+                        )
+                    } else {
+                        t!(
+                            "tools-batch-save-partial",
+                            count = saved as u64,
+                            dir = dir.display().to_string(),
+                            failed = failed.join("; ")
+                        )
+                    };
+                    if failed.is_empty() {
+                        self.flash(text.clone());
+                        self.toolkit.message = Some(ToolMessage { text, error: false });
+                    } else {
+                        self.flash(text.clone());
+                        self.toolkit.message = Some(toolkit_error(text));
+                    }
+                    self.request_redraw();
+                    return;
+                }
                 let generated = match id {
                     "image_converter" => winc_toolkit::extra_tools::image_converter_output_path(
                         &source,

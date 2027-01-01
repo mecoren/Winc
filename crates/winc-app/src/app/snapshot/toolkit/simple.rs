@@ -2357,3 +2357,37 @@ fn table_tools_render_native_table_preview_and_sort() {
     }
     assert!(!has_hit(&app, ToolkitHit::SimpleTableSort(0)));
 }
+
+#[test]
+fn batch_image_results_save_all_outputs() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let out = dir.path().join("out");
+    std::fs::create_dir_all(&out).expect("out");
+    let first = dir.path().join("a.png");
+    let second = dir.path().join("b.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("save", 32).expect("png");
+    std::fs::write(&first, &png).expect("write");
+    std::fs::write(&second, &png).expect("write");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[0].set_text(&format!(
+        "{};{}",
+        first.to_string_lossy(),
+        second.to_string_lossy()
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    app.toolkit_file_saved(&out.join("chosen.png"));
+    paint(&mut app);
+    assert!(out.join("a-converted.png").exists());
+    assert!(out.join("b-converted.png").exists());
+    assert!(
+        app.toolkit
+            .message
+            .as_ref()
+            .is_some_and(|message| !message.error && message.text.contains('2')),
+        "{:?}",
+        app.toolkit.message
+    );
+}
