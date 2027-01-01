@@ -316,6 +316,12 @@ pub(crate) enum ToolkitHit {
     TimestampCopyNow,
     /// 表格预览：点击第 `col` 列表头排序（升序 → 降序 → 取消）。
     SimpleTableSort(usize),
+    /// 表格预览：复制当前排序后的表格为 TSV。
+    SimpleTableCopyTsv,
+    /// 表格预览：复制当前排序后的表格为 Markdown。
+    SimpleTableCopyMarkdown,
+    /// 表格预览：按当前排序导出 CSV。
+    SimpleTableExportCsv,
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -659,6 +665,10 @@ pub(crate) struct ToolkitState {
     pub simple_meta: Option<String>,
     /// 表格预览当前排序列与方向：`(列下标, true 为降序)`。
     pub simple_table_sort: Option<(usize, bool)>,
+    /// 当前 `json_array_table` 输入是否为二维数组（决定「首行作表头」开关显隐）。
+    pub simple_matrix: bool,
+    /// 表格预览「导出 CSV」的另存为标记。
+    pub simple_table_export: bool,
     /// 表格预览的纵向滚动位置（逻辑像素）。
     pub simple_table_scroll: f32,
     /// 表格预览最大滚动量（绘制时更新）。
@@ -864,6 +874,7 @@ impl App {
                     id,
                     &self.toolkit.simple.choices,
                     &self.toolkit.simple.toggles,
+                    self.toolkit.simple_matrix,
                 );
                 if config > 0.0 {
                     Some(l.top_bar.y + config)
@@ -901,6 +912,7 @@ impl App {
                     id,
                     &self.toolkit.simple.choices,
                     &self.toolkit.simple.toggles,
+                    self.toolkit.simple_matrix,
                 );
                 if config > 0.0 {
                     (config + TOOL_HEADER_H - self.layout.top_bar.h).max(0.0)
@@ -1299,6 +1311,9 @@ impl App {
             ToolkitHit::SimplePreviewCopy(index) => self.simple_preview_copy(index),
             ToolkitHit::TimestampCopyNow => self.timestamp_copy_now(),
             ToolkitHit::SimpleTableSort(index) => self.simple_preview_sort(index),
+            ToolkitHit::SimpleTableCopyTsv => self.simple_table_copy(false),
+            ToolkitHit::SimpleTableCopyMarkdown => self.simple_table_copy(true),
+            ToolkitHit::SimpleTableExportCsv => self.simple_table_export_csv(),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);
@@ -1513,6 +1528,8 @@ impl App {
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
+        self.toolkit.simple_matrix = false;
+        self.toolkit.simple_table_export = false;
         self.toolkit.json_repair_report = None;
         self.toolkit.json_precision.clear();
         self.toolkit.json_precision_open = false;
@@ -1787,6 +1804,8 @@ impl App {
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
+        self.toolkit.simple_matrix = false;
+        self.toolkit.simple_table_export = false;
         self.toolkit.json_precision_open = false;
         self.toolkit.json_precision_anchor = None;
         if self.focus == Focus::Toolkit {

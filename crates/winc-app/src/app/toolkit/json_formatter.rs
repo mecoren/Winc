@@ -465,6 +465,7 @@ impl App {
                     id,
                     &self.toolkit.simple.choices,
                     &self.toolkit.simple.toggles,
+                    self.toolkit.simple_matrix,
                 );
                 if config > 0.0 {
                     l.top_bar.y + config + TOOL_HEADER_H

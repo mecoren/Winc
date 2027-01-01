@@ -301,3 +301,7 @@ tools-otp-remaining = refreshes in { $seconds }s
 tools-otp-verify-pass = Code matches
 tools-otp-verify-fail = Code does not match
 tools-timestamp-now-line = { $seconds } s · { $millis } ms · { $local }
+tools-table-column = Column { $n }
+tools-table-copy-tsv = Copy TSV
+tools-table-copy-markdown = Markdown
+tools-table-export-csv = CSV

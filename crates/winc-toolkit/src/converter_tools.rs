@@ -391,10 +391,25 @@ fn escape_csv_cell(text: &str, delimiter: char) -> String {
 /// # Errors
 ///
 /// 输入不是合法 JSON 数组或数组中没有可用内容时返回错误。
-pub fn json_array_table_data(
+/// 输入是否为非空二维数组（用于决定「首行作表头」开关是否显示）。
+#[must_use]
+pub fn json_array_table_is_matrix(input: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(input)
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .is_some_and(|array| !array.is_empty() && array.iter().all(serde_json::Value::is_array))
+}
+
+/// 用调用方提供的列名生成器构建表格数据（用于本地化默认列名）。
+///
+/// # Errors
+///
+/// 输入不是合法 JSON 数组或无法形成表格列时返回错误。
+pub fn json_array_table_data_with_label(
     input: &str,
     deep: bool,
     first_row_header: bool,
+    column_label: &dyn Fn(usize) -> String,
 ) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     let value: serde_json::Value = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let array = value
@@ -426,7 +441,7 @@ pub fn json_array_table_data(
                 .enumerate()
                 .map(|(index, cell)| {
                     if cell.is_empty() {
-                        format!("Column {}", index + 1)
+                        column_label(index)
                     } else {
                         cell.clone()
                     }
@@ -434,9 +449,7 @@ pub fn json_array_table_data(
                 .collect();
             Ok((headers, matrix[1..].to_vec()))
         } else {
-            let headers = (0..width)
-                .map(|index| format!("Column {}", index + 1))
-                .collect();
+            let headers = (0..width).map(column_label).collect();
             Ok((headers, matrix))
         }
     } else {
@@ -485,19 +498,36 @@ pub fn json_array_table_data(
     }
 }
 
+/// 构建 JSON 数组表格数据（默认列名 `Column N`）。
+///
+/// # Errors
+///
+/// 输入不是合法 JSON 数组或无法形成表格列时返回错误。
+pub fn json_array_table_data(
+    input: &str,
+    deep: bool,
+    first_row_header: bool,
+) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    json_array_table_data_with_label(input, deep, first_row_header, &|index| {
+        format!("Column {}", index + 1)
+    })
+}
+
 /// JSON 数组 → 表格（对齐 qraft：对象/混合数组、矩阵、标量数组、深层展平、首行表头、
 /// Markdown/TSV/CSV 输出与转义；不截断导出行）。
 ///
 /// # Errors
 ///
 /// 输入不是合法 JSON 数组时返回错误。
-pub fn json_array_table_with(
+pub fn json_array_table_with_label(
     input: &str,
     format: usize,
     deep: bool,
     first_row_header: bool,
+    column_label: &dyn Fn(usize) -> String,
 ) -> Result<String, String> {
-    let (headers, rows) = json_array_table_data(input, deep, first_row_header)?;
+    let (headers, rows) =
+        json_array_table_data_with_label(input, deep, first_row_header, column_label)?;
     if headers.is_empty() && rows.is_empty() {
         return Ok(String::new());
     }
@@ -546,6 +576,22 @@ pub fn json_array_table_with(
         }
     }
     Ok(out.trim_end().to_owned())
+}
+
+/// JSON 数组 → 表格（默认列名 `Column N`）。
+///
+/// # Errors
+///
+/// 输入不是合法 JSON 数组时返回错误。
+pub fn json_array_table_with(
+    input: &str,
+    format: usize,
+    deep: bool,
+    first_row_header: bool,
+) -> Result<String, String> {
+    json_array_table_with_label(input, format, deep, first_row_header, &|index| {
+        format!("Column {}", index + 1)
+    })
 }
 
 fn parse_ipv4_strict(text: &str) -> Option<u32> {

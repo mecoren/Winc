@@ -2855,6 +2855,94 @@ fn structured_output_tools_render_copyable_rows_and_batch_table() {
 }
 
 #[test]
+fn json_array_table_matrix_toggle_copy_sort_and_export() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_array_table");
+    paint(&mut app);
+    assert!(
+        !has_hit(&app, ToolkitHit::SimpleToggle(1)),
+        "空输入默认不显示首行作表头"
+    );
+
+    // 对象数组不显示「首行作表头」。
+    app.run(winc_editor::Command::Insert(
+        r#"[{"name":"Bob","age":30},{"name":"Alice","age":25}]"#.into(),
+    ));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert!(!has_hit(&app, ToolkitHit::SimpleToggle(1)));
+    assert!(has_hit(&app, ToolkitHit::SimpleTableCopyTsv));
+    assert!(has_hit(&app, ToolkitHit::SimpleTableCopyMarkdown));
+    assert!(has_hit(&app, ToolkitHit::SimpleTableExportCsv));
+
+    press(&mut app, ToolkitHit::SimpleTableCopyTsv);
+    assert_eq!(
+        app.clipboard_text().as_deref(),
+        Some("name\tage\r\nBob\t30\r\nAlice\t25")
+    );
+    press(&mut app, ToolkitHit::SimpleTableCopyMarkdown);
+    assert_eq!(
+        app.clipboard_text().as_deref(),
+        Some("| name | age |\n| --- | --- |\n| Bob | 30 |\n| Alice | 25 |")
+    );
+
+    // 排序后复制与导出都按当前排序输出。
+    press(&mut app, ToolkitHit::SimpleTableSort(0));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleTableCopyTsv);
+    assert_eq!(
+        app.clipboard_text().as_deref(),
+        Some("name\tage\r\nAlice\t25\r\nBob\t30")
+    );
+    let dir = tempfile::tempdir().expect("临时目录");
+    let csv = dir.path().join("table.csv");
+    press(&mut app, ToolkitHit::SimpleTableExportCsv);
+    paint(&mut app);
+    app.on_picked(
+        crate::app::Pick::ToolkitSave {
+            name: "table.csv".into(),
+        },
+        Some(csv.clone()),
+    );
+    assert_eq!(
+        std::fs::read_to_string(&csv).expect("读取导出的 CSV"),
+        "name,age\r\nAlice,25\r\nBob,30"
+    );
+
+    // 矩阵输入才显示「首行作表头」，默认列名按界面语言本地化。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "json_array_table");
+    app.run(winc_editor::Command::Insert(r#"[["a","b"],[1,2]]"#.into()));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SimpleToggle(1)));
+    let first = winc_i18n::t!("tools-table-column", n = 1_u64).to_string();
+    let second = winc_i18n::t!("tools-table-column", n = 2_u64).to_string();
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => {
+            assert_eq!(table.headers, vec![first, second]);
+            assert_eq!(table.rows.len(), 2);
+        }
+        _ => panic!("应保留矩阵表格预览"),
+    }
+    press(&mut app, ToolkitHit::SimpleToggle(1));
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => {
+            assert_eq!(table.headers, vec!["a", "b"]);
+            assert_eq!(table.rows, vec![vec!["1".to_owned(), "2".to_owned()]]);
+        }
+        _ => panic!("应保留矩阵表格预览"),
+    }
+}
+
+#[test]
 fn wide_table_preview_scrolls_horizontally() {
     use winit::event::MouseScrollDelta;
 

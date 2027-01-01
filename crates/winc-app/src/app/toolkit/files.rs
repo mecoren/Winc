@@ -263,6 +263,36 @@ impl App {
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
         if let Some(ToolId::Generic(id)) = self.toolkit.active {
+            // 表格预览「导出 CSV」：按当前排序与完整行写出，不经过输出文本。
+            if self.toolkit.simple_table_export {
+                self.toolkit.simple_table_export = false;
+                let content = if let Some(SimplePreview::Table(table)) =
+                    self.toolkit.simple_preview.as_ref()
+                {
+                    Some(simple::simple_table_delimited(table, ','))
+                } else {
+                    None
+                };
+                if let Some(content) = content {
+                    let result = winc_config::files::write_private(path, &content)
+                        .map_err(|error| error.to_string());
+                    match result {
+                        Ok(()) => {
+                            let text =
+                                t!("tools-base64-saved-to", path = path.display().to_string());
+                            self.flash(text.clone());
+                            self.toolkit.message = Some(ToolMessage { text, error: false });
+                        }
+                        Err(error) => {
+                            let prefix = t!("tools-base64-save-failed");
+                            self.flash(format!("{prefix}{error}"));
+                            self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                        }
+                    }
+                    self.request_redraw();
+                    return;
+                }
+            }
             // 图像 / 视频工具：另存为复制已生成的产物文件（源文件旁的结果文件）。
             if matches!(
                 id,
@@ -408,7 +438,15 @@ impl App {
                     return;
                 };
                 // 重复检测导出与 qraft 一致：UTF-8 BOM + `Value\tCount` 表头，便于表格软件直接打开。
-                let content = if id == "duplicate_detector" && !text.is_empty() {
+                let content = if id == "json_array_table"
+                    && let Some(SimplePreview::Table(table)) = self.toolkit.simple_preview.as_ref()
+                {
+                    match self.toolkit.simple.choices[0] {
+                        0 => simple::simple_table_markdown(table),
+                        1 => simple::simple_table_delimited(table, '\t'),
+                        _ => simple::simple_table_delimited(table, ','),
+                    }
+                } else if id == "duplicate_detector" && !text.is_empty() {
                     format!("\u{feff}Value\tCount\n{text}")
                 } else {
                     text

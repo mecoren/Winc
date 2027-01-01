@@ -131,6 +131,20 @@ impl App {
             {
                 self.toolkit.simple_seen_revision = Some(revision);
                 self.toolkit.simple_auto_due = Some(now + super::json_docs::AUTO_FORMAT_DELAY);
+                if id == "json_array_table" {
+                    let input = self
+                        .toolkit
+                        .generic
+                        .input
+                        .and_then(|doc| self.doc_text(doc))
+                        .unwrap_or_default();
+                    let matrix = winc_toolkit::converter_tools::json_array_table_is_matrix(&input);
+                    if self.toolkit.simple_matrix != matrix {
+                        self.toolkit.simple_matrix = matrix;
+                        self.relayout();
+                        self.request_redraw();
+                    }
+                }
             }
             if let Some(due) = self.toolkit.simple_auto_due {
                 if now >= due {

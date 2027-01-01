@@ -18,6 +18,7 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
         tool,
         &app.toolkit.simple.choices,
         &app.toolkit.simple.toggles,
+        app.toolkit.simple_matrix,
     );
     let strip = if config > 0.0 {
         draw_simple_config(app, frame, tool, config);
@@ -408,6 +409,7 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
                 *index,
                 &app.toolkit.simple.choices,
                 &app.toolkit.simple.toggles,
+                app.toolkit.simple_matrix,
             )
         })
         .collect();
@@ -557,6 +559,7 @@ pub(super) fn draw_regex_panel(app: &mut App, frame: &mut Frame<'_>) {
         "regex_tester",
         &app.toolkit.simple.choices,
         &app.toolkit.simple.toggles,
+        app.toolkit.simple_matrix,
     );
     let top = l.top_bar.y + config + TOOL_HEADER_H + 4.0;
     let width = REGEX_PANEL_W.min((window.w - 16.0).max(240.0));
@@ -1236,14 +1239,71 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 (area.h - pad * 2.0).max(1.0),
             );
             let mut body_top = inner.y;
-            if !table.summary.is_empty() {
+            if !table.summary.is_empty() || table.sortable {
                 let summary_h = 26.0_f32;
-                let summary = ellipsize(frame, &table.summary, app.fonts.ui_small, inner.w);
+                let mut actions: Vec<(String, ToolkitHit)> = vec![
+                    (
+                        t!("tools-table-copy-tsv").to_string(),
+                        ToolkitHit::SimpleTableCopyTsv,
+                    ),
+                    (
+                        t!("tools-table-copy-markdown").to_string(),
+                        ToolkitHit::SimpleTableCopyMarkdown,
+                    ),
+                ];
+                if table.sortable {
+                    actions.push((
+                        t!("tools-table-export-csv").to_string(),
+                        ToolkitHit::SimpleTableExportCsv,
+                    ));
+                }
+                let gap = 4.0_f32;
+                let widths: Vec<f32> = actions
+                    .iter()
+                    .map(|(label, _)| frame.measure(Font::ui(app.fonts.ui_small), label) + 14.0)
+                    .collect();
+                let total_w: f32 = widths.iter().sum::<f32>() + gap * (actions.len() as f32 - 1.0);
+                let show_actions = total_w + 24.0 <= inner.w;
+                if show_actions {
+                    let mut ax = inner.right() - total_w;
+                    for ((label, hit), width) in actions.iter().zip(widths.iter()) {
+                        let rect = Rect::new(ax, inner.y + 3.0, *width, 20.0);
+                        let hovered = app.pointer.hover == Hover::Toolkit(*hit);
+                        frame.rect_clipped(
+                            rect,
+                            RADIUS_ROW,
+                            if hovered { p.hover } else { p.sidebar_bg },
+                            area,
+                        );
+                        let label_text =
+                            ellipsize(frame, label, app.fonts.ui_small, (*width - 8.0).max(1.0));
+                        ui_text_small(
+                            frame,
+                            app,
+                            rect.x + 7.0,
+                            rect,
+                            &label_text,
+                            if hovered { p.text } else { p.text_muted },
+                            area,
+                        );
+                        let hit_rect = rect.intersect(area);
+                        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                            app.hits.toolkit_overlay.push((hit_rect, *hit));
+                        }
+                        ax += *width + gap;
+                    }
+                }
+                let summary_w = if show_actions {
+                    (inner.w - total_w - 10.0).max(1.0)
+                } else {
+                    inner.w
+                };
+                let summary = ellipsize(frame, &table.summary, app.fonts.ui_small, summary_w);
                 ui_text_small(
                     frame,
                     app,
                     inner.x,
-                    Rect::new(inner.x, inner.y, inner.w, summary_h),
+                    Rect::new(inner.x, inner.y, summary_w, summary_h),
                     &summary,
                     p.text_muted,
                     area,

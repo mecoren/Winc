@@ -301,3 +301,7 @@ tools-otp-remaining = { $seconds } 秒后刷新
 tools-otp-verify-pass = 口令匹配
 tools-otp-verify-fail = 口令不匹配
 tools-timestamp-now-line = { $seconds } 秒 · { $millis } 毫秒 · { $local }
+tools-table-column = 列{ $n }
+tools-table-copy-tsv = 复制 TSV
+tools-table-copy-markdown = Markdown
+tools-table-export-csv = CSV

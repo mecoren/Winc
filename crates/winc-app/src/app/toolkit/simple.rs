@@ -117,11 +117,13 @@ pub(crate) fn toggle_visible(
     index: usize,
     choices: &[usize; MAX_CHOICES],
     toggles: &[bool; MAX_TOGGLES],
+    matrix: bool,
 ) -> bool {
     match tool_id {
         "json_csv_converter" if choices[0] == 0 => index == 2,
         "json_csv_converter" => index != 2,
         "json_minifier" => matches!(index, 2 | 3) || toggles[3],
+        "json_array_table" if index == 1 => matrix,
         _ => true,
     }
 }
@@ -166,6 +168,7 @@ pub(crate) fn config_rows(
     tool_id: &str,
     choices: &[usize; MAX_CHOICES],
     toggles: &[bool; MAX_TOGGLES],
+    matrix: bool,
 ) -> usize {
     let Some(spec) = spec(tool_id) else {
         return 0;
@@ -186,7 +189,7 @@ pub(crate) fn config_rows(
         .toggles
         .iter()
         .enumerate()
-        .filter(|(index, _)| toggle_visible(tool_id, *index, choices, toggles))
+        .filter(|(index, _)| toggle_visible(tool_id, *index, choices, toggles, matrix))
         .count();
     let visible_fields = spec
         .fields
@@ -545,8 +548,9 @@ pub(crate) fn config_h(
     tool_id: &str,
     choices: &[usize; MAX_CHOICES],
     toggles: &[bool; MAX_TOGGLES],
+    matrix: bool,
 ) -> f32 {
-    let rows = config_rows(tool_id, choices, toggles);
+    let rows = config_rows(tool_id, choices, toggles, matrix);
     if rows == 0 {
         0.0
     } else {
@@ -3126,6 +3130,42 @@ fn preview_field_rows(output: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// 表格按分隔符序列化（与 qraft 一致：含分隔符/引号/换行的单元格加引号，行间 CRLF）。
+pub(crate) fn simple_table_delimited(table: &SimpleTable, delimiter: char) -> String {
+    let escape = |cell: &str| -> String {
+        if cell.contains(delimiter) || cell.contains('"') || cell.contains('\n') {
+            format!("\"{}\"", cell.replace('"', "\"\""))
+        } else {
+            cell.to_owned()
+        }
+    };
+    let mut lines = Vec::with_capacity(table.rows.len() + 1);
+    let header: Vec<String> = table.headers.iter().map(|cell| escape(cell)).collect();
+    lines.push(header.join(&delimiter.to_string()));
+    for row in &table.rows {
+        let cells: Vec<String> = row.iter().map(|cell| escape(cell)).collect();
+        lines.push(cells.join(&delimiter.to_string()));
+    }
+    lines.join("\r\n")
+}
+
+/// 表格按 Markdown 序列化（单元格内 `|` 转义，换行折叠为空格）。
+pub(crate) fn simple_table_markdown(table: &SimpleTable) -> String {
+    let escape = |cell: &str| cell.replace('|', r"\|").replace(['\r', '\n'], " ");
+    let mut lines = Vec::with_capacity(table.rows.len() + 2);
+    let header: Vec<String> = table.headers.iter().map(|cell| escape(cell)).collect();
+    lines.push(format!("| {} |", header.join(" | ")));
+    lines.push(format!(
+        "| {} |",
+        vec!["---"; table.headers.len()].join(" | ")
+    ));
+    for row in &table.rows {
+        let cells: Vec<String> = row.iter().map(|cell| escape(cell)).collect();
+        lines.push(format!("| {} |", cells.join(" | ")));
+    }
+    lines.join("\n")
+}
+
 /// 把批量图像处理的 `Batch: ...` 文本报告解析成表格预览。
 fn preview_batch_table(output: &str) -> Option<SimplePreview> {
     let mut lines = output.lines();
@@ -3498,9 +3538,16 @@ fn run_with_hooks(
             toggles[1],
             toggles[2],
         ),
-        "json_array_table" => winc_toolkit::converter_tools::json_array_table_with(
-            input, choices[0], toggles[0], toggles[1],
-        ),
+        "json_array_table" => {
+            let column_label = |index: usize| t!("tools-table-column", n = (index + 1) as u64);
+            winc_toolkit::converter_tools::json_array_table_with_label(
+                input,
+                choices[0],
+                toggles[0],
+                toggles[1],
+                &column_label,
+            )
+        }
         "duplicate_detector" => {
             let substring =
                 if choices[0] == 1 {
@@ -4112,12 +4159,15 @@ impl App {
                 if input.trim().is_empty() {
                     return None;
                 }
-                let (headers, mut rows) = winc_toolkit::converter_tools::json_array_table_data(
-                    &input,
-                    self.toolkit.simple.toggles[0],
-                    self.toolkit.simple.toggles[1],
-                )
-                .ok()?;
+                let column_label = |index: usize| t!("tools-table-column", n = (index + 1) as u64);
+                let (headers, mut rows) =
+                    winc_toolkit::converter_tools::json_array_table_data_with_label(
+                        &input,
+                        self.toolkit.simple.toggles[0],
+                        self.toolkit.simple.toggles[1],
+                        &column_label,
+                    )
+                    .ok()?;
                 if headers.is_empty() && rows.is_empty() {
                     return None;
                 }
@@ -4310,6 +4360,35 @@ impl App {
         self.request_redraw();
     }
 
+    /// 表格预览：复制当前排序后的表格为 TSV 或 Markdown。
+    pub(super) fn simple_table_copy(&mut self, markdown: bool) {
+        let Some(SimplePreview::Table(table)) = self.toolkit.simple_preview.as_ref() else {
+            return;
+        };
+        let text = if markdown {
+            simple_table_markdown(table)
+        } else {
+            simple_table_delimited(table, '\t')
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.set_clipboard(text, false);
+        self.flash(t!("tools-copied"));
+        self.request_redraw();
+    }
+
+    /// 表格预览：按当前排序导出 CSV（弹出另存为对话框）。
+    pub(super) fn simple_table_export_csv(&mut self) {
+        if !matches!(self.toolkit.simple_preview, Some(SimplePreview::Table(_))) {
+            return;
+        }
+        self.toolkit.simple_table_export = true;
+        self.pick(crate::app::Pick::ToolkitSave {
+            name: "table.csv".into(),
+        });
+    }
+
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
         let id = tool.id();
@@ -4331,6 +4410,8 @@ impl App {
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
+        self.toolkit.simple_matrix = false;
+        self.toolkit.simple_table_export = false;
         if matches!(id, "list_comparer" | "xml_xsd_tester") {
             self.toolkit_open_three_pane(tool);
         } else {
