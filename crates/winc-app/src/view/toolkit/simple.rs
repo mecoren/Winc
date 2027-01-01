@@ -665,12 +665,28 @@ fn simple_output_rect(app: &App) -> Rect {
         .map_or(app.layout.editor, |pane| pane.editor)
 }
 
+/// 返回通用工具输入窗格的屏幕区域。
+fn simple_input_rect(app: &App) -> Rect {
+    let Some(id) = app.toolkit.generic.input else {
+        return app.layout.editor;
+    };
+    app.panes
+        .rects
+        .iter()
+        .find(|pane| app.editor.pane_tabs(pane.id).0.contains(&id))
+        .map_or(app.layout.editor, |pane| pane.editor)
+}
+
 /// 在输出窗格上绘制通用工具的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
 pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
     let Some(preview) = app.toolkit.simple_preview.clone() else {
         return;
     };
-    let area = simple_output_rect(app);
+    let area = if matches!(preview, SimplePreview::SourceImage(_)) {
+        simple_input_rect(app)
+    } else {
+        simple_output_rect(app)
+    };
     if area.w <= 8.0 || area.h <= 8.0 {
         return;
     }
@@ -882,6 +898,49 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 }
                 row_y += row_h;
             }
+        }
+        SimplePreview::SourceImage(pixels) => {
+            let pad = 12.0_f32;
+            let inner = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                (area.w - pad * 2.0).max(1.0),
+                (area.h - pad * 2.0).max(1.0),
+            );
+            draw_preview_pixels(frame, inner, &pixels, area);
+        }
+        SimplePreview::ImageCompare {
+            before,
+            after,
+            info,
+        } => {
+            let pad = 14.0_f32;
+            let gap = 12.0_f32;
+            let footer_h = 26.0_f32;
+            let cell_w = ((area.w - pad * 2.0 - gap) / 2.0).max(1.0);
+            let cell_h = (area.h - pad * 2.0 - footer_h).max(1.0);
+            let left = Rect::new(area.x + pad, area.y + pad, cell_w, cell_h);
+            let right = Rect::new(left.right() + gap, left.y, cell_w, cell_h);
+            let before_label = t!("tools-preview-original").to_string();
+            let after_label = t!("tools-preview-converted").to_string();
+            draw_preview_cell(app, frame, left, &before_label, &before, area);
+            draw_preview_cell(app, frame, right, &after_label, &after, area);
+            let footer = Rect::new(
+                area.x + pad,
+                left.bottom() + 2.0,
+                (area.w - pad * 2.0).max(1.0),
+                footer_h - 4.0,
+            );
+            let status = ellipsize(frame, &info, app.fonts.ui_small, footer.w);
+            ui_text_small(
+                frame,
+                app,
+                footer.x,
+                footer,
+                &status,
+                app.palette.text_muted,
+                area,
+            );
         }
         SimplePreview::Table(table) => {
             let pad = 10.0_f32;

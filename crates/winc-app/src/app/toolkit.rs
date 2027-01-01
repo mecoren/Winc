@@ -157,6 +157,17 @@ pub(crate) enum SimplePreview {
     },
     /// 原生表格预览：JSON 数组表格与重复检测统计表。
     Table(SimpleTable),
+    /// 图像元数据：输入窗格显示源图预览。
+    SourceImage(winc_preview::image::Pixels),
+    /// 图像转换：源图与转换结果对比及结果信息。
+    ImageCompare {
+        /// 源图。
+        before: winc_preview::image::Pixels,
+        /// 转换结果。
+        after: winc_preview::image::Pixels,
+        /// 格式、尺寸与体积信息。
+        info: String,
+    },
 }
 
 /// 「发送到」菜单的目标工具。

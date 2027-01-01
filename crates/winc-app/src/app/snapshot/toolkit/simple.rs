@@ -1092,6 +1092,8 @@ fn generator_and_duplicate_empty_field_fallbacks_match_qraft() {
     let passwords = text(&app, output);
     assert_eq!(passwords.lines().count(), 1);
     assert_eq!(passwords.chars().count(), 4, "空长度应兜底为 4");
+    let meta = app.toolkit.simple_meta.clone().expect("密码强度信息");
+    assert!(meta.contains('·') && meta.contains("位"), "meta: {meta}");
 
     let mut app = toolkit_app();
     open_generic(&mut app, "nanoid_generator");
@@ -2178,6 +2180,38 @@ fn image_tools_render_native_preview_cards() {
     press(&mut app, ToolkitHit::SimplePreviewCopy(hex_row));
     paint(&mut app);
     assert_eq!(app.clipboard_text().as_deref(), Some("#ff0000"));
+
+    // 图像元数据：输入窗格显示源图预览；图像转换：源图与结果对比并显示信息。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_metadata");
+    app.toolkit.simple.fields[0].set_text(&image_text);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(matches!(
+        app.toolkit.simple_preview,
+        Some(crate::app::toolkit::SimplePreview::SourceImage(_))
+    ));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[0].set_text(&image_text);
+    app.toolkit.simple.fields[1].set_text("32");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::ImageCompare {
+            before,
+            after,
+            info,
+        }) => {
+            assert_eq!(after.width, 32);
+            assert!(before.width > 0);
+            assert!(info.contains("PNG") && info.contains("32×"), "{info}");
+        }
+        _ => panic!("应生成图像转换对比预览"),
+    }
 }
 
 /// 写一张 2×2 24 位 BMP：红、绿、蓝、白四色，用于验证色盲矩阵。

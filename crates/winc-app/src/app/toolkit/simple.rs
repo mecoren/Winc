@@ -2869,6 +2869,17 @@ fn preview_shades(hex: &str) -> Option<Vec<String>> {
     Some(shades)
 }
 
+/// 人类可读的字节数：`123 B`、`1.2 KB`、`3.4 MB`。
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 /// 输入字节数：优先文本输入，否则取本机文件路径的大小（文件模式工具）。
 #[allow(
     clippy::disallowed_methods,
@@ -2898,6 +2909,43 @@ fn output_meta_text(
         output = output.len() as u64,
         ms = elapsed.as_millis() as u64
     )
+}
+
+/// 密码生成器强度文字：`很强 · 128 位`（分级与 qraft 一致）。
+fn password_strength_text(
+    fields: &[String; MAX_FIELDS],
+    toggles: &[bool; MAX_TOGGLES],
+) -> Option<String> {
+    let options = winc_toolkit::generator_tools::PasswordOptions {
+        length: fields[0]
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|length| *length > 0)
+            .unwrap_or(4),
+        lower: toggles[0],
+        upper: toggles[1],
+        digits: toggles[2],
+        symbols: toggles[3],
+        exclude_ambiguous: toggles[4],
+    };
+    let bits = winc_toolkit::generator_tools::password_entropy(options);
+    let label = if bits >= 128 {
+        t!("tools-password-very-strong")
+    } else if bits >= 80 {
+        t!("tools-password-strong")
+    } else if bits >= 60 {
+        t!("tools-password-medium")
+    } else if bits >= 40 {
+        t!("tools-password-below-average")
+    } else {
+        t!("tools-password-weak")
+    };
+    Some(t!(
+        "tools-password-strength",
+        label = label,
+        bits = u64::from(bits)
+    ))
 }
 
 /// 表格单元格比较：空串排最后，两侧均为有限数字时按数值，否则按忽略大小写的字符串序。
@@ -3894,6 +3942,52 @@ impl App {
                     sortable: false,
                 }))
             }
+            "image_metadata" => {
+                let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                if path.is_empty() || output.trim().is_empty() {
+                    return None;
+                }
+                Some(SimplePreview::SourceImage(preview_load(
+                    std::path::Path::new(&path),
+                    1200,
+                )?))
+            }
+            "image_converter" => {
+                if !output.contains("Saved:") || output.contains("Batch:") {
+                    return None;
+                }
+                let path = self.toolkit.simple.fields[0].text().trim().to_owned();
+                if path.is_empty() || path.contains(';') {
+                    return None;
+                }
+                let dest = winc_toolkit::extra_tools::image_converter_output_path(
+                    &path,
+                    self.toolkit.simple.choices[0],
+                )?;
+                if !dest.exists() {
+                    return None;
+                }
+                let before = preview_load(std::path::Path::new(&path), 360)?;
+                let after = preview_load(&dest, 360)?;
+                let after_bytes = std::fs::metadata(&dest).map_or(0, |meta| meta.len());
+                let format = match self.toolkit.simple.choices[0] {
+                    0 => "PNG",
+                    1 => "JPEG",
+                    2 => "WebP",
+                    _ => "BMP",
+                };
+                let info = format!(
+                    "{format} · {}×{} · ~{}",
+                    after.width,
+                    after.height,
+                    format_bytes(after_bytes)
+                );
+                Some(SimplePreview::ImageCompare {
+                    before,
+                    after,
+                    info,
+                })
+            }
             _ => None,
         }
     }
@@ -4077,8 +4171,11 @@ impl App {
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
                 let elapsed = started.elapsed();
-                self.toolkit.simple_meta =
-                    Some(output_meta_text(&input, fields[0].trim(), &output, elapsed));
+                self.toolkit.simple_meta = if id == "password_generator" {
+                    password_strength_text(&fields, &toggles)
+                } else {
+                    Some(output_meta_text(&input, fields[0].trim(), &output, elapsed))
+                };
                 if record {
                     self.toolkit_record_execution_history(tool, &input, &output, elapsed);
                 }
