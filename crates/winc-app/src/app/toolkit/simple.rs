@@ -2869,6 +2869,37 @@ fn preview_shades(hex: &str) -> Option<Vec<String>> {
     Some(shades)
 }
 
+/// 输入字节数：优先文本输入，否则取本机文件路径的大小（文件模式工具）。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：输出元信息统计本机输入文件大小"
+)]
+fn meta_input_bytes(input: &str, field: &str) -> u64 {
+    if !input.is_empty() {
+        return input.len() as u64;
+    }
+    let path = field.trim();
+    if path.is_empty() || path.contains(';') {
+        return 0;
+    }
+    std::fs::metadata(path).map_or(0, |meta| meta.len())
+}
+
+/// 输出元信息文字：`输入字节 → 输出字节 · 耗时`。
+fn output_meta_text(
+    input: &str,
+    field: &str,
+    output: &str,
+    elapsed: std::time::Duration,
+) -> String {
+    t!(
+        "tools-output-meta",
+        input = meta_input_bytes(input, field),
+        output = output.len() as u64,
+        ms = elapsed.as_millis() as u64
+    )
+}
+
 /// 表格单元格比较：空串排最后，两侧均为有限数字时按数值，否则按忽略大小写的字符串序。
 fn table_cell_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -3914,6 +3945,7 @@ impl App {
         }
         self.toolkit.simple_auto_due = None;
         self.toolkit.simple_seen_revision = None;
+        self.toolkit.simple_meta = None;
         self.toolkit.simple_table_sort = None;
         self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
@@ -3945,6 +3977,7 @@ impl App {
                 self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             }
             self.toolkit.simple_preview = None;
+            self.toolkit.simple_meta = None;
             return;
         };
         let started = Instant::now();
@@ -4043,8 +4076,11 @@ impl App {
                 }
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                let elapsed = started.elapsed();
+                self.toolkit.simple_meta =
+                    Some(output_meta_text(&input, fields[0].trim(), &output, elapsed));
                 if record {
-                    self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
+                    self.toolkit_record_execution_history(tool, &input, &output, elapsed);
                 }
                 prefs::schedule_save(self);
                 self.simple_refresh_preview();
@@ -4052,11 +4088,13 @@ impl App {
             Err(_error) if !record && input.trim().is_empty() => {
                 self.toolkit.message = None;
                 self.toolkit.simple_preview = None;
+                self.toolkit.simple_meta = None;
             }
             Err(error) => {
                 self.toolkit.message = Some(toolkit_error(error.clone()));
                 self.toolkit_write_output(tool, t!("tools-output"), &error, None);
                 self.toolkit.simple_preview = None;
+                self.toolkit.simple_meta = None;
             }
         }
     }
@@ -4075,6 +4113,7 @@ impl App {
             if self.toolkit.simple.fields[0].text().trim().is_empty() {
                 self.toolkit.message = None;
                 self.toolkit.simple_preview = None;
+                self.toolkit.simple_meta = None;
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
@@ -4088,6 +4127,7 @@ impl App {
             if !input_optional && input.trim().is_empty() {
                 self.toolkit.message = None;
                 self.toolkit.simple_preview = None;
+                self.toolkit.simple_meta = None;
                 self.toolkit_write_output(tool, t!("tools-output"), "", None);
                 return;
             }
@@ -4650,8 +4690,11 @@ impl App {
             Ok(output) => {
                 self.toolkit.message = None;
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                let elapsed = started.elapsed();
+                let field = self.toolkit.simple.fields[0].text().trim();
+                self.toolkit.simple_meta = Some(output_meta_text(&input, field, &output, elapsed));
                 if record {
-                    self.toolkit_record_execution_history(tool, &input, &output, started.elapsed());
+                    self.toolkit_record_execution_history(tool, &input, &output, elapsed);
                 }
                 prefs::schedule_save(self);
             }
@@ -4659,6 +4702,7 @@ impl App {
                 self.toolkit.message = Some(toolkit_error(error.clone()));
                 self.toolkit_write_output(tool, t!("tools-output"), &error, None);
                 self.toolkit.simple_preview = None;
+                self.toolkit.simple_meta = None;
             }
         }
         self.simple_refresh_preview();
@@ -4694,6 +4738,7 @@ impl App {
         }
         self.toolkit.message = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.simple_meta = None;
         self.toolkit_write_output(tool, t!("tools-output"), "", None);
     }
 

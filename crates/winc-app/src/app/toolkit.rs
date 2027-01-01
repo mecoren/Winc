@@ -617,6 +617,8 @@ pub(crate) struct ToolkitState {
     pub regex_panel_rect: Option<Rect>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
+    /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
+    pub simple_meta: Option<String>,
     /// 表格预览当前排序列与方向：`(列下标, true 为降序)`。
     pub simple_table_sort: Option<(usize, bool)>,
     /// 表格预览的纵向滚动位置（逻辑像素）。
@@ -1438,6 +1440,7 @@ impl App {
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.simple_meta = None;
         self.toolkit.simple_table_sort = None;
         self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;
@@ -1653,6 +1656,7 @@ impl App {
         self.toolkit.regex_panel_scroll = 0.0;
         self.toolkit.regex_panel_rect = None;
         self.toolkit.simple_preview = None;
+        self.toolkit.simple_meta = None;
         self.toolkit.simple_table_sort = None;
         self.toolkit.simple_table_scroll = 0.0;
         self.toolkit.simple_table_max_scroll = 0.0;

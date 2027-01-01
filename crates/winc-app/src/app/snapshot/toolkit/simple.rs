@@ -48,6 +48,8 @@ fn html_tool_encodes_and_decodes_through_generic_page() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     assert_eq!(text(&app, output), "&lt;b&gt;x &amp; y&lt;/b&gt;");
+    let meta = app.toolkit.simple_meta.clone().expect("输出元信息");
+    assert!(meta.contains('→') && meta.contains("字节"), "meta: {meta}");
 
     press(&mut app, ToolkitHit::SimpleOption(0, 1));
     paint(&mut app);

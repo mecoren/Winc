@@ -272,3 +272,4 @@ tools-table-value = Value
 tools-table-count = Count
 tools-table-duplicate-summary = Total { $total } · Unique { $unique } · Duplicates { $duplicates }
 tools-table-empty = No rows
+tools-output-meta = { $input } → { $output } bytes · { $ms }ms

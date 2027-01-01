@@ -272,3 +272,4 @@ tools-table-value = 值
 tools-table-count = 数量
 tools-table-duplicate-summary = 总计 { $total } · 不重复 { $unique } · 重复 { $duplicates }
 tools-table-empty = 没有数据
+tools-output-meta = { $input } → { $output } 字节 · { $ms } 毫秒

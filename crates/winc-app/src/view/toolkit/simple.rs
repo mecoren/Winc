@@ -81,6 +81,21 @@ pub(super) fn draw_simple_chrome(app: &mut App, frame: &mut Frame<'_>) {
             Some(ToolkitHit::SendMenu),
         ));
     }
+    if let Some(meta) = app.toolkit.simple_meta.clone() {
+        let title_w = frame.measure(Font::ui(app.fonts.ui_small), t!("tools-output"));
+        let x = right.x + 12.0 + title_w + 14.0;
+        let actions_w = actions
+            .iter()
+            .map(|action| header_action_width(app, frame, &action.label, action.chevron))
+            .sum::<f32>()
+            + HEADER_ACTION_GAP * actions.len().saturating_sub(1) as f32;
+        let room = (right.right() - 8.0 - actions_w - x).max(0.0);
+        if room > 24.0 {
+            let text = ellipsize(frame, &meta, app.fonts.ui_small, room);
+            let p = &*app.palette;
+            ui_text_small(frame, app, x, right, &text, p.text_dim, right);
+        }
+    }
     draw_header_actions_right(app, frame, right, &actions);
 }
 
