@@ -1005,6 +1005,13 @@ fn timestamp_now_action_fills_current_millis() {
         .expect("Unix seconds 行");
     let seconds: i64 = seconds.parse().expect("秒时间戳");
     assert!((seconds - millis / 1000).abs() <= 1);
+
+    // 「现在 (秒)」直接填入秒级时间戳并自动转换。
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(1)));
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let secs: i64 = text(&app, input).parse().expect("秒时间戳输入");
+    assert!((secs - millis / 1000).abs() <= 2, "secs: {secs}");
 }
 
 #[test]

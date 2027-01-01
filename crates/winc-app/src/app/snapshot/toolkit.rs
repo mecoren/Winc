@@ -2220,3 +2220,36 @@ fn base64_media_preview_supports_embedded_audio_and_video_playback() {
             .is_some_and(|media| media.playing)
     );
 }
+
+#[test]
+fn text_compare_skips_live_stats_and_rejects_huge_input() {
+    use std::time::{Duration, Instant};
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    app.run(winc_editor::Command::Insert("a".repeat(100_001)));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(400));
+    paint(&mut app);
+    assert!(app.toolkit.compare_stats.is_none());
+    assert!(
+        app.toolkit.compare_inline_text.contains("100,000"),
+        "inline: {}",
+        app.toolkit.compare_inline_text
+    );
+
+    // 显式比较超过 1MB 给出错误提示而不是进入差异计算。
+    app.run(winc_editor::Command::SelectAll);
+    app.run(winc_editor::Command::Insert("b".repeat(1024 * 1024 + 1)));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .message
+            .as_ref()
+            .is_some_and(|message| message.error && message.text.contains("1 MB"))
+    );
+}

@@ -291,13 +291,22 @@ const CRON_ACTIONS: &[SimpleAction] = &[
     },
 ];
 
-const TIMESTAMP_ACTIONS: &[SimpleAction] = &[SimpleAction {
-    label: Localized {
-        zh: "现在",
-        en: "Now",
+const TIMESTAMP_ACTIONS: &[SimpleAction] = &[
+    SimpleAction {
+        label: Localized {
+            zh: "现在 (毫秒)",
+            en: "Now (ms)",
+        },
+        op: 0,
     },
-    op: 0,
-}];
+    SimpleAction {
+        label: Localized {
+            zh: "现在 (秒)",
+            en: "Now (s)",
+        },
+        op: 1,
+    },
+];
 
 const IP_ACTIONS: &[SimpleAction] = &[SimpleAction {
     label: Localized {
@@ -4929,9 +4938,14 @@ impl App {
             self.simple_run();
             return;
         }
-        if tool.id() == "timestamp_converter" && action.op == 0 {
+        if tool.id() == "timestamp_converter" && matches!(action.op, 0 | 1) {
             if let Some(input) = self.toolkit.generic.input {
-                self.doc_replace(input, &now_millis().to_string());
+                let value = if action.op == 0 {
+                    now_millis()
+                } else {
+                    now_millis() / 1000
+                };
+                self.doc_replace(input, &value.to_string());
             }
             self.toolkit.simple.action = None;
             self.simple_run();

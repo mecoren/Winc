@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// 实时统计与页内差异的同步计算上限（每侧字符数），超出后跳过重算避免卡顿。
+const COMPARE_LIVE_MAX_CHARS: usize = 100_000;
+/// 显式比较每侧的字节上限；超出后给出提示而不是阻塞界面。
+const COMPARE_RUN_MAX_BYTES: usize = 1024 * 1024;
+
 impl App {
     /// 比较文本 A 与文本 B：内容相同时只提示，否则在编辑器中打开差异标签。
     /// 忽略空白 / 大小写 / 换行的选项会先规范化比较文本，再生成差异。
@@ -10,6 +15,11 @@ impl App {
             self.toolkit.message = Some(toolkit_error(t!("tools-error-no-input").to_owned()));
             return;
         };
+        if left.len() > COMPARE_RUN_MAX_BYTES || right.len() > COMPARE_RUN_MAX_BYTES {
+            self.toolkit.message = Some(toolkit_error(t!("tools-compare-too-large").to_owned()));
+            self.request_redraw();
+            return;
+        }
         let options = self.toolkit.compare_options;
         // 忽略选项只在 compute_diff 内部用于比较；展示与补丁必须保留原始文本。
         let result = compare::compute_diff(&left, &right, options);
@@ -89,6 +99,15 @@ impl App {
         let Some((left, right)) = self.toolkit_compare_texts() else {
             return;
         };
+        if left.chars().count() > COMPARE_LIVE_MAX_CHARS
+            || right.chars().count() > COMPARE_LIVE_MAX_CHARS
+        {
+            self.toolkit.compare_stats = None;
+            self.toolkit.compare_similarity = None;
+            self.toolkit.compare_inline_text = t!("tools-compare-live-too-large").to_owned();
+            self.toolkit.message = None;
+            return;
+        }
         let options = self.toolkit.compare_options;
         let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
