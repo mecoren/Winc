@@ -157,6 +157,11 @@ pub(crate) enum SimplePreview {
     },
     /// 原生表格预览：JSON 数组表格与重复检测统计表。
     Table(SimpleTable),
+    /// 结构化字段卡片：标签与值成对展示，点击行复制值。
+    Rows {
+        /// 字段行（标签、值）。
+        rows: Vec<(String, String)>,
+    },
     /// 图像元数据：输入窗格显示源图预览。
     SourceImage(winc_preview::image::Pixels),
     /// 图像转换：源图与转换结果对比及结果信息。

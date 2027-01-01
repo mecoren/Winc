@@ -293,3 +293,6 @@ tools-xsd-xml = XML
 tools-xsd-schema = XSD 模式
 tools-xsd-result = 校验结果
 tools-file-tabs-empty = 打开 PDF / Office 文件以新建标签
+tools-table-status = 状态
+tools-table-file = 文件
+tools-table-detail = 详情

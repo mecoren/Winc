@@ -2710,3 +2710,71 @@ fn pdf_editor_multi_tab_workspace_switches_reuses_and_closes() {
     assert_eq!(app.toolkit.simple.fields[0].text(), "");
     assert_eq!(text(&app, app.toolkit.generic.output.expect("空输出")), "");
 }
+
+#[test]
+fn structured_output_tools_render_copyable_rows_and_batch_table() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "number_base_converter");
+    app.toolkit.simple.fields[0].set_text("16");
+    app.run(winc_editor::Command::Insert("FF".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let rows = match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Rows { rows }) => rows.clone(),
+        _ => panic!("进制转换应生成字段卡片"),
+    };
+    assert!(
+        rows.iter()
+            .any(|(label, value)| label == "HEX" && value == "FF")
+    );
+    let hex_index = rows.iter().position(|(label, _)| label == "HEX").unwrap();
+    assert!(has_hit(&app, ToolkitHit::SimplePreviewCopy(hex_index)));
+    press(&mut app, ToolkitHit::SimplePreviewCopy(hex_index));
+    assert_eq!(app.clipboard_text().as_deref(), Some("FF"));
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "timestamp_converter");
+    app.run(winc_editor::Command::Insert("1700000000".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let rows = match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Rows { rows }) => rows.clone(),
+        _ => panic!("时间戳转换应生成字段卡片"),
+    };
+    let seconds = rows
+        .iter()
+        .position(|(label, value)| label == "Unix (seconds)" && value == "1700000000")
+        .expect("应包含 Unix (seconds) 行");
+    press(&mut app, ToolkitHit::SimplePreviewCopy(seconds));
+    assert_eq!(app.clipboard_text().as_deref(), Some("1700000000"));
+
+    // 批量图像转换输出生成状态/文件/详情表格。
+    let dir = tempfile::tempdir().expect("临时目录");
+    let first = dir.path().join("a.png");
+    let second = dir.path().join("b.png");
+    let png = winc_toolkit::utility_tools::qrcode_png("batch", 32).expect("png");
+    std::fs::write(&first, &png).expect("write a");
+    std::fs::write(&second, &png).expect("write b");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "image_converter");
+    app.toolkit.simple.fields[1].set_text("8");
+    app.toolkit.simple.fields[0].set_text(&format!("{};{}", first.display(), second.display()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    match &app.toolkit.simple_preview {
+        Some(crate::app::toolkit::SimplePreview::Table(table)) => {
+            assert_eq!(table.headers.len(), 3);
+            assert_eq!(table.rows.len(), 2);
+            assert!(table.rows.iter().all(|row| row[0] == "OK"));
+            assert!(
+                table.summary.starts_with("Batch: 2 done"),
+                "{}",
+                table.summary
+            );
+        }
+        _ => panic!("批量图像工具应生成结果表格"),
+    }
+}

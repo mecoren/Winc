@@ -808,11 +808,13 @@ impl App {
         y: f32,
         delta: MouseScrollDelta,
     ) -> bool {
-        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Table(_)))
-            && self
-                .toolkit
-                .simple_table_rect
-                .is_some_and(|rect| rect.contains(x, y))
+        if matches!(
+            self.toolkit.simple_preview,
+            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. })
+        ) && self
+            .toolkit
+            .simple_table_rect
+            .is_some_and(|rect| rect.contains(x, y))
         {
             let (_, dy) = self.wheel_distance(delta, false);
             let max = self.toolkit.simple_table_max_scroll.max(0.0);

@@ -1070,6 +1070,78 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 row_y += row_h;
             }
         }
+        SimplePreview::Rows { rows } => {
+            let pad = 10.0_f32;
+            let inner = Rect::new(
+                area.x + pad,
+                area.y + pad,
+                (area.w - pad * 2.0).max(1.0),
+                (area.h - pad * 2.0).max(1.0),
+            );
+            let row_h = 28.0_f32;
+            let view = inner;
+            let max_scroll = (rows.len() as f32 * row_h - view.h).max(0.0);
+            app.toolkit.simple_table_max_scroll = max_scroll;
+            let scroll = app.toolkit.simple_table_scroll.clamp(0.0, max_scroll);
+            app.toolkit.simple_table_scroll = scroll;
+            app.toolkit.simple_table_rect = Some(view);
+            let first = (scroll / row_h).floor() as usize;
+            let offset = scroll - first as f32 * row_h;
+            let mut y = view.y - offset;
+            let copy_label = t!("tools-preview-copy").to_string();
+            for (index, (label, value)) in rows.iter().enumerate().skip(first) {
+                if y >= view.bottom() {
+                    break;
+                }
+                let row = Rect::new(view.x, y, view.w, row_h - 2.0);
+                y += row_h;
+                if row.bottom() <= view.y {
+                    continue;
+                }
+                let hit = ToolkitHit::SimplePreviewCopy(index);
+                let hovered = app.pointer.hover == Hover::Toolkit(hit);
+                if hovered {
+                    frame.rect_clipped(row, RADIUS_ROW, p.hover, area);
+                }
+                let label_w = 150.0_f32.min(row.w * 0.34);
+                let label_text = ellipsize(frame, label, app.fonts.ui_small, label_w);
+                ui_text_small(
+                    frame,
+                    app,
+                    row.x + 8.0,
+                    Rect::new(row.x + 8.0, row.y, label_w, row.h),
+                    &label_text,
+                    p.text_muted,
+                    area,
+                );
+                let copy_w = frame.measure(Font::ui(app.fonts.ui_small), &copy_label) + 4.0;
+                let value_x = row.x + 8.0 + label_w + 10.0;
+                let value_w = (row.right() - copy_w - 16.0 - value_x).max(1.0);
+                let value_text = ellipsize(frame, value, app.fonts.ui_small, value_w);
+                ui_text_small(
+                    frame,
+                    app,
+                    value_x,
+                    Rect::new(value_x, row.y, value_w, row.h),
+                    &value_text,
+                    p.text,
+                    area,
+                );
+                ui_text_small(
+                    frame,
+                    app,
+                    row.right() - copy_w - 8.0,
+                    Rect::new(row.right() - copy_w - 8.0, row.y, copy_w, row.h),
+                    &copy_label,
+                    if hovered { p.text } else { p.text_dim },
+                    area,
+                );
+                let hit_rect = row.intersect(view);
+                if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                    app.hits.toolkit_overlay.push((hit_rect, hit));
+                }
+            }
+        }
         SimplePreview::SourceImage(pixels) => {
             let pad = 12.0_f32;
             let inner = Rect::new(

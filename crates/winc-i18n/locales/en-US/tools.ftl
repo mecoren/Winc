@@ -293,3 +293,6 @@ tools-xsd-xml = XML
 tools-xsd-schema = XSD Schema
 tools-xsd-result = Validation result
 tools-file-tabs-empty = Open a PDF / Office file to start
+tools-table-status = Status
+tools-table-file = File
+tools-table-detail = Detail

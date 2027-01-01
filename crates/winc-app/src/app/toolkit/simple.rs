@@ -3084,6 +3084,61 @@ fn password_strength_text(
     ))
 }
 
+/// 把 `label: value` 形式的报告解析为字段卡片行，跳过无键值的标题或列表行。
+fn preview_field_rows(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('-') {
+                return None;
+            }
+            let (label, value) = trimmed.split_once(": ")?;
+            let label = label.trim();
+            let value = value.trim();
+            (!label.is_empty() && !value.is_empty()).then(|| (label.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// 把批量图像处理的 `Batch: ...` 文本报告解析成表格预览。
+fn preview_batch_table(output: &str) -> Option<SimplePreview> {
+    let mut lines = output.lines();
+    let summary = lines.next()?.trim().to_owned();
+    if !summary.starts_with("Batch:") {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for line in lines {
+        if line.starts_with("Cancelled:") {
+            continue;
+        }
+        let parsed = if let Some(rest) = line.strip_prefix("OK ") {
+            Some(("OK", rest))
+        } else {
+            line.strip_prefix("FAIL ").map(|rest| ("FAIL", rest))
+        };
+        let Some((status, rest)) = parsed else {
+            continue;
+        };
+        let (path, detail) = rest.split_once(": ").unwrap_or((rest, ""));
+        rows.push(vec![status.to_owned(), path.to_owned(), detail.to_owned()]);
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(SimplePreview::Table(SimpleTable {
+        headers: vec![
+            t!("tools-table-status").to_owned(),
+            t!("tools-table-file").to_owned(),
+            t!("tools-table-detail").to_owned(),
+        ],
+        rows,
+        summary,
+        sortable: false,
+    }))
+}
+
 /// 表格单元格比较：空串排最后，两侧均为有限数字时按数值，否则按忽略大小写的字符串序。
 fn table_cell_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
@@ -3878,7 +3933,10 @@ impl App {
     /// 计算当前通用工具的图片 / 表格预览，并更新输出区预览状态。
     pub(super) fn simple_refresh_preview(&mut self) {
         let preview = self.compute_simple_preview();
-        if !matches!(preview, Some(SimplePreview::Table(_))) {
+        if !matches!(
+            preview,
+            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. })
+        ) {
             self.toolkit.simple_table_scroll = 0.0;
             self.toolkit.simple_table_max_scroll = 0.0;
             self.toolkit.simple_table_rect = None;
@@ -3962,6 +4020,9 @@ impl App {
                 })
             }
             "png_compressor" => {
+                if let Some(table) = preview_batch_table(&output) {
+                    return Some(table);
+                }
                 if !output.contains("Saved:") {
                     return None;
                 }
@@ -4117,7 +4178,18 @@ impl App {
                     1200,
                 )?))
             }
+            "number_base_converter"
+            | "ip_parser"
+            | "ipv4_subnet_calculator"
+            | "timestamp_converter"
+            | "cron_parser" => {
+                let rows = preview_field_rows(&output);
+                (!rows.is_empty()).then_some(SimplePreview::Rows { rows })
+            }
             "image_converter" => {
+                if let Some(table) = preview_batch_table(&output) {
+                    return Some(table);
+                }
                 if !output.contains("Saved:") || output.contains("Batch:") {
                     return None;
                 }
@@ -4176,10 +4248,14 @@ impl App {
 
     /// 颜色转换预览：点击取值行复制对应文本。
     pub(super) fn simple_preview_copy(&mut self, index: usize) {
-        let Some(SimplePreview::Color { rows, .. }) = self.toolkit.simple_preview.as_ref() else {
-            return;
+        let value = match self.toolkit.simple_preview.as_ref() {
+            Some(SimplePreview::Color { rows, .. }) => {
+                rows.get(index).map(|(_, value)| value.clone())
+            }
+            Some(SimplePreview::Rows { rows }) => rows.get(index).map(|(_, value)| value.clone()),
+            _ => None,
         };
-        let Some((_, value)) = rows.get(index).cloned() else {
+        let Some(value) = value else {
             return;
         };
         self.set_clipboard(value, false);
