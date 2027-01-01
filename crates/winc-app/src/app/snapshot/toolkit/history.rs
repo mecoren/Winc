@@ -91,6 +91,53 @@ fn palette_opens_unified_history_and_selecting_entry_opens_tool() {
 }
 
 #[test]
+fn concurrent_window_prefs_preserve_slots_changed_by_other_window() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    let mut first = toolkit_app();
+    first.toolkit.prefs_path = Some(prefs.clone());
+    first.toolkit_load_prefs();
+    let mut second = toolkit_app();
+    second.toolkit.prefs_path = Some(prefs.clone());
+    second.toolkit_load_prefs();
+
+    first
+        .toolkit
+        .history
+        .push(winc_toolkit::history::HistoryEntry::new(
+            "json_formatter",
+            "in",
+            "out",
+            1,
+            2,
+        ));
+    first.toolkit_flush_prefs();
+
+    // 第二个窗口仍持有加载时的旧快照，只改侧栏折叠；保存时不应抹掉另一个窗口写入的历史。
+    second.toolkit.collapsed[0] = true;
+    second.toolkit.prefs_due = Some(std::time::Instant::now());
+    second.toolkit_flush_prefs();
+
+    let root: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prefs).expect("read prefs"))
+            .expect("prefs json");
+    assert_eq!(
+        root.get("tool_history_v1")
+            .and_then(|value| value.as_array())
+            .map_or(0, Vec::len),
+        1,
+        "另一个窗口的历史应保留"
+    );
+    assert_eq!(
+        root.get("sidebar_collapsed_v2")
+            .and_then(|value| value.get(0))
+            .and_then(serde_json::Value::as_bool),
+        Some(true),
+        "本窗口修改的折叠状态应写入"
+    );
+}
+
+#[test]
 fn tool_history_picker_has_clear_button() {
     let mut app = toolkit_app();
     open_tool(&mut app, ToolId::JsonFormatter);

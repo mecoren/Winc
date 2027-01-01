@@ -4837,7 +4837,8 @@ impl App {
         self.simple_auto_run();
     }
 
-    /// Markdown 粘贴图片资源：把剪贴板图片保存到应用数据目录 `markdown-assets/` 并插入链接。
+    /// Markdown 粘贴图片资源：把剪贴板图片保存到应用数据目录 `markdown_assets/`，
+    /// 以 `img-<hex>.<ext>` 命名并插入 `mdasset:` 引用（与 qraft 同命名空间）。
     #[allow(
         clippy::disallowed_methods,
         reason = "只访问本机：资源写入应用自己的数据目录"
@@ -4853,22 +4854,33 @@ impl App {
             self.request_redraw();
             return;
         };
+        if png.len() > 16 * 1024 * 1024 {
+            self.toolkit.message = Some(toolkit_error("image too large (max 16MB)".to_owned()));
+            self.request_redraw();
+            return;
+        }
         let base = self
             .toolkit
             .prefs_path
             .as_ref()
             .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
             .unwrap_or_else(|| std::env::temp_dir().join("winc-toolkit"));
-        let dir = base.join("markdown-assets");
+        let dir = base.join("markdown_assets");
         if let Err(error) = std::fs::create_dir_all(&dir) {
             self.toolkit.message = Some(toolkit_error(format!("create assets dir: {error}")));
             self.request_redraw();
             return;
         }
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_millis());
-        let path = dir.join(format!("pasted-{stamp}.png"));
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let seed = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+            & 0xffff_ffff_ffff;
+        let name = (0_u64..)
+            .map(|offset| format!("img-{:012x}.png", (seed + offset) & 0xffff_ffff_ffff))
+            .find(|name| !dir.join(name).exists())
+            .expect("unique asset name");
+        let path = dir.join(&name);
         if let Err(error) = winc_config::files::write_private(&path, &png) {
             self.toolkit.message = Some(toolkit_error(format!("save image asset: {error}")));
             self.request_redraw();
@@ -4878,10 +4890,7 @@ impl App {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str(&format!(
-            "![]({})",
-            path.display().to_string().replace('\\', "/")
-        ));
+        text.push_str(&format!("![image](mdasset:{name})"));
         if let Some(input) = self.toolkit.generic.input {
             self.doc_replace(input, &text);
         }

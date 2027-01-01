@@ -202,6 +202,9 @@ impl App {
         if let Some(due) = self.toolkit.prefs_due {
             if now >= due {
                 super::prefs::save_prefs(self);
+                self.link
+                    .shared
+                    .request(crate::winc::Request::ToolkitPrefsChanged(self.link.key));
             } else {
                 wake = Some(wake.map_or(due, |current| current.min(due)));
             }

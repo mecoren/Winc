@@ -594,6 +594,8 @@ pub(crate) struct ToolkitState {
     pub prefs_path: Option<std::path::PathBuf>,
     /// 偏好写回的到期时刻（500ms 防抖）。
     pub prefs_due: Option<Instant>,
+    /// 上次加载/保存时本窗口已知的偏好槽位快照；保存时据此只覆盖本窗口改过的槽位。
+    pub prefs_baseline: Option<serde_json::Map<String, serde_json::Value>>,
     /// 侧栏各分类是否已折叠，槽位与 `winc_toolkit::catalog::Category::ALL` 对齐。
     pub collapsed: [bool; TOOL_GROUP_COUNT],
     /// 侧栏右键菜单。

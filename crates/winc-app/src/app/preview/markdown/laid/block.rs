@@ -102,8 +102,15 @@ pub(super) fn with_cx<R>(
     let remote = app.config.markdown_remote_images != Some(false);
     // 插件的说明标签没有路径：本地图片只在插件目录之内解析，网址的图片照常处理。
     let root = app.plugin_doc_root();
+    let assets_base = app
+        .toolkit
+        .prefs_path
+        .as_ref()
+        .and_then(|path| path.parent())
+        .map(std::path::Path::to_path_buf);
     let image_path = |url: &str| {
-        let found = crate::app::preview::markdown::image_path(doc.as_deref(), url, remote);
+        let found = crate::app::preview::markdown::image_path(doc.as_deref(), url, remote)
+            .or_else(|| crate::app::preview::markdown::asset_path(assets_base.as_deref(), url));
         let confined = || crate::app::plugins::confined_path(root.as_deref()?, url);
         found.or_else(confined)
     };

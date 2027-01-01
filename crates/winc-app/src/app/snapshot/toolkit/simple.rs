@@ -1078,6 +1078,33 @@ fn markdown_multidoc_open_save_close_and_persist() {
 }
 
 #[test]
+fn markdown_paste_asset_uses_mdasset_namespace() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(dir.path().join("tool_prefs.json"));
+    let png = winc_toolkit::utility_tools::qrcode_png("asset", 32).expect("png");
+    app.clipboard.copied_image = Some(png);
+    open_generic(&mut app, "markdown_editor");
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(2));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("Markdown 输入");
+    let content = text(&app, input);
+    assert!(content.contains("![image](mdasset:img-"), "{content}");
+    let url = content
+        .split("mdasset:")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .expect("asset name");
+    assert!(url.ends_with(".png"), "{url}");
+    assert!(dir.path().join("markdown_assets").join(url).is_file());
+    assert!(
+        crate::app::preview::markdown::asset_path(Some(dir.path()), &format!("mdasset:{url}"))
+            .is_some()
+    );
+}
+
+#[test]
 fn markdown_tab_context_menu_renames_and_pins() {
     let mut app = toolkit_app();
     open_generic(&mut app, "markdown_editor");

@@ -804,7 +804,7 @@ impl Winc {
             }
             Request::ToolkitPrefsChanged(from) => {
                 for slot in &mut self.windows {
-                    if Some(slot.key) != *from {
+                    if Some(slot.key) != *from && slot.app.toolkit.prefs_due.is_none() {
                         slot.app.toolkit_load_prefs();
                         slot.app.request_redraw();
                     }

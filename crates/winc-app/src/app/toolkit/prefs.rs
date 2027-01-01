@@ -49,6 +49,8 @@ pub(crate) fn load_prefs(app: &mut App) {
     let Some(path) = app.toolkit.prefs_path.clone() else {
         return;
     };
+    // 文件不存在或损坏时也记下默认状态快照，之后保存不会把其他窗口先写入的槽位当成自己的修改。
+    app.toolkit.prefs_baseline = Some(managed_values(app));
     let Some(text) = read_file(&path) else {
         return;
     };
@@ -96,6 +98,63 @@ pub(crate) fn load_prefs(app: &mut App) {
     for (slot, value) in app.toolkit.collapsed.iter_mut().zip(collapsed) {
         *slot = value;
     }
+    app.toolkit.prefs_baseline = Some(managed_values(app));
+}
+
+/// 构造本窗口当前管理的全部偏好槽位（不读写文件、不触发文档同步）。
+fn managed_values(app: &App) -> Map<String, Value> {
+    let compare_docs: Vec<winc_toolkit::prefs::CompareDoc> = app
+        .toolkit
+        .compare_docs
+        .iter()
+        .cloned()
+        .map(|mut doc| {
+            doc.original = truncate_persisted(&doc.original);
+            doc.modified = truncate_persisted(&doc.modified);
+            doc
+        })
+        .collect();
+    let mut values = Map::new();
+    values.insert(
+        "text_compare_docs_v1".into(),
+        winc_toolkit::prefs::compare_docs_value(
+            &compare_docs,
+            app.toolkit.compare_active.as_deref(),
+        ),
+    );
+    values.insert(
+        "text_compare_options_v1".into(),
+        winc_toolkit::prefs::compare_options_value(app.compare_options_value()),
+    );
+    values.insert(
+        "json_formatter_docs_v1".into(),
+        winc_toolkit::prefs::json_docs_value(
+            &app.toolkit.json_docs,
+            app.toolkit.json_active.as_deref(),
+        ),
+    );
+    values.insert(
+        "markdown_preview_docs_v1".into(),
+        winc_toolkit::prefs::markdown_docs_value(
+            &app.toolkit.markdown_docs,
+            app.toolkit.markdown_active.as_deref(),
+        ),
+    );
+    values.insert(
+        "json_formatter_history_v1".into(),
+        winc_toolkit::prefs::json_history_value(&app.toolkit.json_history),
+    );
+    values.insert(
+        "tool_history_v1".into(),
+        winc_toolkit::history::to_value(&app.toolkit.history),
+    );
+    let choice = indent_to_choice(app.toolkit.indent);
+    values.insert(
+        "json_formatter".into(),
+        json!({ "values": { "indent": choice } }),
+    );
+    values.insert("sidebar_collapsed_v2".into(), json!(app.toolkit.collapsed));
+    values
 }
 
 /// 把当前工具箱状态写回 `tool_prefs.json`；没有路径时只保留在内存中。
@@ -117,62 +176,28 @@ pub(crate) fn save_prefs(app: &mut App) {
         app.markdown_sync_active_content();
     }
     let mut root = read_root(&path);
-    let compare_docs: Vec<winc_toolkit::prefs::CompareDoc> = app
-        .toolkit
-        .compare_docs
-        .iter()
-        .cloned()
-        .map(|mut doc| {
-            doc.original = truncate_persisted(&doc.original);
-            doc.modified = truncate_persisted(&doc.modified);
-            doc
-        })
-        .collect();
-    root.insert(
-        "text_compare_docs_v1".into(),
-        winc_toolkit::prefs::compare_docs_value(
-            &compare_docs,
-            app.toolkit.compare_active.as_deref(),
-        ),
-    );
-    root.insert(
-        "text_compare_options_v1".into(),
-        winc_toolkit::prefs::compare_options_value(app.compare_options_value()),
-    );
-    root.insert(
-        "json_formatter_docs_v1".into(),
-        winc_toolkit::prefs::json_docs_value(
-            &app.toolkit.json_docs,
-            app.toolkit.json_active.as_deref(),
-        ),
-    );
-    root.insert(
-        "markdown_preview_docs_v1".into(),
-        winc_toolkit::prefs::markdown_docs_value(
-            &app.toolkit.markdown_docs,
-            app.toolkit.markdown_active.as_deref(),
-        ),
-    );
+    let values = managed_values(app);
+    let mut baseline = Map::new();
+    for (key, value) in values {
+        let unchanged = app
+            .toolkit
+            .prefs_baseline
+            .as_ref()
+            .and_then(|known| known.get(&key))
+            .is_some_and(|known| known == &value);
+        if !unchanged || !root.contains_key(&key) {
+            root.insert(key.clone(), value.clone());
+        }
+        baseline.insert(key, value);
+    }
     root.remove("markdown_docs_v1");
-    root.insert(
-        "json_formatter_history_v1".into(),
-        winc_toolkit::prefs::json_history_value(&app.toolkit.json_history),
-    );
-    root.insert(
-        "tool_history_v1".into(),
-        winc_toolkit::history::to_value(&app.toolkit.history),
-    );
-    let choice = indent_to_choice(app.toolkit.indent);
-    root.insert(
-        "json_formatter".into(),
-        json!({ "values": { "indent": choice } }),
-    );
     root.remove("sidebar_collapsed_v1");
-    root.insert("sidebar_collapsed_v2".into(), json!(app.toolkit.collapsed));
     let Ok(text) = serde_json::to_string_pretty(&Value::Object(root)) else {
         return;
     };
-    let _ = winc_config::files::write_private(&path, text);
+    if winc_config::files::write_private(&path, text).is_ok() {
+        app.toolkit.prefs_baseline = Some(baseline);
+    }
 }
 
 /// 读取偏好文件文本；不存在、为空或读取失败时返回 `None`。

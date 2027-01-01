@@ -58,6 +58,34 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
     local_target(doc?, url)
 }
 
+/// 解析 `mdasset:<name>` 引用：只允许白名单图片扩展名与安全字符，避免路径穿越。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：Markdown 图片资源位于本机应用数据目录"
+)]
+pub(crate) fn asset_path(assets_base: Option<&Path>, url: &str) -> Option<PathBuf> {
+    let name = url.strip_prefix("mdasset:")?;
+    if name.is_empty()
+        || name.len() > 128
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
+    {
+        return None;
+    }
+    let extension = name
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        return None;
+    }
+    let path = assets_base?.join("markdown_assets").join(name);
+    path.is_file().then_some(path)
+}
+
 /// 解码 `data:image/...` 内联图片：SVG 走矢量渲染，其余按位图解码。
 pub(super) fn load_data_image(url: &str) -> Result<Picture, String> {
     let (is_svg, bytes) =

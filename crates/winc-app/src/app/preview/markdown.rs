@@ -21,8 +21,8 @@ use winc_preview::markdown::{self, Markdown};
 use winc_preview::svg;
 
 use super::images::system_glyphs;
+pub(crate) use targets::{asset_path, image_path, local_target, percent_decode};
 use targets::{download, is_remote, load_data_image, load_downloaded};
-pub(crate) use targets::{image_path, local_target, percent_decode};
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::lsp::LspSource;
@@ -904,10 +904,18 @@ impl App {
                             }
                             md.contents = contents;
                             let doc = self.editor.active().and_then(|d| d.path.as_deref());
+                            let assets_base = self
+                                .toolkit
+                                .prefs_path
+                                .as_ref()
+                                .and_then(|path| path.parent())
+                                .map(Path::to_path_buf);
                             md.embedded = media
                                 .into_iter()
                                 .filter_map(|(url, bytes)| {
-                                    Some((image_path(doc, &url, false)?, bytes))
+                                    let path = image_path(doc, &url, false)
+                                        .or_else(|| asset_path(assets_base.as_deref(), &url))?;
+                                    Some((path, bytes))
                                 })
                                 .collect();
                             md.failed = None;
