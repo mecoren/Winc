@@ -10,6 +10,7 @@ use rand::RngCore;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use std::time::{SystemTime, UNIX_EPOCH};
+use x509_parser::error::X509Error;
 use x509_parser::extensions::{GeneralName, ParsedExtension};
 use x509_parser::prelude::*;
 use x509_parser::public_key::PublicKey;
@@ -36,6 +37,199 @@ fn fingerprint_sha1(bytes: &[u8]) -> String {
 
 fn plain_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn fingerprint_plain(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn extension_name(oid: &str) -> &str {
+    match oid {
+        "2.5.29.14" => "subjectKeyIdentifier",
+        "2.5.29.15" => "keyUsage",
+        "2.5.29.16" => "privateKeyUsagePeriod",
+        "2.5.29.17" => "subjectAltName",
+        "2.5.29.18" => "issuerAltName",
+        "2.5.29.19" => "basicConstraints",
+        "2.5.29.30" => "nameConstraints",
+        "2.5.29.31" => "crlDistributionPoints",
+        "2.5.29.32" => "certificatePolicies",
+        "2.5.29.33" => "policyMappings",
+        "2.5.29.35" => "authorityKeyIdentifier",
+        "2.5.29.36" => "policyConstraints",
+        "2.5.29.37" => "extendedKeyUsage",
+        "2.5.29.46" => "freshestCRL",
+        "2.5.29.54" => "inhibitAnyPolicy",
+        "1.3.6.1.5.5.7.1.1" => "authorityInfoAccess",
+        "1.3.6.1.5.5.7.1.11" => "subjectInfoAccess",
+        "1.3.6.1.5.5.7.1.24" => "tlsFeature",
+        "1.3.6.1.4.1.11129.2.4.2" => "ctPrecertificateSCTs",
+        _ => oid,
+    }
+}
+
+/// 返回完整 TLV 的标签、值与总长度。
+fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], usize)> {
+    let tag = *input.first()?;
+    let first = *input.get(1)?;
+    let (length, header) = if first & 0x80 == 0 {
+        (usize::from(first), 2)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > std::mem::size_of::<usize>() || input.len() < 2 + count {
+            return None;
+        }
+        let mut length = 0_usize;
+        for byte in &input[2..2 + count] {
+            length = (length << 8) | usize::from(*byte);
+        }
+        (length, 2 + count)
+    };
+    let end = header.checked_add(length)?;
+    let value = input.get(header..end)?;
+    Some((tag, value, end))
+}
+
+fn der_oid_text(bytes: &[u8]) -> String {
+    let Some(&first) = bytes.first() else {
+        return String::new();
+    };
+    let mut arcs = Vec::new();
+    if first < 80 {
+        arcs.push(u64::from(first / 40));
+        arcs.push(u64::from(first % 40));
+    } else {
+        arcs.push(2);
+        arcs.push(u64::from(first) - 80);
+    }
+    let mut value = 0_u64;
+    for &byte in bytes.iter().skip(1) {
+        value = (value << 7) | u64::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            arcs.push(value);
+            value = 0;
+        }
+    }
+    arcs.iter()
+        .map(u64::to_string)
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn der_hex_preview(bytes: &[u8]) -> String {
+    let shown = bytes.len().min(32);
+    let mut out = plain_hex(&bytes[..shown]);
+    if bytes.len() > shown {
+        out.push_str("...");
+    }
+    out
+}
+
+fn der_text_preview(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .take(80)
+        .collect();
+    if text.chars().count() > 80 {
+        out.push_str("...");
+    }
+    out
+}
+
+const DER_DUMP_LIMIT: usize = 400;
+
+/// 把 DER 结构递归转成缩进文本（近似 openssl `-text` 的 ASN.1 结构视图）。
+fn der_dump_into(input: &[u8], depth: usize, lines: &mut Vec<String>) {
+    if depth > 24 || lines.len() >= DER_DUMP_LIMIT {
+        return;
+    }
+    let Some((tag, value, _)) = der_tlv(input) else {
+        return;
+    };
+    let indent = "  ".repeat(depth);
+    let class = tag >> 6;
+    let constructed = tag & 0x20 != 0;
+    let number = tag & 0x1f;
+    if class == 0 && constructed && matches!(number, 0x10 | 0x11) {
+        lines.push(format!(
+            "{indent}{}",
+            if number == 0x10 { "SEQUENCE" } else { "SET" }
+        ));
+        let mut rest = value;
+        while !rest.is_empty() && lines.len() < DER_DUMP_LIMIT {
+            let Some((_, _, total)) = der_tlv(rest) else {
+                break;
+            };
+            der_dump_into(&rest[..total], depth + 1, lines);
+            rest = &rest[total..];
+        }
+        return;
+    }
+    if class == 2 {
+        if constructed {
+            lines.push(format!("{indent}[{number}]"));
+            let mut rest = value;
+            while !rest.is_empty() && lines.len() < DER_DUMP_LIMIT {
+                let Some((_, _, total)) = der_tlv(rest) else {
+                    break;
+                };
+                der_dump_into(&rest[..total], depth + 1, lines);
+                rest = &rest[total..];
+            }
+        } else {
+            lines.push(format!("{indent}[{number}] {}", der_hex_preview(value)));
+        }
+        return;
+    }
+    let line = match (class, number) {
+        (0, 0x01) => format!(
+            "{indent}BOOLEAN {}",
+            value.first().is_some_and(|byte| *byte != 0)
+        ),
+        (0, 0x02) | (0, 0x0a) => {
+            let name = if number == 0x02 {
+                "INTEGER"
+            } else {
+                "ENUMERATED"
+            };
+            if value.len() <= 8 {
+                format!("{indent}{name} {}", der_uint_decimal(der_uint_bytes(value)))
+            } else {
+                format!("{indent}{name} {}", der_hex_preview(value))
+            }
+        }
+        (0, 0x03) => {
+            let bits = value.get(1..).unwrap_or_default();
+            format!("{indent}BIT STRING {}", der_hex_preview(bits))
+        }
+        (0, 0x04) => format!("{indent}OCTET STRING {}", der_hex_preview(value)),
+        (0, 0x05) => format!("{indent}NULL"),
+        (0, 0x06) => {
+            let oid = der_oid_text(value);
+            format!("{indent}OBJECT IDENTIFIER {oid} ({})", friendly_oid(&oid))
+        }
+        (0, 0x0c) => format!("{indent}UTF8String \"{}\"", der_text_preview(value)),
+        (0, 0x13) => format!("{indent}PrintableString \"{}\"", der_text_preview(value)),
+        (0, 0x14) => format!("{indent}T61String \"{}\"", der_text_preview(value)),
+        (0, 0x16) => format!("{indent}IA5String \"{}\"", der_text_preview(value)),
+        (0, 0x1e) => format!("{indent}BMPString {}", der_hex_preview(value)),
+        (0, 0x17) => format!("{indent}UTCTime \"{}\"", der_text_preview(value)),
+        (0, 0x18) => {
+            format!("{indent}GeneralizedTime \"{}\"", der_text_preview(value))
+        }
+        (_, _) if constructed => format!("{indent}CONSTRUCTED {tag:#04x}"),
+        _ => format!("{indent}TAG {tag:#04x} {}", der_hex_preview(value)),
+    };
+    lines.push(line);
+}
+
+fn der_dump(der: &[u8]) -> String {
+    let mut lines = Vec::new();
+    der_dump_into(der, 0, &mut lines);
+    lines.join("\n")
 }
 
 fn friendly_oid(oid: &str) -> String {
@@ -198,7 +392,15 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
         X509Version::V2 => "v2",
         _ => "v3",
     };
-    let self_signed = cert.subject() == cert.issuer();
+    let self_signed = if cert.subject() != cert.issuer() {
+        Some(false)
+    } else {
+        match cert.verify_signature(None) {
+            Ok(()) => Some(true),
+            Err(X509Error::SignatureUnsupportedAlgorithm) => None,
+            Err(_) => Some(false),
+        }
+    };
     let mut extensions = Vec::new();
     let mut sans = Vec::new();
     let mut key_usages = Vec::new();
@@ -251,7 +453,7 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
             }
             _ => oid.clone(),
         };
-        extensions.push(format!("{oid}{critical}: {summary}"));
+        extensions.push(format!("{}{critical}: {summary}", extension_name(&oid)));
     }
     let mut out = String::new();
     out.push_str("Basic:\n");
@@ -265,7 +467,11 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
             .collect::<String>()
     ));
     out.push_str(&format!("Version: {version}\n"));
-    out.push_str(&format!("Self-Signed: {self_signed}\n"));
+    let self_signed_text = match self_signed {
+        Some(value) => value.to_string(),
+        None => "unknown".to_owned(),
+    };
+    out.push_str(&format!("Self-Signed: {self_signed_text}\n"));
     out.push('\n');
     out.push_str("Validity:\n");
     out.push_str(&format!("Not Before: {}\n", validity.not_before));
@@ -316,6 +522,9 @@ pub fn decode_certificate(input: &str) -> Result<String, String> {
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD.encode(&der)
     }));
+    out.push_str("ASN.1:\n");
+    out.push_str(&der_dump(&der));
+    out.push('\n');
     Ok(out.trim_end().to_owned())
 }
 
@@ -618,7 +827,10 @@ pub fn decode_public_key(input: &str) -> Result<String, String> {
     }
     out.push_str(&format!("Bytes: {}\n", der.len()));
     out.push_str(&format!("Has Public Key Material: {has_public}\n"));
-    out.push_str(&format!("SHA-256 Fingerprint: {}\n", fingerprint(&der)));
+    out.push_str(&format!(
+        "SHA-256 Fingerprint: {}\n",
+        fingerprint_plain(&der)
+    ));
     Ok(out.trim_end().to_owned())
 }
 
@@ -1017,6 +1229,48 @@ mod tests {
             certificate_days_left(200 + 86_400 * 3 + 10, 200),
             4,
             "不足一天按一天向上取整（qraft Math.ceil 口径）"
+        );
+    }
+
+    #[test]
+    fn certificate_self_signed_uses_signature_and_reports_friendly_details() {
+        let report = decode_certificate(CERT).expect("certificate");
+        assert!(report.contains("Self-Signed: true"), "{report}");
+        assert!(report.contains("basicConstraints"), "{report}");
+        assert!(report.contains("subjectKeyIdentifier"), "{report}");
+        assert!(!report.contains("2.5.29.19: "), "{report}");
+        assert!(report.contains("ASN.1:"), "{report}");
+        assert!(report.contains("SEQUENCE"), "{report}");
+        assert!(report.contains("OBJECT IDENTIFIER 2.5.29.19"), "{report}");
+
+        // 篡改签名末尾字节：解析仍成功，但自签名验证必须失败。
+        use base64::Engine as _;
+        let body: String = CERT
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect();
+        let mut der = base64::engine::general_purpose::STANDARD
+            .decode(body)
+            .expect("decode pem body");
+        *der.last_mut().expect("signature byte") ^= 0xFF;
+        let tampered = base64::engine::general_purpose::STANDARD.encode(der);
+        let tampered = decode_certificate(&tampered).expect("tampered certificate parses");
+        assert!(tampered.contains("Self-Signed: false"), "{tampered}");
+    }
+
+    #[test]
+    fn public_key_fingerprint_is_lowercase_plain_sha256() {
+        let report = decode_public_key(PUB).expect("public key");
+        let value = report
+            .lines()
+            .find_map(|line| line.strip_prefix("SHA-256 Fingerprint: "))
+            .expect("fingerprint line");
+        assert_eq!(value.len(), 64, "{value}");
+        assert!(
+            value
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch)),
+            "{value}"
         );
     }
 
