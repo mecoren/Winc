@@ -642,9 +642,12 @@ pub fn video_to_gif_with(
 
 /// 动画 GIF 重采样并裁剪片段范围（秒，含起点不含终点）；真实视频仍给出本地提示。
 ///
+/// 资源上限对齐 qraft GIF 编码器：最多 600 帧、单边不超过 1920、总像素不超过
+/// `1920 * 1080 * 3`。
+///
 /// # Errors
 ///
-/// 文件无法读取、不是 GIF、范围非法或编码失败时返回错误。
+/// 文件无法读取、不是 GIF、范围非法、超出资源上限或编码失败时返回错误。
 pub fn video_to_gif_range(
     path: &str,
     width: Option<u32>,
@@ -678,7 +681,17 @@ pub fn video_to_gif_range(
     if frames.is_empty() {
         return Err("no frames".into());
     }
-    let width = width.filter(|width| *width > 0).map(|w| w.min(1920));
+    let width = width.filter(|width| *width > 0).map(|w| w.min(MAX_GIF_DIM));
+    let (source_width, source_height) = frames[0].buffer().dimensions();
+    let (target_width, target_height) = match width {
+        Some(width) => (
+            width,
+            (u64::from(source_height) * u64::from(width) / u64::from(source_width.max(1))).max(1)
+                as u32,
+        ),
+        None => (source_width, source_height),
+    };
+    validate_gif_budget(frames.len(), target_width, target_height)?;
     let dest = output_for(source, "-output", "gif");
     let out = std::fs::File::create(&dest).map_err(|e| format!("create: {e}"))?;
     let mut encoder = GifEncoder::new_with_speed(std::io::BufWriter::new(out), 10);
@@ -767,13 +780,43 @@ pub struct GifFrame {
     pub rgba: Vec<u8>,
 }
 
+/// GIF 帧数、单边尺寸与总像素上限（对齐 qraft `media/gif.rs`）。
+pub const MAX_GIF_FRAMES: usize = 600;
+/// GIF 单边尺寸上限（像素）。
+pub const MAX_GIF_DIM: u32 = 1920;
+/// GIF 总像素上限（宽 × 高 × 帧数）。
+pub const MAX_GIF_TOTAL_PIXELS: u64 = 1920 * 1080 * 3;
+
+fn validate_gif_budget(frame_count: usize, width: u32, height: u32) -> Result<(), String> {
+    if frame_count == 0 {
+        return Err("no frames".into());
+    }
+    if frame_count > MAX_GIF_FRAMES {
+        return Err(format!(
+            "too many frames: {frame_count} (max {MAX_GIF_FRAMES})"
+        ));
+    }
+    if width == 0 || height == 0 || width > MAX_GIF_DIM || height > MAX_GIF_DIM {
+        return Err(format!(
+            "invalid dimensions: {width}x{height} (max {MAX_GIF_DIM})"
+        ));
+    }
+    let total = u64::from(width) * u64::from(height) * frame_count as u64;
+    if total > MAX_GIF_TOTAL_PIXELS {
+        return Err(format!(
+            "total pixels exceed limit: {width}x{height}x{frame_count} (max {MAX_GIF_TOTAL_PIXELS})"
+        ));
+    }
+    Ok(())
+}
+
 /// 把外部解码的 RGBA 帧编码为动画 GIF（写入源文件旁的 `-output.gif`）。
 ///
 /// `width` 指定时每帧等比缩放到该宽度；`fps` 指定帧间隔（1..=60，默认 10）。
 ///
 /// # Errors
 ///
-/// 帧为空、像素尺寸不符、帧率非法或编码失败时返回错误。
+/// 帧为空、像素尺寸不符、超出资源上限、帧率非法或编码失败时返回错误。
 pub fn encode_gif_frames(
     path: &str,
     width: Option<u32>,
@@ -785,6 +828,17 @@ pub fn encode_gif_frames(
     if frames.is_empty() {
         return Err("no frames".into());
     }
+    let width = width.filter(|width| *width > 0).map(|w| w.min(MAX_GIF_DIM));
+    let first = &frames[0];
+    let (target_width, target_height) = match width {
+        Some(width) => (
+            width,
+            (u64::from(first.height) * u64::from(width) / u64::from(first.width.max(1))).max(1)
+                as u32,
+        ),
+        None => (first.width, first.height),
+    };
+    validate_gif_budget(frames.len(), target_width, target_height)?;
     let source = Path::new(path.trim());
     let dest = output_for(source, "-output", "gif");
     let out = std::fs::File::create(&dest).map_err(|e| format!("create: {e}"))?;
@@ -794,14 +848,18 @@ pub fn encode_gif_frames(
         .map(|fps| fps.min(60))
         .unwrap_or(10);
     let delay_ms = (1000 / u64::from(fps)).max(10);
-    let width = width.filter(|width| *width > 0).map(|w| w.min(1920));
     let mut count = 0_usize;
     for frame in frames {
         let expected = (frame.width as usize)
             .checked_mul(frame.height as usize)
             .and_then(|pixels| pixels.checked_mul(4))
             .ok_or_else(|| "frame too large".to_string())?;
-        if frame.width == 0 || frame.height == 0 || frame.rgba.len() != expected {
+        if frame.width == 0
+            || frame.height == 0
+            || frame.width > MAX_GIF_DIM
+            || frame.height > MAX_GIF_DIM
+            || frame.rgba.len() != expected
+        {
             return Err("invalid frame size".into());
         }
         let buffer = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba.clone())
@@ -1263,6 +1321,44 @@ mod tests {
         .expect("decode webp")
         .to_rgba8();
         assert_eq!(pixels.get_pixel(0, 0).0[3], 0, "alpha must be preserved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn gif_encoder_enforces_qraft_resource_limits() {
+        let dir = std::env::temp_dir().join(format!("winc-gif-limits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("in.mp4");
+        std::fs::write(&path, b"x").expect("touch");
+        let path_text = path.to_str().expect("path");
+        let frame = GifFrame {
+            width: 4,
+            height: 4,
+            rgba: vec![0_u8; 4 * 4 * 4],
+        };
+        let too_many = vec![frame.clone(); MAX_GIF_FRAMES + 1];
+        let error = encode_gif_frames(path_text, None, None, &too_many).expect_err("frames");
+        assert!(error.contains("too many frames"), "{error}");
+        let wide = GifFrame {
+            width: MAX_GIF_DIM + 1,
+            height: 1,
+            rgba: vec![0_u8; (MAX_GIF_DIM as usize + 1) * 4],
+        };
+        let error = encode_gif_frames(path_text, None, None, &[wide]).expect_err("dimensions");
+        assert!(error.contains("invalid dimensions"), "{error}");
+        let large = GifFrame {
+            width: 1920,
+            height: 1080,
+            rgba: vec![0_u8; 1920 * 1080 * 4],
+        };
+        let error = encode_gif_frames(
+            path_text,
+            None,
+            None,
+            &[large.clone(), large.clone(), large.clone(), large],
+        )
+        .expect_err("pixels");
+        assert!(error.contains("total pixels exceed limit"), "{error}");
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

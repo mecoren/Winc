@@ -989,7 +989,7 @@ const VIDEO: SimpleSpec = SimpleSpec {
                 zh: "结束 (秒，可选)",
                 en: "End (s, optional)",
             },
-            default: "",
+            default: "3",
         },
     ],
 };
@@ -4082,18 +4082,31 @@ fn video_to_gif_media(
             return Err("end time must be greater than start time".into());
         }
         let fps = fps.unwrap_or(10).clamp(1, 24);
-        // 解码尺寸与帧数设上限，避免长视频一次性占用过多内存。
+        let max_frames = match (start, end) {
+            (Some(start), Some(end)) => {
+                let expected = ((end - start) * f64::from(fps)).floor().max(1.0) as usize;
+                if expected > winc_toolkit::extra_tools::MAX_GIF_FRAMES {
+                    return Err(format!(
+                        "too many frames: {expected} (max {})",
+                        winc_toolkit::extra_tools::MAX_GIF_FRAMES
+                    ));
+                }
+                expected
+            }
+            _ => winc_toolkit::extra_tools::MAX_GIF_FRAMES,
+        };
         let max_width = width.unwrap_or(480).clamp(1, 1920);
         let (pixels, _delay) = super::media::decode_video_segment(
             std::path::Path::new(source),
             fps,
-            300,
+            max_frames,
             max_width,
             start,
             end,
             cancel,
             progress,
         )?;
+        let frame_count = pixels.len();
         let frames: Vec<winc_toolkit::extra_tools::GifFrame> = pixels
             .into_iter()
             .map(|pixel| winc_toolkit::extra_tools::GifFrame {
@@ -4104,6 +4117,9 @@ fn video_to_gif_media(
             .collect();
         let mut report =
             winc_toolkit::extra_tools::encode_gif_frames(source, width, Some(fps), &frames)?;
+        if end.is_none() && frame_count >= max_frames {
+            report.push_str("\nTruncated: true (frame limit reached)");
+        }
         if cancel.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed)) {
             report.push_str("\nCancelled: true (partial results)");
         }
@@ -5674,31 +5690,70 @@ impl App {
             return;
         }
         if tool.id() == "ip_parser" && action.op == 0 {
+            if self.toolkit.simple_cancel.is_some() {
+                self.toolkit.message = Some(ToolMessage {
+                    text: t!("tools-task-running").to_owned(),
+                    error: false,
+                });
+                self.request_redraw();
+                return;
+            }
             let input = self.toolkit_docs_text(tool).unwrap_or_default();
-            let offline = if input.trim().is_empty() {
-                Ok(String::new())
-            } else {
-                winc_toolkit::converter_tools::ip_parse_full(&input)
+            let started = Instant::now();
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let progress =
+                std::sync::Arc::new(std::sync::Mutex::new(t!("tools-task-running").to_owned()));
+            self.toolkit.simple_cancel = Some(std::sync::Arc::clone(&cancel));
+            self.toolkit.simple_progress = Some(std::sync::Arc::clone(&progress));
+            self.toolkit.message = Some(ToolMessage {
+                text: t!("tools-task-running").to_owned(),
+                error: false,
+            });
+            let slot: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>> =
+                std::sync::Arc::new(std::sync::Mutex::new(None));
+            let event = UserEvent::ToolkitSimpleDone {
+                tool,
+                result: std::sync::Arc::clone(&slot),
+                input: input.clone(),
+                started,
+                record: true,
             };
-            let result = offline.and_then(|base| {
-                winc_toolkit::ip_lookup::lookup(&input).map(|geo| {
-                    if base.is_empty() {
+            self.spawn_then(event, move || {
+                let result = run_isolated(|| {
+                    use std::sync::atomic::Ordering;
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok("Cancelled: true".into());
+                    }
+                    let base = if input.trim().is_empty() {
+                        String::new()
+                    } else {
+                        winc_toolkit::converter_tools::ip_parse_full(&input)?
+                    };
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok(if base.is_empty() {
+                            "Cancelled: true".into()
+                        } else {
+                            format!("{base}\n\nCancelled: true")
+                        });
+                    }
+                    let geo = winc_toolkit::ip_lookup::lookup(&input)?;
+                    if cancel.load(Ordering::Relaxed) {
+                        return Ok(if base.is_empty() {
+                            format!("Geo Lookup:\n{geo}\nCancelled: true")
+                        } else {
+                            format!("{base}\n\nGeo Lookup:\n{geo}\nCancelled: true")
+                        });
+                    }
+                    Ok(if base.is_empty() {
                         format!("Geo Lookup:\n{geo}")
                     } else {
                         format!("{base}\n\nGeo Lookup:\n{geo}")
-                    }
-                })
+                    })
+                });
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(result);
+                }
             });
-            match result {
-                Ok(output) => {
-                    self.toolkit.message = None;
-                    self.toolkit_write_output(tool, t!("tools-output"), &output, None);
-                }
-                Err(error) => {
-                    self.toolkit.message = Some(toolkit_error(error.clone()));
-                    self.toolkit_write_output(tool, t!("tools-output"), &error, None);
-                }
-            }
             self.request_redraw();
             return;
         }
