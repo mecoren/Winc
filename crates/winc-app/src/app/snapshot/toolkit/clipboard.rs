@@ -143,3 +143,39 @@ fn standalone_tool_window_does_not_show_clipboard_bar() {
     assert!(app.toolkit.detect_tools.is_empty());
     assert!(app.json_clipboard_candidate().is_none());
 }
+
+#[test]
+fn json_clipboard_candidate_survives_until_json_tool_is_opened() {
+    let mut app = toolkit_app();
+    app.config.tools_smart_detection = Some(true);
+    app.set_clipboard("{\"b\":2}".into(), false);
+    open_tool(&mut app, ToolId::Base64Codec);
+    app.toolkit_check_clipboard();
+    assert!(
+        app.toolkit
+            .detect_tools
+            .iter()
+            .any(|item| item.tool_id == "json_formatter"),
+        "在其他工具聚焦时也应检测到 JSON 剪贴板"
+    );
+
+    open_tool(&mut app, ToolId::JsonFormatter);
+    paint(&mut app);
+    assert_eq!(
+        app.json_clipboard_candidate(),
+        Some("{\"b\":2}"),
+        "检测结果应保留到打开空的 JSON 文档"
+    );
+    assert!(has_hit(&app, ToolkitHit::JsonClipboardFill));
+
+    app.toolkit.json_docs[0].content = "{\"x\":1}".into();
+    assert!(
+        app.json_clipboard_candidate().is_none(),
+        "文档非空时不显示填充条"
+    );
+    app.toolkit.json_docs[0].content.clear();
+    assert!(
+        app.json_clipboard_candidate().is_some(),
+        "文档重新为空时恢复候选"
+    );
+}

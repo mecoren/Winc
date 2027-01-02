@@ -126,6 +126,13 @@ fn draw_tool_identity(app: &mut App, frame: &mut Frame<'_>) {
     let icon = sidebar::tool_icon(tool);
     icon(frame, (icon_x, center(rect).1), color, clip);
     ui_text_small(frame, app, text_x, rect, &label, color, clip);
+    let identity_w = (text_right - rect.x).max(0.0);
+    if identity_w > 0.0 {
+        app.hits.toolkit.push((
+            Rect::new(rect.x, rect.y, identity_w, rect.h),
+            ToolkitHit::ToolIdentity,
+        ));
+    }
 }
 
 /// 绘制工具页上的浮层（Base64 输出格式菜单、工具箱右键菜单），在窗格与分隔线之后绘制。

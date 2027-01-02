@@ -100,6 +100,15 @@ fn tool_page_shows_tool_identity_and_popout_button() {
     open_tool(&mut app, ToolId::Base64Codec);
     paint(&mut app);
     assert!(has_hit(&app, ToolkitHit::PopOutTool));
+    assert!(has_hit(&app, ToolkitHit::ToolIdentity));
+    let point = at(&app, ToolkitHit::ToolIdentity);
+    app.on_mouse_move(point.0, point.1);
+    paint(&mut app);
+    assert_eq!(app.pointer.hover, Hover::Toolkit(ToolkitHit::ToolIdentity));
+    assert!(
+        Hover::Toolkit(ToolkitHit::ToolIdentity).has_tooltip(),
+        "工具标识悬停应显示工具说明提示"
+    );
 }
 
 #[test]

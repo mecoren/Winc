@@ -228,6 +228,10 @@ impl Hover {
                 | Hover::TabNav(_)
                 | Hover::Tab(..)
                 | Hover::TabList
+                | Hover::Toolkit(
+                    crate::app::toolkit::ToolkitHit::ToolIdentity
+                        | crate::app::toolkit::ToolkitHit::PopOutTool
+                )
                 | Hover::Preview(_)
                 | Hover::GifToggle
                 | Hover::Problem(_)

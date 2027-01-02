@@ -348,6 +348,8 @@ pub(crate) enum ToolkitHit {
     ClipboardDismiss,
     /// 全局剪贴板检测条的空白区域：遮挡下方内容，不触发动作。
     ClipboardBar,
+    /// 工具页顶部当前工具标识（悬停显示工具说明）。
+    ToolIdentity,
     /// 工具页顶部当前工具标识旁的新窗口打开按钮。
     PopOutTool,
     /// 通用工具页的分段选项：选项下标与选中项。
@@ -1462,6 +1464,7 @@ impl App {
                     self.toolkit_open_in_new_window(tool);
                 }
             }
+            ToolkitHit::ToolIdentity => {}
             ToolkitHit::JsonDocTab(index) => self.json_switch_doc(index),
             ToolkitHit::JsonDocClose(index) => self.json_request_close_doc(index),
             ToolkitHit::JsonDocNew => self.json_new_doc(""),

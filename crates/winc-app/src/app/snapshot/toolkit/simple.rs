@@ -3942,3 +3942,182 @@ fn markdown_tabs_scroll_auto_reveal_and_context_menu_activate() {
     paint(&mut app);
     assert_eq!(app.toolkit.markdown_docs.len(), 8, "中键应关闭标签");
 }
+
+#[test]
+fn tool_config_visibility_follows_mode_and_format() {
+    use crate::app::toolkit::simple::{MAX_CHOICES, MAX_TOGGLES, field_visible, toggle_visible};
+
+    let mut choices = [0_usize; MAX_CHOICES];
+    let mut toggles = [false; MAX_TOGGLES];
+    toggles[0] = true;
+
+    // 文件夹分析器：扫描仅保留路径与隐藏文件开关；搜索显示全部；文件检查仅路径。
+    choices[0] = 0;
+    assert!(!field_visible("folder_analyzer", 1, &choices, &toggles));
+    assert!(!field_visible("folder_analyzer", 2, &choices, &toggles));
+    assert!(!field_visible("folder_analyzer", 3, &choices, &toggles));
+    assert!(toggle_visible(
+        "folder_analyzer",
+        0,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(!toggle_visible(
+        "folder_analyzer",
+        1,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(!toggle_visible(
+        "folder_analyzer",
+        2,
+        &choices,
+        &toggles,
+        false
+    ));
+    choices[0] = 1;
+    assert!(field_visible("folder_analyzer", 1, &choices, &toggles));
+    assert!(field_visible("folder_analyzer", 2, &choices, &toggles));
+    assert!(field_visible("folder_analyzer", 3, &choices, &toggles));
+    assert!(toggle_visible(
+        "folder_analyzer",
+        0,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(toggle_visible(
+        "folder_analyzer",
+        1,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(toggle_visible(
+        "folder_analyzer",
+        2,
+        &choices,
+        &toggles,
+        false
+    ));
+    choices[0] = 2;
+    assert!(!field_visible("folder_analyzer", 1, &choices, &toggles));
+    assert!(!toggle_visible(
+        "folder_analyzer",
+        0,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(!toggle_visible(
+        "folder_analyzer",
+        1,
+        &choices,
+        &toggles,
+        false
+    ));
+    assert!(!toggle_visible(
+        "folder_analyzer",
+        2,
+        &choices,
+        &toggles,
+        false
+    ));
+
+    // 图片转换：PNG / BMP 隐藏质量、背景与背景合成；JPEG 始终显示背景；WebP 随背景开关显示背景色。
+    toggles[0] = true;
+    for choice in [0, 3] {
+        choices[0] = choice;
+        assert!(!field_visible("image_converter", 3, &choices, &toggles));
+        assert!(!field_visible("image_converter", 4, &choices, &toggles));
+        assert!(!toggle_visible(
+            "image_converter",
+            0,
+            &choices,
+            &toggles,
+            false
+        ));
+    }
+    choices[0] = 1;
+    assert!(field_visible("image_converter", 3, &choices, &toggles));
+    assert!(field_visible("image_converter", 4, &choices, &toggles));
+    assert!(toggle_visible(
+        "image_converter",
+        0,
+        &choices,
+        &toggles,
+        false
+    ));
+    choices[0] = 2;
+    assert!(field_visible("image_converter", 3, &choices, &toggles));
+    assert!(field_visible("image_converter", 4, &choices, &toggles));
+    toggles[0] = false;
+    assert!(field_visible("image_converter", 3, &choices, &toggles));
+    assert!(!field_visible("image_converter", 4, &choices, &toggles));
+}
+
+#[test]
+fn send_to_base64_preserves_direction_and_mode() {
+    use crate::app::toolkit::SendTarget;
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "html_codec");
+    app.run(winc_editor::Command::Insert("<b>x</b>".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    app.toolkit.action = winc_toolkit::base64::Action::Decode;
+    app.toolkit.mode_decode = winc_toolkit::base64::Mode::Url;
+    press(&mut app, ToolkitHit::SendMenu);
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SendPick(SendTarget::Base64Codec));
+    paint(&mut app);
+    assert_eq!(app.toolkit.active, Some(ToolId::Base64Codec));
+    assert_eq!(
+        app.toolkit.action,
+        winc_toolkit::base64::Action::Decode,
+        "发送到 Base64 不应改写用户当前方向"
+    );
+    assert_eq!(
+        app.toolkit.mode_decode,
+        winc_toolkit::base64::Mode::Url,
+        "发送到 Base64 不应改写用户当前模式"
+    );
+}
+
+#[test]
+fn json_formatter_slot_preserves_other_preferences_when_saving_indent() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    std::fs::write(
+        &prefs,
+        r#"{"json_formatter":{"extra":"keep","values":{"indent":{"size":2,"use_tabs":false},"other":true}}}"#,
+    )
+    .expect("write prefs");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(prefs.clone());
+    app.toolkit_load_prefs();
+    app.toolkit.indent = winc_toolkit::json::Indent::Eight;
+    app.toolkit.prefs_due = Some(std::time::Instant::now());
+    app.toolkit_flush_prefs();
+    let root: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&prefs).expect("read prefs"))
+            .expect("prefs json");
+    let slot = root
+        .get("json_formatter")
+        .and_then(|v| v.as_object())
+        .expect("slot");
+    assert_eq!(slot.get("extra").and_then(|v| v.as_str()), Some("keep"));
+    let values = slot
+        .get("values")
+        .and_then(|v| v.as_object())
+        .expect("values");
+    assert_eq!(values.get("other").and_then(|v| v.as_bool()), Some(true));
+    let indent = values
+        .get("indent")
+        .and_then(|v| v.as_object())
+        .expect("indent");
+    assert_eq!(indent.get("size").and_then(|v| v.as_u64()), Some(8));
+}

@@ -93,13 +93,10 @@ impl App {
             return;
         }
         let detections = winc_toolkit::clipboard_detect::detect(&text);
-        if self.toolkit_page() == Some(ToolId::JsonFormatter)
-            && self
-                .json_active_doc()
-                .is_none_or(|doc| doc.content.trim().is_empty())
-            && detections
-                .iter()
-                .any(|item| item.tool_id == ToolId::JsonFormatter.id())
+        // 候选与当前页面解耦：聚焦时检测到 JSON 容器就保留，稍后打开空的 JSON 文档可直接提示。
+        if detections
+            .iter()
+            .any(|item| item.tool_id == ToolId::JsonFormatter.id())
             && !self.toolkit.json_clipboard_dismissed.contains(trimmed)
         {
             let is_container = winc_toolkit::json_ops::parse_smart(trimmed)

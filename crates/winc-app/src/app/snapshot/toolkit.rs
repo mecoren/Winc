@@ -1548,7 +1548,9 @@ fn json_formatter_send_to_switches_tool_or_editor() {
     let left = app.toolkit.compare.input.expect("应有文本 A");
     assert_eq!(text(&app, left), "{\n  \"a\": 1\n}");
 
-    // 发送到 Base64：输入填入并自动编码。
+    // 发送到 Base64：保留当前方向与模式；预先选好「编码」时输入填入并自动编码。
+    app.toolkit.action = winc_toolkit::base64::Action::Encode;
+    app.toolkit.mode_encode = winc_toolkit::base64::Mode::Text;
     open_tool(&mut app, ToolId::JsonFormatter);
     app.run(winc_editor::Command::SelectAll);
     app.run(winc_editor::Command::Insert("{\"a\":1}".into()));

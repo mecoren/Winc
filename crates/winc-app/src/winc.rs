@@ -1085,15 +1085,9 @@ impl Winc {
                                 app.raise();
                             }
                             self.activate(key);
-                        } else if let Some(key) =
-                            self.new_window_for_content(event_loop, None, None, true)
+                        } else if let Some(key) = self.new_tool_window(event_loop, tool)
                             && let Some(app) = self.by_key(key)
                         {
-                            let (width, height) = winc_toolkit::catalog::find(tool.id())
-                                .and_then(|entry| entry.popout)
-                                .unwrap_or((900, 640));
-                            app.window.preferred_size = Some((f64::from(width), f64::from(height)));
-                            app.window.min_size = Some((480.0, 360.0));
                             app.toolkit_open_external(tool);
                         }
                     }
@@ -1293,7 +1287,7 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
-        self.create_window(event_loop, folder, token, cascade, true)
+        self.create_window(event_loop, folder, token, cascade, true, None)
     }
 
     /// 新建一个即将接管已有标签或立即打开目标文件的窗口：无目录时不触发启动视图（如新建空白文件或
@@ -1305,7 +1299,19 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
-        self.create_window(event_loop, folder, token, cascade, false)
+        self.create_window(event_loop, folder, token, cascade, false, None)
+    }
+
+    /// 新建承载独立工具的窗口：工具目录中的首选大小必须在建窗前写入，窗口首次显示即采用该尺寸。
+    fn new_tool_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        tool: winc_toolkit::ToolId,
+    ) -> Option<WindowKey> {
+        let size = winc_toolkit::catalog::find(tool.id())
+            .and_then(|entry| entry.popout)
+            .unwrap_or((900, 640));
+        self.create_window(event_loop, None, None, true, false, Some(size))
     }
 
     fn create_window(
@@ -1315,6 +1321,7 @@ impl Winc {
         token: Option<String>,
         cascade: bool,
         startup: bool,
+        tool_size: Option<(u32, u32)>,
     ) -> Option<WindowKey> {
         let folder = folder.map(|f| winc_editor::given_path(&f));
         if let Some(key) = folder
@@ -1337,11 +1344,11 @@ impl Winc {
         let fullscreen = (self.windows.iter())
             .find(|slot| Some(slot.key) == self.active_key())
             .is_some_and(|slot| slot.app.is_fullscreen());
-        // 关着的窗口在开始页上，拿来用，不再建一个。
+        // 关着的窗口在开始页上，拿来用，不再建一个；独立工具窗口按目录大小新建，不复用旧尺寸窗口。
         let hidden = self
             .windows
             .iter()
-            .find(|s| s.app.window.hidden)
+            .find(|s| s.app.window.hidden && tool_size.is_none())
             .map(|s| s.key);
         if let Some(key) = hidden {
             if let Some(app) = self.by_key(key) {
@@ -1412,6 +1419,10 @@ impl Winc {
         app.backup.root = template.backup_root;
         app.opening.cascade = cascade;
         app.opening.fullscreen = fullscreen;
+        if let Some((width, height)) = tool_size {
+            app.window.preferred_size = Some((f64::from(width), f64::from(height)));
+            app.window.min_size = Some((480.0, 360.0));
+        }
         self.add(key, app);
         self.activate(key);
         let app = self.by_key(key)?;

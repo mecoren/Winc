@@ -4,7 +4,8 @@ use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
-    actions, config_h, extras, field_visible, option_visible, spec, toggle_visible, uses_file_tabs,
+    actions, config_h, extras, field_visible, option_visible, picks_folder, spec, toggle_visible,
+    uses_file_tabs,
 };
 use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H, WorkbookPreview};
 use winc_i18n::Locale;
@@ -270,7 +271,7 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         );
     }
     let label_x = (l.top_bar.x + 20.0).max(l.sidebar_button.right() + 10.0);
-    let max_x = (area.right() - 12.0).max(label_x);
+    let max_x = (area.right() - 12.0).min(toolbar_right(app)).max(label_x);
     let english = winc_i18n::locale() == Locale::EnUs;
     let mut y = area.y + SIMPLE_PAD_Y;
 
@@ -446,8 +447,9 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
     }
 
     // 文件 / 文件夹选择按钮单独一行。
-    if let Some(pick) = extras.pick {
-        let label = if pick.folder {
+    if extras.pick.is_some() {
+        let folder_pick = picks_folder(tool, &app.toolkit.simple.choices);
+        let label = if folder_pick {
             t!("tools-pick-folder")
         } else {
             t!("tools-pick-file")

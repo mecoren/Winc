@@ -129,7 +129,14 @@ pub(crate) fn toggle_visible(
         "json_csv_converter" => index != 2,
         "json_minifier" => matches!(index, 2 | 3) || toggles[3],
         "json_array_table" if index == 1 => matrix,
-        "image_converter" if index == 0 => choices[0] != 0,
+        // 背景合成只对 JPEG / WebP 有意义（PNG / BMP 保留透明或无损）。
+        "image_converter" if index == 0 => matches!(choices[0], 1 | 2),
+        // 搜索模式才显示正则 / 忽略大小写；文件检查不显示任何开关。
+        "folder_analyzer" => match index {
+            0 => choices[0] != 2,
+            1 | 2 => choices[0] == 1,
+            _ => true,
+        },
         _ => true,
     }
 }
@@ -165,7 +172,17 @@ pub(crate) fn field_visible(
         "json_minifier" => toggles[3],
         "regex_tester" => !(index == 2 && choices[1] != 4),
         "basic_auth_generator" => choices[0] == 0,
-        "image_converter" if index == 4 => choices[0] != 0,
+        // JPEG / WebP 才有损：PNG / BMP 隐藏质量与背景字段；WebP 仅在合成背景开启时显示背景色。
+        "image_converter" => match index {
+            3 => matches!(choices[0], 1 | 2),
+            4 => matches!(choices[0], 1 | 2) && (choices[0] == 1 || toggles[0]),
+            _ => true,
+        },
+        // 文件夹分析器：搜索模式才显示搜索字段；文件检查仅保留路径。
+        "folder_analyzer" => match index {
+            1..=3 => choices[0] == 1,
+            _ => true,
+        },
         _ => true,
     }
 }

@@ -1316,38 +1316,40 @@ pub(super) fn draw_json_query(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 返回「发送到」菜单的条目：当前工具之外的工具与文本比较两侧、文本编辑器。
+fn send_tool_label(id: &str) -> String {
+    let english = winc_i18n::locale() == winc_i18n::Locale::EnUs;
+    winc_toolkit::catalog::find(id).map_or_else(
+        || id.to_owned(),
+        |entry| entry.name.text(english).to_owned(),
+    )
+}
+
 fn send_menu_items(app: &App) -> Vec<(String, SendTarget)> {
     let current = app.toolkit.active;
     let mut items = Vec::new();
-    items.push((t!("tools-editor").to_owned(), SendTarget::Editor));
+    items.push((send_tool_label("text_editor"), SendTarget::Editor));
     if current != Some(ToolId::JsonFormatter) {
-        items.push((
-            t!("tools-json_formatter").to_owned(),
-            SendTarget::JsonFormatter,
-        ));
+        items.push((send_tool_label("json_formatter"), SendTarget::JsonFormatter));
     }
     if current != Some(ToolId::Base64Codec) {
-        items.push((t!("tools-base64_codec").to_owned(), SendTarget::Base64Codec));
+        items.push((send_tool_label("base64_codec"), SendTarget::Base64Codec));
     }
     if current != Some(ToolId::Generic("hash_calculator")) {
         items.push((
-            t!("tools-hash_calculator").to_owned(),
+            send_tool_label("hash_calculator"),
             SendTarget::HashCalculator,
         ));
     }
     if current != Some(ToolId::Generic("json_minifier")) {
-        items.push((
-            t!("tools-json_minifier").to_owned(),
-            SendTarget::TextMinifier,
-        ));
+        items.push((send_tool_label("json_minifier"), SendTarget::TextMinifier));
     }
-    let compare = t!("tools-text_compare");
+    let compare = send_tool_label("text_compare");
     items.push((
-        format!("{compare} · {}", t!("tools-compare-a-title")),
+        format!("{compare} · {}", t!("tools-send-side-original")),
         SendTarget::CompareA,
     ));
     items.push((
-        format!("{compare} · {}", t!("tools-compare-b-title")),
+        format!("{compare} · {}", t!("tools-send-side-modified")),
         SendTarget::CompareB,
     ));
     items

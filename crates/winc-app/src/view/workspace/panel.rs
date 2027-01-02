@@ -1473,6 +1473,29 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 }
             }
         }
+        Hover::Toolkit(
+            hit @ (crate::app::toolkit::ToolkitHit::ToolIdentity
+            | crate::app::toolkit::ToolkitHit::PopOutTool),
+        ) => {
+            let rect = app
+                .hits
+                .toolkit
+                .iter()
+                .find(|(_, target)| *target == hit)?
+                .0;
+            let label = match hit {
+                crate::app::toolkit::ToolkitHit::PopOutTool => t!("tools-popout").to_owned(),
+                _ => {
+                    let tool = app.toolkit_page()?;
+                    let entry = winc_toolkit::catalog::find(tool.id())?;
+                    entry
+                        .description
+                        .text(winc_i18n::locale() == winc_i18n::Locale::EnUs)
+                        .to_owned()
+                }
+            };
+            Some((rect, label))
+        }
         _ => None,
     }
 }

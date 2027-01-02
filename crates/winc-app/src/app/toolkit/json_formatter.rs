@@ -757,9 +757,7 @@ impl App {
             }
             SendTarget::Base64Codec => {
                 self.toolkit_dismiss(None);
-                // 发往 Base64 的文本按「编码为 Base64」处理；避免默认解码方向直接把文本当编码拒绝。
-                self.toolkit.action = base64::Action::Encode;
-                self.toolkit.mode_encode = base64::Mode::Text;
+                // 保持 Base64 当前方向与模式（与 qraft 交接一致），仅替换输入并按当前设置执行。
                 self.toolkit_open(ToolId::Base64Codec);
                 self.toolkit_set_input(ToolId::Base64Codec, &text);
                 self.toolkit_base64_run();

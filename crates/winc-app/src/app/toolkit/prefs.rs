@@ -186,9 +186,17 @@ pub(crate) fn save_prefs(app: &mut App) {
             .and_then(|known| known.get(&key))
             .is_some_and(|known| known == &value);
         if !unchanged || !root.contains_key(&key) {
+            // `json_formatter` 槽位与 qraft 共用：只更新本窗口管理的缩进，保留槽内其他设置。
+            let value = if key == "json_formatter" {
+                merge_json_formatter_slot(&root, value)
+            } else {
+                value
+            };
             root.insert(key.clone(), value.clone());
+            baseline.insert(key, value);
+        } else {
+            baseline.insert(key, value);
         }
-        baseline.insert(key, value);
     }
     root.remove("markdown_docs_v1");
     root.remove("sidebar_collapsed_v1");
@@ -198,6 +206,31 @@ pub(crate) fn save_prefs(app: &mut App) {
     if winc_config::files::write_private(&path, text).is_ok() {
         app.toolkit.prefs_baseline = Some(baseline);
     }
+}
+
+/// 合并 `tool_prefs.json_formatter` 槽位：保留现有对象及 `values` 中的其他键，只用新值覆盖缩进。
+fn merge_json_formatter_slot(root: &Map<String, Value>, value: Value) -> Value {
+    let Some(existing) = root.get("json_formatter").and_then(Value::as_object) else {
+        return value;
+    };
+    let mut merged = existing.clone();
+    if let Some(update) = value.as_object() {
+        for (key, next) in update {
+            if key == "values"
+                && let (Some(old_values), Some(new_values)) = (
+                    merged.get_mut(key).and_then(Value::as_object_mut),
+                    next.as_object(),
+                )
+            {
+                for (inner_key, inner_value) in new_values {
+                    old_values.insert(inner_key.clone(), inner_value.clone());
+                }
+            } else {
+                merged.insert(key.clone(), next.clone());
+            }
+        }
+    }
+    Value::Object(merged)
 }
 
 /// 读取偏好文件文本；不存在、为空或读取失败时返回 `None`。
