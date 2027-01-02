@@ -303,8 +303,9 @@ pub fn sql_format_with(
     input: &str,
 ) -> Result<String, String> {
     use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
-    let dialect = match dialect {
-        2 => Dialect::PostgreSql,
+    let (prepared, protected, sentinel) = protect_sql_literals(dialect, input);
+    let base = match dialect {
+        2 | 7 | 8 | 9 | 11 => Dialect::PostgreSql,
         5 => Dialect::SQLServer,
         _ => Dialect::Generic,
     };
@@ -321,15 +322,60 @@ pub fn sql_format_with(
     let options = FormatOptions {
         uppercase,
         indent,
-        dialect,
+        dialect: base,
         ..FormatOptions::default()
     };
-    let formatted = sqlformat::format(input, &QueryParams::None, &options);
+    let formatted = sqlformat::format(&prepared, &QueryParams::None, &options);
+    let restored = restore_sql_literals(&formatted, &protected, &sentinel);
     if minify {
-        Ok(formatted.split_whitespace().collect::<Vec<_>>().join(" "))
+        Ok(restored.split_whitespace().collect::<Vec<_>>().join(" "))
     } else {
-        Ok(formatted)
+        Ok(restored)
     }
+}
+
+/// 将 sqlformat tokenizer 覆盖不到的方言字面量/标识符替换为唯一字符串占位，格式化后还原。
+fn protect_sql_literals(dialect: usize, input: &str) -> (String, Vec<String>, String) {
+    let mut sentinel = "__WINC_SQL_PROTECTED_".to_owned();
+    while input.contains(&sentinel) {
+        sentinel.push('_');
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut protected: Vec<String> = Vec::new();
+    let bytes = input.as_bytes();
+    let mut index = 0_usize;
+    while index < bytes.len() {
+        // 注释与 sqlformat 已支持的字符串/标识符原样复制，不在这里处理。
+        if let Some(end) = skip_sql_comment_or_plain(input, index) {
+            out.push_str(&input[index..end]);
+            index = end;
+            continue;
+        }
+        if let Some(end) = dialect_literal_end(dialect, input, index) {
+            let placeholder = format!("'{sentinel}{}__'", protected.len());
+            out.push_str(&placeholder);
+            protected.push(input[index..end].to_owned());
+            index = end;
+            continue;
+        }
+        let ch = input[index..].chars().next().expect("字符边界");
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    (out, protected, sentinel)
+}
+
+/// 还原占位字符串为原始字面量。
+fn restore_sql_literals(formatted: &str, protected: &[String], sentinel: &str) -> String {
+    if protected.is_empty() {
+        return formatted.to_owned();
+    }
+    let mut out = formatted.to_owned();
+    for (index, original) in protected.iter().enumerate() {
+        let placeholder = format!("'{sentinel}{index}__'");
+        out = out.replace(&placeholder, original);
+    }
+    out
 }
 
 #[derive(Debug)]
@@ -2038,6 +2084,314 @@ pub fn regex_lab(
     Ok(format!("{header}\n{}", out.trim_end()))
 }
 
+/// 标识符/单词字符，用于判断前缀是否处于词边界。
+fn is_sql_word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$'
+}
+
+/// 匹配 ASCII 大小写不敏感的前缀。
+fn sql_prefix_at(input: &str, start: usize, prefix: &str) -> bool {
+    input
+        .get(start..start + prefix.len())
+        .is_some_and(|part| part.eq_ignore_ascii_case(prefix))
+}
+
+/// 带引号字符串/标识符的结束位置（不含结束位置本身）；`backslash` 表示支持反斜杠转义。
+fn sql_quoted_end(input: &str, quote_start: usize, quote: u8, backslash: bool) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut index = quote_start + 1;
+    while index < bytes.len() {
+        if backslash && bytes[index] == b'\\' {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == quote {
+            if bytes.get(index + 1) == Some(&quote) {
+                index += 2;
+                continue;
+            }
+            return Some(index + 1);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// 连续三个相同引号的字符串结束位置。
+fn sql_triple_quoted_end(
+    input: &str,
+    content_start: usize,
+    quote: u8,
+    backslash: bool,
+) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut index = content_start;
+    while index + 2 < bytes.len() {
+        if backslash && bytes[index] == b'\\' {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == quote && bytes[index + 1] == quote && bytes[index + 2] == quote {
+            return Some(index + 3);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// PostgreSQL dollar-quoted 字符串（`$tag$...$tag$`）的结束位置。
+fn sql_dollar_end(input: &str, start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let mut tag_end = start + 1;
+    while tag_end < bytes.len()
+        && (bytes[tag_end].is_ascii_alphanumeric() || bytes[tag_end] == b'_')
+    {
+        tag_end += 1;
+    }
+    if bytes.get(tag_end) != Some(&b'$') {
+        return None;
+    }
+    if tag_end > start + 1 && !bytes[start + 1].is_ascii_alphabetic() && bytes[start + 1] != b'_' {
+        return None;
+    }
+    let delimiter = &input[start..=tag_end];
+    input[tag_end + 1..]
+        .find(delimiter)
+        .map(|offset| tag_end + 1 + offset + delimiter.len())
+}
+
+/// Oracle PL/SQL `q'<delim>...<delim>'` 字符串的结束位置。
+fn sql_q_quote_end(input: &str, quote_start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let open = *bytes.get(quote_start + 1)?;
+    let close = match open {
+        b'[' => b']',
+        b'(' => b')',
+        b'{' => b'}',
+        b'<' => b'>',
+        other => other,
+    };
+    let mut index = quote_start + 2;
+    while index + 1 < bytes.len() {
+        if bytes[index] == close && bytes[index + 1] == b'\'' {
+            return Some(index + 2);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// 跳过 sqlformat 自己就能正确处理的注释、字符串与标识符。
+fn skip_sql_comment_or_plain(input: &str, start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let byte = *bytes.get(start)?;
+    if (byte == b'-' && bytes.get(start + 1) == Some(&b'-')) || byte == b'#' {
+        return Some(
+            input[start..]
+                .find('\n')
+                .map_or(bytes.len(), |offset| start + offset + 1),
+        );
+    }
+    if byte == b'/' && bytes.get(start + 1) == Some(&b'*') {
+        return Some(
+            input[start + 2..]
+                .find("*/")
+                .map_or(bytes.len(), |offset| start + 2 + offset + 2),
+        );
+    }
+    if matches!(byte, b'\'' | b'"' | b'`') {
+        return Some(sql_quoted_end(input, start, byte, byte != b'`').unwrap_or(bytes.len()));
+    }
+    None
+}
+
+/// `BigQuery` 前缀/三引号字符串的结束位置。
+fn bigquery_literal_end(input: &str, start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let boundary = start == 0 || !is_sql_word_byte(bytes[start - 1]);
+    if !boundary {
+        return None;
+    }
+    for prefix in ["rb", "br", "r", "b"] {
+        if !sql_prefix_at(input, start, prefix) {
+            continue;
+        }
+        let quote_pos = start + prefix.len();
+        let Some(&quote) = bytes.get(quote_pos) else {
+            continue;
+        };
+        if quote != b'"' && quote != b'\'' {
+            continue;
+        }
+        let escapes = !prefix.contains('r');
+        if bytes.get(quote_pos + 1) == Some(&quote) && bytes.get(quote_pos + 2) == Some(&quote) {
+            return sql_triple_quoted_end(input, quote_pos + 3, quote, escapes);
+        }
+        return sql_quoted_end(input, quote_pos, quote, escapes);
+    }
+    None
+}
+
+/// 按方言检测 sqlformat tokenizer 未覆盖的字面量/标识符/变量，返回结束位置。
+fn dialect_literal_end(dialect: usize, input: &str, start: usize) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let byte = *bytes.get(start)?;
+    let boundary = start == 0 || !is_sql_word_byte(bytes[start - 1]);
+    match dialect {
+        // Standard SQL：U&'...' / U&"..."。
+        0 => {
+            if boundary && sql_prefix_at(input, start, "U&") {
+                let quote = *bytes.get(start + 2)?;
+                if quote == b'\'' || quote == b'"' {
+                    return sql_quoted_end(input, start + 2, quote, false);
+                }
+            }
+        }
+        // MySQL / MariaDB / SingleStoreDB：B'...'、X'...' 原始字符串。
+        1 | 4 | 10 => {
+            if boundary
+                && (sql_prefix_at(input, start, "B") || sql_prefix_at(input, start, "X"))
+                && bytes.get(start + 1) == Some(&b'\'')
+            {
+                return sql_quoted_end(input, start + 1, b'\'', false);
+            }
+        }
+        // PostgreSQL：dollar quote、U&'...' / U&"..."、B'...'。
+        2 => {
+            if byte == b'$'
+                && let Some(end) = sql_dollar_end(input, start)
+            {
+                return Some(end);
+            }
+            if boundary {
+                if sql_prefix_at(input, start, "U&") {
+                    let quote = *bytes.get(start + 2)?;
+                    if quote == b'\'' || quote == b'"' {
+                        return sql_quoted_end(input, start + 2, quote, false);
+                    }
+                }
+                if sql_prefix_at(input, start, "B") && bytes.get(start + 1) == Some(&b'\'') {
+                    return sql_quoted_end(input, start + 1, b'\'', false);
+                }
+            }
+        }
+        // SQLite：`[标识符]` 与 X'...'。
+        3 => {
+            if boundary && byte == b'[' {
+                return input[start + 1..]
+                    .find(']')
+                    .map(|offset| start + 1 + offset + 1);
+            }
+            if boundary && sql_prefix_at(input, start, "X") && bytes.get(start + 1) == Some(&b'\'')
+            {
+                return sql_quoted_end(input, start + 1, b'\'', false);
+            }
+        }
+        // Transact-SQL：sqlformat 已按 SQLServer tokenizer 处理方括号与 N''。
+        5 => {}
+        // Oracle PL/SQL：q'...' 字符串与 &变量。
+        6 => {
+            if boundary {
+                let quote_pos = if matches!(byte, b'n' | b'N')
+                    && bytes
+                        .get(start + 1)
+                        .is_some_and(|next| matches!(next, b'q' | b'Q'))
+                {
+                    start + 1
+                } else {
+                    start
+                };
+                if bytes
+                    .get(quote_pos)
+                    .is_some_and(|next| matches!(next, b'q' | b'Q'))
+                    && bytes.get(quote_pos + 1) == Some(&b'\'')
+                {
+                    return sql_q_quote_end(input, quote_pos + 1);
+                }
+                if byte == b'&' {
+                    let mut index = start;
+                    while index < bytes.len() && bytes[index] == b'&' && index - start < 2 {
+                        index += 1;
+                    }
+                    let ident_start = index;
+                    if bytes
+                        .get(index)
+                        .is_some_and(|next| next.is_ascii_alphabetic())
+                    {
+                        while index < bytes.len()
+                            && (bytes[index].is_ascii_alphanumeric()
+                                || matches!(bytes[index], b'_' | b'$' | b'#'))
+                        {
+                            index += 1;
+                        }
+                        if index > ident_start {
+                            return Some(index);
+                        }
+                    }
+                }
+            }
+        }
+        // BigQuery：前缀/三引号字符串与 @@变量。
+        7 => {
+            if let Some(end) = bigquery_literal_end(input, start) {
+                return Some(end);
+            }
+            if boundary && byte == b'@' && bytes.get(start + 1) == Some(&b'@') {
+                let mut index = start + 2;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+                {
+                    index += 1;
+                }
+                if index > start + 2 {
+                    return Some(index);
+                }
+            }
+        }
+        // IBM DB2：G/N/U&/BX/GX/UX/X 前缀字符串。
+        8 => {
+            if boundary {
+                if sql_prefix_at(input, start, "U&") {
+                    let quote = *bytes.get(start + 2)?;
+                    if quote == b'\'' || quote == b'"' {
+                        return sql_quoted_end(input, start + 2, quote, false);
+                    }
+                }
+                for prefix in ["BX", "GX", "UX", "G", "N", "X"] {
+                    if sql_prefix_at(input, start, prefix)
+                        && bytes.get(start + prefix.len()) == Some(&b'\'')
+                    {
+                        return sql_quoted_end(input, start + prefix.len(), b'\'', false);
+                    }
+                }
+            }
+        }
+        // Apache Hive：${...} 变量。
+        9 => {
+            if byte == b'$'
+                && bytes.get(start + 1) == Some(&b'{')
+                && let Some(offset) = input[start + 2..].find('}')
+            {
+                return Some(start + 2 + offset + 1);
+            }
+        }
+        // Trino / Presto：U&'...'、U&"..."、X'...'。
+        11 if boundary => {
+            if sql_prefix_at(input, start, "U&") {
+                let quote = *bytes.get(start + 2)?;
+                if quote == b'\'' || quote == b'"' {
+                    return sql_quoted_end(input, start + 2, quote, false);
+                }
+            }
+            if sql_prefix_at(input, start, "X") && bytes.get(start + 1) == Some(&b'\'') {
+                return sql_quoted_end(input, start + 1, b'\'', false);
+            }
+        }
+        _ => {}
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2181,6 +2535,89 @@ mod tests {
         assert_eq!(remove_lines_containing("a\nB\nc", "b"), "a\nc");
         assert_eq!(add_prefix_suffix("a\nb", "> ", ""), "> a\n> b");
         assert_eq!(number_lines("a\nb"), "1. a\n2. b");
+    }
+
+    #[test]
+    fn sql_format_preserves_dialect_specific_literals_and_identifiers() {
+        // PostgreSQL dollar-quoted 字符串。
+        let pg = sql_format_with(
+            2,
+            0,
+            0,
+            false,
+            "select $$hello 'world'$$ as x, $tag$a b$tag$ as y from t",
+        )
+        .expect("postgres");
+        assert!(pg.contains("$$hello 'world'$$"), "{pg}");
+        assert!(pg.contains("$tag$a b$tag$"), "{pg}");
+        assert!(pg.contains("SELECT"), "{pg}");
+
+        // Oracle PL/SQL q-quote 与 &变量。
+        let plsql = sql_format_with(
+            6,
+            0,
+            0,
+            false,
+            "select q'[it's ok]' as x, &my_var from dual",
+        )
+        .expect("plsql");
+        assert!(plsql.contains("q'[it's ok]'"), "{plsql}");
+        assert!(plsql.contains("&my_var"), "{plsql}");
+
+        // BigQuery 三引号与前缀字符串。
+        let bq = sql_format_with(
+            7,
+            0,
+            0,
+            false,
+            r#"select r"""a 'b' c""" as x, b'bytes', r'raw\n' from t"#,
+        )
+        .expect("bigquery");
+        assert!(bq.contains(r#"r"""a 'b' c""""#), "{bq}");
+        assert!(bq.contains("b'bytes'"), "{bq}");
+        assert!(bq.contains(r"r'raw\n'"), "{bq}");
+
+        // MySQL / MariaDB / SingleStoreDB 的 B/X 原始字符串。
+        for dialect in [1, 4, 10] {
+            let mysql = sql_format_with(dialect, 0, 0, false, "select B'0101', X'ff', @var from t")
+                .expect("mysql family");
+            assert!(mysql.contains("B'0101'"), "{mysql}");
+            assert!(mysql.contains("X'ff'"), "{mysql}");
+            assert!(mysql.contains("@var"), "{mysql}");
+        }
+
+        // SQLite 方括号标识符。
+        let sqlite =
+            sql_format_with(3, 0, 0, false, "select [weird name] from [my table]").expect("sqlite");
+        assert!(sqlite.contains("[weird name]"), "{sqlite}");
+        assert!(sqlite.contains("[my table]"), "{sqlite}");
+
+        // DB2 前缀字符串。
+        let db2 = sql_format_with(8, 0, 0, false, "select G'abc', UX'00' from t").expect("db2");
+        assert!(db2.contains("G'abc'"), "{db2}");
+        assert!(db2.contains("UX'00'"), "{db2}");
+
+        // Hive ${...} 变量。
+        let hive = sql_format_with(9, 0, 0, false, "select ${hivevar:tbl} from t").expect("hive");
+        assert!(hive.contains("${hivevar:tbl}"), "{hive}");
+
+        // Standard SQL 与 Trino 的 U& 字符串、X 原始字符串。
+        for dialect in [0, 11] {
+            let standard = sql_format_with(dialect, 0, 0, false, "select U&'d0061t', X'ff' from t")
+                .expect("standard family");
+            assert!(standard.contains("U&'d0061t'"), "{standard}");
+            assert!(standard.contains("X'ff'"), "{standard}");
+        }
+
+        // Transact-SQL 方括号标识符与 N 字符串。
+        let tsql = sql_format_with(5, 0, 0, false, "select [a b], N'text' from [t]").expect("tsql");
+        assert!(tsql.contains("[a b]"), "{tsql}");
+        assert!(tsql.contains("N'text'"), "{tsql}");
+
+        // 压缩时按 qraft 口径折叠空白（包括字符串内的连续空白被压成一个空格）。
+        let minified = sql_format_with(2, 0, 0, true, "select $$a  b$$ from t").expect("minify");
+        assert!(minified.contains("$$a b$$"), "{minified}");
+        assert!(!minified.contains('\n'), "{minified}");
     }
 
     #[test]
