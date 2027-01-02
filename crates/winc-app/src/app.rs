@@ -535,9 +535,7 @@ pub enum UserEvent {
         /// 请求的位图宽度（像素）。
         width: u32,
         /// 后台写入的渲染结果（界面线程取走）。
-        result: std::sync::Arc<
-            std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
-        >,
+        result: crate::app::toolkit::RenderSlot,
     },
     /// Office 工具页的一张幻灯片已在后台渲染完成。
     ToolkitPptxSlide {
@@ -548,9 +546,7 @@ pub enum UserEvent {
         /// 请求的位图宽度（像素）。
         width: u32,
         /// 后台写入的渲染结果（界面线程取走）。
-        result: std::sync::Arc<
-            std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
-        >,
+        result: crate::app::toolkit::RenderSlot,
     },
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,

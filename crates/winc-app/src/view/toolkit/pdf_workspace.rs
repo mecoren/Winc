@@ -199,19 +199,19 @@ pub(super) fn draw_pdf_workspace(app: &mut App, frame: &mut Frame<'_>, area: Rec
     // 右侧控件（从右向左排布），先算好左界供文字输入使用。
     let mut rx = bar.right() - 8.0;
     let save_label = t!("tools-pdf-save");
-    let save_w = frame.measure(Font::ui(app.fonts.ui_small), &save_label) + 22.0;
+    let save_w = frame.measure(Font::ui(app.fonts.ui_small), save_label) + 22.0;
     rx -= save_w;
     let save_rect = Rect::new(rx, bar.y + (TOOLBAR_H - 24.0) / 2.0, save_w, 24.0);
     {
         let p = &*app.palette;
         frame.rect_clipped(save_rect, RADIUS_ROW, p.accent, bar);
-        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &save_label);
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), save_label);
         ui_text_small(
             frame,
             app,
             save_rect.x + (save_rect.w - text_w) / 2.0,
             save_rect,
-            &save_label,
+            save_label,
             p.text_on_accent,
             bar,
         );
@@ -312,7 +312,7 @@ pub(super) fn draw_pdf_workspace(app: &mut App, frame: &mut Frame<'_>, area: Rec
             frame,
             inner,
             &mut ws.pending_text,
-            &placeholder,
+            placeholder,
             focused,
         ) {
             app.ime.cursor = Some(caret);

@@ -17,6 +17,7 @@ mod history;
 mod json_docs;
 mod json_formatter;
 mod markdown_docs;
+pub(crate) use markdown_docs::markdown_headings as markdown_doc_headings;
 pub(super) mod media;
 mod pdf_workspace;
 mod pptx_preview;
@@ -236,23 +237,17 @@ pub(crate) enum SimplePreview {
         info: String,
     },
     /// PDF 工具页的页级可视化工作区（详细状态在 `ToolkitState::pdf_workspace`）。
-    Pdf {
-        /// 文档页数。
-        pages: usize,
-    },
-    /// PowerPoint 工具页的幻灯片预览（详细状态在 `ToolkitState::pptx_workspace`）。
-    Pptx {
-        /// 幻灯片总数。
-        slides: usize,
-        /// 当前幻灯片下标（从 0 起）。
-        current: usize,
-    },
-    /// Word 工具页的 DOCX 分页预览（详细状态在 `ToolkitState::docx_pages`）。
-    Docx {
-        /// 页数。
-        pages: usize,
-    },
+    Pdf,
+    /// PPTX 工具页的幻灯片预览（详细状态在 `ToolkitState::pptx_workspace`）。
+    Pptx,
+    /// DOCX 工具页的分页预览（详细状态在 `ToolkitState::docx_pages`）。
+    Docx,
 }
+
+/// 后台渲染结果槽位：渲染线程写入，界面线程取走。
+pub(crate) type RenderSlot = std::sync::Arc<
+    std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
+>;
 
 /// 「发送到」菜单的目标工具。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -451,6 +446,14 @@ pub(crate) enum ToolkitHit {
     MarkdownTabMenuClose(usize),
     /// Markdown 标签右键菜单：点击菜单外关闭。
     MarkdownTabMenuDismiss,
+    /// Markdown 标签右键菜单：激活文档。
+    MarkdownTabMenuActivate(usize),
+    /// Markdown 工具栏格式动作（0 粗体 … 10 表格）。
+    MarkdownFormat(usize),
+    /// Markdown 大纲面板：展开或收起。
+    MarkdownOutlineToggle,
+    /// Markdown 大纲面板：点击第 `index` 个标题跳转。
+    MarkdownOutlineItem(usize),
     /// JSON：保存当前输入到历史。
     HistorySave,
     /// JSON：请求清空历史（弹确认）。
@@ -942,6 +945,22 @@ pub(crate) struct ToolkitState {
     pub markdown_tab_menu: Option<JsonTabMenu>,
     /// 正在重命名的 Markdown 文档标签（下标与输入框）。
     pub markdown_tab_rename: Option<(usize, TextField)>,
+    /// Markdown 标签条的横向滚动偏移。
+    pub markdown_tab_scroll: f32,
+    /// Markdown 标签条最大横向滚动量（绘制时更新）。
+    pub markdown_tab_max_scroll: f32,
+    /// Markdown 标签条矩形（绘制时更新，滚轮命中用）。
+    pub markdown_tab_rect: Option<Rect>,
+    /// 上一次自动滚入视野的 Markdown 激活文档下标。
+    pub markdown_tab_seen_active: Option<usize>,
+    /// Markdown 大纲面板是否展开。
+    pub markdown_outline: bool,
+    /// Markdown 大纲面板滚动位置。
+    pub markdown_outline_scroll: f32,
+    /// Markdown 大纲面板最大滚动量（绘制时更新）。
+    pub markdown_outline_max_scroll: f32,
+    /// Markdown 大纲面板矩形（绘制时更新，滚轮命中用）。
+    pub markdown_outline_rect: Option<Rect>,
 }
 
 impl ToolkitState {
@@ -1567,6 +1586,18 @@ impl App {
             ToolkitHit::MarkdownTabMenuDismiss => {
                 self.toolkit.markdown_tab_menu = None;
             }
+            ToolkitHit::MarkdownTabMenuActivate(index) => {
+                self.toolkit.markdown_tab_menu = None;
+                self.markdown_switch_doc(index);
+            }
+            ToolkitHit::MarkdownFormat(op) => self.markdown_format(op),
+            ToolkitHit::MarkdownOutlineToggle => {
+                self.toolkit.markdown_outline = !self.toolkit.markdown_outline;
+                self.toolkit.markdown_outline_scroll = 0.0;
+                self.toolkit.markdown_outline_rect = None;
+                self.request_redraw();
+            }
+            ToolkitHit::MarkdownOutlineItem(index) => self.markdown_outline_jump(index),
             ToolkitHit::HistorySave => self.toolkit_history_save(),
             ToolkitHit::HistoryClear => {
                 self.toolkit.json_history_confirm = Some(JsonHistoryConfirm::Clear);

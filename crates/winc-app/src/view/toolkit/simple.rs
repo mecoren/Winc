@@ -285,6 +285,8 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
     if tool == "markdown_editor" {
         draw_markdown_doc_tabs(app, frame, label_x, max_x, y, area);
         y += SIMPLE_ROW_H;
+        draw_markdown_toolbar(app, frame, label_x, max_x, y, area);
+        y += SIMPLE_ROW_H;
     }
 
     // 时间戳转换器：每秒刷新的当前时间横幅与复制当前毫秒按钮。
@@ -513,7 +515,124 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
     let _ = y;
 }
 
-/// 绘制 Markdown 工具的多文档标签栏与「+」新建按钮。
+/// 读取 Markdown 工具输入文档当前文本。
+fn markdown_tool_text(app: &App) -> String {
+    app.toolkit
+        .generic
+        .input
+        .and_then(|id| app.editor.documents.iter().find(|doc| doc.id == id))
+        .and_then(|doc| doc.text().rope())
+        .map(|rope| rope.to_string())
+        .unwrap_or_default()
+}
+
+/// 计算 Markdown 文档统计（词数 / 字符数 / 行数 / 阅读时长）。
+fn markdown_stats_text(text: &str) -> String {
+    let chars = text.chars().count();
+    let lines = if text.is_empty() {
+        1
+    } else {
+        text.split('\n').count()
+    };
+    let cjk = text
+        .chars()
+        .filter(|ch| matches!(*ch as u32, 0x4e00..=0x9fff | 0x3040..=0x30ff | 0xac00..=0xd7af))
+        .count();
+    let latin = text
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+        .filter(|word| !word.is_empty())
+        .count();
+    let words = cjk + latin;
+    let minutes = words.div_ceil(200);
+    let summary = t!(
+        "tools-markdown-status-summary",
+        words = words as u64,
+        chars = chars as u64,
+        lines = lines as u64
+    );
+    if minutes > 0 {
+        format!(
+            "{summary} · {}",
+            t!("tools-markdown-reading-time", minutes = minutes as u64)
+        )
+    } else {
+        summary
+    }
+}
+
+/// 绘制 Markdown 工具栏：格式按钮、大纲开关与文档统计。
+fn draw_markdown_toolbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    max_x: f32,
+    y: f32,
+    area: Rect,
+) {
+    let height = 24.0;
+    let top = y + (SIMPLE_ROW_H - height) / 2.0;
+    let labels = ["B", "I", "S", "`", "H1", "H2", "❝", "•", "1.", "☑", "▦"];
+    let mut cx = x;
+    for (index, label) in labels.iter().enumerate() {
+        if cx + 24.0 > max_x {
+            break;
+        }
+        let rect = Rect::new(cx, top, 24.0, height);
+        let hit = ToolkitHit::MarkdownFormat(index);
+        draw_simple_button(app, frame, rect, label, hit, area);
+        cx += 26.0;
+    }
+    let outline_label = t!("tools-markdown-outline");
+    let outline_w = frame.measure(Font::ui(app.fonts.ui_small), outline_label) + 18.0;
+    if cx + outline_w <= max_x {
+        let rect = Rect::new(cx, top, outline_w, height);
+        let hit = ToolkitHit::MarkdownOutlineToggle;
+        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+        {
+            let p = &*app.palette;
+            if app.toolkit.markdown_outline {
+                frame.rect_clipped(rect, RADIUS_ROW, p.selected, area);
+                let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+                frame.stroke(&border, 1.0, p.accent, area);
+            } else if hovered {
+                frame.rect_clipped(rect, RADIUS_ROW, p.hover, area);
+            }
+        }
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), outline_label);
+        ui_text_small(
+            frame,
+            app,
+            rect.x + (rect.w - text_w) / 2.0,
+            rect,
+            outline_label,
+            if app.toolkit.markdown_outline || hovered {
+                app.palette.text
+            } else {
+                app.palette.text_muted
+            },
+            area,
+        );
+        app.hits.toolkit.push((rect, hit));
+        cx += outline_w + 10.0;
+    }
+    let stats = markdown_stats_text(&markdown_tool_text(app));
+    let stats_w = frame.measure(Font::ui(app.fonts.ui_small), &stats);
+    let start = max_x - stats_w;
+    if start >= cx + 8.0 {
+        let shown = ellipsize(frame, &stats, app.fonts.ui_small, max_x - start);
+        ui_text_small(
+            frame,
+            app,
+            start,
+            Rect::new(start, y, max_x - start, SIMPLE_ROW_H),
+            &shown,
+            app.palette.text_muted,
+            area,
+        );
+    }
+}
+
+/// 绘制 Markdown 工具的多文档标签栏与「+」新建按钮（可横向滚动，激活标签自动滚入）。
 fn draw_markdown_doc_tabs(
     app: &mut App,
     frame: &mut Frame<'_>,
@@ -537,15 +656,53 @@ fn draw_markdown_doc_tabs(
         .collect();
     let plus_w = 26.0_f32;
     let tab_limit = (max_x - plus_w - 4.0).max(x);
-    let mut cx = x;
-    for (index, title, pinned, dirty) in tabs {
-        if cx + 72.0 > tab_limit {
-            break;
+    let tab_rect_area = Rect::new(x, top, (tab_limit - x).max(0.0), height);
+    let labels: Vec<String> = tabs
+        .iter()
+        .map(|(_, title, _, dirty)| {
+            if *dirty {
+                format!("{title} ●")
+            } else {
+                title.clone()
+            }
+        })
+        .collect();
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| {
+            let text_w = frame.measure(Font::ui(app.fonts.ui_small), label);
+            (text_w + 52.0).clamp(96.0, 190.0)
+        })
+        .collect();
+    let total_w: f32 = widths.iter().map(|width| width + 4.0).sum();
+    let max_scroll = (total_w - tab_rect_area.w).max(0.0);
+    app.toolkit.markdown_tab_max_scroll = max_scroll;
+    app.toolkit.markdown_tab_rect = Some(tab_rect_area);
+    if app.toolkit.markdown_tab_seen_active != active {
+        app.toolkit.markdown_tab_seen_active = active;
+        if let Some(position) = tabs.iter().position(|(index, ..)| Some(*index) == active) {
+            let start: f32 = widths[..position].iter().map(|width| width + 4.0).sum();
+            let end = start + widths[position];
+            let mut scroll = app.toolkit.markdown_tab_scroll;
+            if start < scroll {
+                scroll = start;
+            }
+            if end > scroll + tab_rect_area.w {
+                scroll = end - tab_rect_area.w;
+            }
+            app.toolkit.markdown_tab_scroll = scroll.clamp(0.0, max_scroll);
         }
-        let label = if dirty { format!("{title} ●") } else { title };
-        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &label);
-        let width = (text_w + 52.0).clamp(96.0, 190.0).min(tab_limit - cx);
+    }
+    let scroll = app.toolkit.markdown_tab_scroll.clamp(0.0, max_scroll);
+    app.toolkit.markdown_tab_scroll = scroll;
+    let clip = Rect::new(x, y, (tab_limit - x).max(0.0), SIMPLE_ROW_H);
+    let mut cx = x - scroll;
+    for ((index, title, pinned, dirty), width) in tabs.into_iter().zip(widths).take(labels.len()) {
         let rect = Rect::new(cx, top, width, height);
+        cx += width + 4.0;
+        if rect.right() <= tab_rect_area.x || rect.x >= tab_rect_area.right() {
+            continue;
+        }
         let tab_hit = ToolkitHit::MarkdownTab(index);
         let close_hit = ToolkitHit::MarkdownTabClose(index);
         let is_active = active == Some(index);
@@ -560,7 +717,7 @@ fn draw_markdown_doc_tabs(
             } else {
                 p.sidebar_bg
             };
-            frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+            frame.rect_clipped(rect, RADIUS_ROW, fill, clip);
             let border = Stroke::rounded_rect(rect, RADIUS_ROW);
             frame.stroke(
                 &border,
@@ -570,7 +727,7 @@ fn draw_markdown_doc_tabs(
                 } else {
                     p.border
                 },
-                area,
+                clip,
             );
         }
         let close = Rect::new(rect.right() - 22.0, rect.y + 3.0, 18.0, 18.0);
@@ -580,11 +737,12 @@ fn draw_markdown_doc_tabs(
                 frame,
                 (icon_x, rect.y + rect.h / 2.0),
                 app.palette.accent,
-                area,
+                clip,
             );
         }
         let text_x = if pinned { rect.x + 24.0 } else { rect.x + 10.0 };
         let room = (close.x - text_x - 4.0).max(1.0);
+        let label = if dirty { format!("{title} ●") } else { title };
         let renaming = app
             .toolkit
             .markdown_tab_rename
@@ -613,11 +771,11 @@ fn draw_markdown_doc_tabs(
                 Rect::new(text_x, rect.y, room, rect.h),
                 &shown,
                 color,
-                area,
+                clip,
             );
         }
         if close_hovered {
-            frame.rect_clipped(close, RADIUS_ROW, app.palette.hover, area);
+            frame.rect_clipped(close, RADIUS_ROW, app.palette.hover, clip);
         }
         icons::close(
             frame,
@@ -628,58 +786,151 @@ fn draw_markdown_doc_tabs(
             } else {
                 app.palette.text_muted
             },
-            area,
+            clip,
         );
-        let close_rect = close.intersect(area);
+        let close_rect = close.intersect(clip);
         if close_rect.w > 0.0 && close_rect.h > 0.0 {
             app.hits.toolkit.push((close_rect, close_hit));
         }
         let tab_rect =
-            Rect::new(rect.x, rect.y, (close.x - rect.x).max(0.0), rect.h).intersect(area);
+            Rect::new(rect.x, rect.y, (close.x - rect.x).max(0.0), rect.h).intersect(clip);
         if tab_rect.w > 0.0 && tab_rect.h > 0.0 {
             app.hits.toolkit.push((tab_rect, tab_hit));
         }
-        cx += width + 4.0;
     }
-    if cx + plus_w <= max_x {
-        let plus = Rect::new(cx, top, plus_w, height);
-        let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::MarkdownTabNew);
-        {
-            let p = &*app.palette;
-            frame.rect_clipped(
-                plus,
-                RADIUS_ROW,
-                if hovered { p.hover } else { p.sidebar_bg },
-                area,
-            );
-            let border = Stroke::rounded_rect(plus, RADIUS_ROW);
-            frame.stroke(
-                &border,
-                1.0,
-                if hovered { p.accent } else { p.border },
-                area,
-            );
-        }
-        let label = "+";
-        let w = frame.measure(Font::ui(app.fonts.ui_small), label);
-        let color = if hovered {
-            app.palette.text
-        } else {
-            app.palette.text_muted
-        };
+    let plus = Rect::new(max_x - plus_w, top, plus_w, height);
+    let hovered = app.pointer.hover == Hover::Toolkit(ToolkitHit::MarkdownTabNew);
+    {
+        let p = &*app.palette;
+        frame.rect_clipped(
+            plus,
+            RADIUS_ROW,
+            if hovered { p.hover } else { p.sidebar_bg },
+            area,
+        );
+        let border = Stroke::rounded_rect(plus, RADIUS_ROW);
+        frame.stroke(
+            &border,
+            1.0,
+            if hovered { p.accent } else { p.border },
+            area,
+        );
+    }
+    let label = "+";
+    let w = frame.measure(Font::ui(app.fonts.ui_small), label);
+    let color = if hovered {
+        app.palette.text
+    } else {
+        app.palette.text_muted
+    };
+    ui_text_small(
+        frame,
+        app,
+        plus.x + (plus.w - w) / 2.0,
+        plus,
+        label,
+        color,
+        area,
+    );
+    app.hits
+        .toolkit
+        .push((plus.intersect(area), ToolkitHit::MarkdownTabNew));
+}
+
+/// 绘制 Markdown 大纲面板（输入窗格右侧，点击标题跳转）。
+pub(super) fn draw_markdown_outline(app: &mut App, frame: &mut Frame<'_>) {
+    if !app.toolkit.markdown_outline {
+        return;
+    }
+    let input = simple_input_rect(app);
+    if input.w < 140.0 || input.h < 60.0 {
+        return;
+    }
+    let panel_w = 190.0_f32.min(input.w * 0.45);
+    let panel = Rect::new(input.right() - panel_w, input.y, panel_w, input.h);
+    app.toolkit.markdown_outline_rect = Some(panel);
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    frame.rect_clipped(panel, 0.0, p.sidebar_bg, panel);
+    frame.rect(Rect::new(panel.x, panel.y, 1.0, panel.h), p.border);
+    let header = Rect::new(panel.x, panel.y, panel.w, 26.0);
+    ui_text_small(
+        frame,
+        app,
+        header.x + 10.0,
+        header,
+        t!("tools-markdown-outline"),
+        p.text_muted,
+        panel,
+    );
+    app.hits
+        .toolkit_overlay
+        .push((header, ToolkitHit::MarkdownOutlineToggle));
+    let list = Rect::new(
+        panel.x,
+        header.bottom(),
+        panel.w,
+        (panel.bottom() - header.bottom()).max(0.0),
+    );
+    let text = markdown_tool_text(app);
+    let headings = crate::app::toolkit::markdown_doc_headings(&text);
+    let row_h = 22.0_f32;
+    let total = headings.len() as f32 * row_h;
+    app.toolkit.markdown_outline_max_scroll = (total - list.h).max(0.0);
+    app.toolkit.markdown_outline_scroll = app
+        .toolkit
+        .markdown_outline_scroll
+        .clamp(0.0, app.toolkit.markdown_outline_max_scroll);
+    if headings.is_empty() {
+        let empty = t!("tools-markdown-outline-empty");
+        let shown = ellipsize(frame, empty, app.fonts.ui_small, (list.w - 16.0).max(1.0));
         ui_text_small(
             frame,
             app,
-            plus.x + (plus.w - w) / 2.0,
-            plus,
-            label,
-            color,
-            area,
+            list.x + 8.0,
+            Rect::new(list.x + 8.0, list.y + 8.0, list.w - 16.0, 20.0),
+            &shown,
+            p.text_dim,
+            list,
         );
-        app.hits
-            .toolkit
-            .push((plus.intersect(area), ToolkitHit::MarkdownTabNew));
+    } else {
+        let mut y = list.y - app.toolkit.markdown_outline_scroll;
+        for (index, heading) in headings.iter().enumerate() {
+            let row = Rect::new(list.x, y, list.w, row_h);
+            y += row_h;
+            if row.bottom() <= list.y {
+                continue;
+            }
+            if row.y >= list.bottom() {
+                break;
+            }
+            let visible = row.intersect(list);
+            let hit = ToolkitHit::MarkdownOutlineItem(index);
+            let hovered = app.pointer.hover == Hover::Toolkit(hit);
+            if hovered {
+                frame.rect_clipped(visible, RADIUS_ROW, p.hover, list);
+            }
+            let indent = (heading.level.saturating_sub(1) as f32 * 10.0).min(list.w * 0.4);
+            let room = (list.w - indent - 14.0).max(1.0);
+            let text = ellipsize(frame, &heading.text, app.fonts.ui_small, room);
+            ui_text_small(
+                frame,
+                app,
+                list.x + 8.0 + indent,
+                visible,
+                &text,
+                if hovered { p.text } else { p.text_muted },
+                list,
+            );
+            app.hits.toolkit_overlay.push((visible, hit));
+        }
     }
+    if app.toolkit.message.is_some() {
+        // 消息由侧栏显示；大纲面板只负责遮挡点击。
+    }
+    app.hits
+        .toolkit_overlay
+        .push((panel, ToolkitHit::SimplePreviewPane));
 }
 
 /// 绘制 Markdown 文档标签的右键菜单（重命名 / 固定 / 关闭）。
@@ -696,6 +947,10 @@ pub(super) fn draw_markdown_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let items = [
+        (
+            t!("tools-markdown-tab-activate").to_owned(),
+            ToolkitHit::MarkdownTabMenuActivate(menu.index),
+        ),
         (
             t!("tools-json-tab-rename").to_owned(),
             ToolkitHit::MarkdownTabMenuRename(menu.index),
@@ -733,7 +988,7 @@ pub(super) fn draw_markdown_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
     frame.stroke(&border, 1.0, p.border, window);
     let mut row_y = rect.y + pad;
     for (index, (label, hit)) in items.iter().enumerate() {
-        if index == 2 {
+        if index == 3 {
             frame.rect(
                 Rect::new(rect.x + 8.0, row_y + separator / 2.0, rect.w - 16.0, 1.0),
                 p.border,
@@ -1150,17 +1405,17 @@ fn simple_input_rect(app: &App) -> Rect {
 
 /// 在输出窗格上绘制通用工具的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
 pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
-    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pdf { .. })) {
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pdf)) {
         let area = app.layout.editor;
         super::pdf_workspace::draw_pdf_workspace(app, frame, area);
         return;
     }
-    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pptx { .. })) {
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pptx)) {
         let area = app.layout.editor;
         super::pptx_preview::draw_pptx_workspace(app, frame, area);
         return;
     }
-    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Docx { .. })) {
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Docx)) {
         let area = app.layout.editor;
         super::docx_pages::draw_docx_pages(app, frame, area);
         return;
@@ -1537,9 +1792,9 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
         SimplePreview::Workbook(workbook) => {
             draw_workbook_preview(app, frame, area, &workbook);
         }
-        SimplePreview::Pdf { .. } => {}
-        SimplePreview::Pptx { .. } => {}
-        SimplePreview::Docx { .. } => {}
+        SimplePreview::Pdf => {}
+        SimplePreview::Pptx => {}
+        SimplePreview::Docx => {}
         SimplePreview::Table(table) => {
             let pad = 10.0_f32;
             let inner = Rect::new(

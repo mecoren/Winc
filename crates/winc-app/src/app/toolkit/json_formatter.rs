@@ -809,7 +809,49 @@ impl App {
         y: f32,
         delta: MouseScrollDelta,
     ) -> bool {
-        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Pdf { .. })) {
+        if self.toolkit_page() == Some(winc_toolkit::ToolId::Generic("markdown_editor")) {
+            let (dx, dy) = self.wheel_distance(delta, false);
+            if self
+                .toolkit
+                .markdown_tab_rect
+                .is_some_and(|rect| rect.contains(x, y))
+            {
+                let step = if dx.abs() > dy.abs() { dx } else { dy };
+                let max = self.toolkit.markdown_tab_max_scroll.max(0.0);
+                self.toolkit.markdown_tab_scroll =
+                    (self.toolkit.markdown_tab_scroll - step).clamp(0.0, max);
+                self.request_redraw();
+                return true;
+            }
+            if self.toolkit.markdown_outline
+                && self
+                    .toolkit
+                    .markdown_outline_rect
+                    .is_some_and(|rect| rect.contains(x, y))
+            {
+                let max = self.toolkit.markdown_outline_max_scroll.max(0.0);
+                self.toolkit.markdown_outline_scroll =
+                    (self.toolkit.markdown_outline_scroll - dy).clamp(0.0, max);
+                self.request_redraw();
+                return true;
+            }
+        }
+        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Docx)) {
+            let (_, dy) = self.wheel_distance(delta, false);
+            if self
+                .toolkit
+                .docx_pages
+                .as_ref()
+                .is_some_and(|pages| pages.rect.is_some_and(|rect| rect.contains(x, y)))
+            {
+                if let Some(pages) = self.toolkit.docx_pages.as_mut() {
+                    pages.scroll = (pages.scroll - dy).clamp(0.0, pages.max_scroll.max(0.0));
+                }
+                self.request_redraw();
+                return true;
+            }
+        }
+        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Pdf)) {
             let (dx, dy) = self.wheel_distance(delta, false);
             let mut handled = false;
             if let Some(workspace) = self.toolkit.pdf_workspace.as_mut() {

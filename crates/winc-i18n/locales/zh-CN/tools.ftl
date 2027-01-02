@@ -320,6 +320,11 @@ tools-markdown-rich-copied = 已复制为富文本
 tools-markdown-html-copied = 已复制 HTML 源码
 tools-markdown-copy-failed = 复制失败
 tools-markdown-print-failed = 无法打开浏览器打印: { $error }
+tools-markdown-status-summary = { $words } 词 · { $chars } 字符 · { $lines } 行
+tools-markdown-reading-time = 约 { $minutes } 分钟
+tools-markdown-outline = 大纲
+tools-markdown-outline-empty = 暂无标题 · 使用 # 编写标题后展示
+tools-markdown-tab-activate = 激活
 
 tools-workbook-sheet-stats = { $rows } 行 × { $cols } 列
 tools-workbook-readonly-large = 表格超出 2000 行或 100 列，已切换为只读

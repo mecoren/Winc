@@ -577,6 +577,16 @@ impl App {
             }
         }
 
+        // 中键点 Markdown 工具文档标签：请求关闭该文档（与编辑区标签一致）。
+        if button == MouseButton::Middle
+            && self.toolkit_page() == Some(winc_toolkit::ToolId::Generic("markdown_editor"))
+            && let Some(crate::app::toolkit::ToolkitHit::MarkdownTab(index)) =
+                winc_layout::hit(&self.hits.toolkit, x, y)
+        {
+            self.markdown_request_close_doc(index);
+            return;
+        }
+
         if button == MouseButton::Middle {
             // 标签栏的位置取自上一帧的绘制：其间可能用快捷键关闭了标签，序号可能已不存在，
             // 因此用 `get` 取文档。

@@ -483,7 +483,7 @@ impl App {
     }
 
     /// 请求关闭下标为 `index` 的 Markdown 文档。
-    pub(super) fn markdown_request_close_doc(&mut self, index: usize) {
+    pub(crate) fn markdown_request_close_doc(&mut self, index: usize) {
         if index >= self.toolkit.markdown_docs.len() {
             return;
         }
@@ -592,6 +592,323 @@ impl App {
             }
         }
         super::prefs::schedule_save(self);
+        self.request_redraw();
+    }
+}
+
+/// 大纲中的一条标题。
+#[derive(Debug, Clone)]
+pub(crate) struct MarkdownHeading {
+    /// 行号（从 0 起）。
+    pub line: usize,
+    /// 标题级别 1–6。
+    pub level: u8,
+    /// 标题文字。
+    pub text: String,
+}
+
+/// 从 Markdown 文本提取标题（跳过围栏代码块）。
+pub(crate) fn markdown_headings(text: &str) -> Vec<MarkdownHeading> {
+    let mut headings = Vec::new();
+    let mut fence: Option<&str> = None;
+    for (line, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim_start();
+        if let Some(marker) = fence {
+            if trimmed.starts_with(marker) {
+                fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence = Some("```");
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+        if !(1..=6).contains(&hashes) {
+            continue;
+        }
+        let rest = &trimmed[hashes..];
+        if !rest.starts_with([' ', '\t']) {
+            continue;
+        }
+        let title = rest.trim().trim_end_matches('#').trim();
+        if !title.is_empty() {
+            headings.push(MarkdownHeading {
+                line,
+                level: hashes as u8,
+                text: title.to_owned(),
+            });
+        }
+    }
+    headings
+}
+
+fn byte_of_char(text: &str, char_index: usize) -> usize {
+    text.char_indices()
+        .nth(char_index)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+impl App {
+    /// Markdown 工具栏：在当前输入文档选区上应用格式动作（0 粗体 … 10 插入表格）。
+    pub(super) fn markdown_format(&mut self, op: usize) {
+        if self.toolkit.active != Some(ToolId::Generic("markdown_editor")) {
+            return;
+        }
+        let Some(input) = self.toolkit.generic.input else {
+            return;
+        };
+        let Some(text) = self.doc_text(input) else {
+            return;
+        };
+        let selection = self
+            .editor
+            .documents
+            .iter()
+            .find(|doc| doc.id == input)
+            .map_or(Selection::point(0), |doc| doc.selection);
+        let len = text.chars().count();
+        let start = selection.from().min(len);
+        let end = selection.to().min(len);
+        let (range, replacement, caret) = match op {
+            0..=3 => {
+                let (open, close) = match op {
+                    0 => ("**", "**"),
+                    1 => ("*", "*"),
+                    2 => ("~~", "~~"),
+                    _ => ("`", "`"),
+                };
+                let start_byte = byte_of_char(&text, start);
+                let end_byte = byte_of_char(&text, end);
+                let selected = &text[start_byte..end_byte];
+                let replacement = format!("{open}{selected}{close}");
+                let open_chars = open.chars().count();
+                let caret = if start == end {
+                    start + open_chars
+                } else {
+                    start + open_chars + selected.chars().count() + close.chars().count()
+                };
+                (start..end, replacement, caret)
+            }
+            4..=9 => {
+                let start_byte = byte_of_char(&text, start);
+                let line_start = text[..start_byte].rfind('\n').map_or(0, |i| i + 1);
+                let end_byte = byte_of_char(&text, end);
+                let line_end = text[end_byte..]
+                    .find('\n')
+                    .map_or(text.len(), |i| end_byte + i);
+                let segment = &text[line_start..line_end];
+                let target = match op {
+                    4 => "# ",
+                    5 => "## ",
+                    6 => "> ",
+                    7 => "- ",
+                    8 => "1. ",
+                    _ => "- [ ] ",
+                };
+                let prefixes: &[&str] = match op {
+                    4 => &["# ", "## ", "### ", "#### ", "##### ", "###### "],
+                    5 => &["## ", "# ", "### ", "#### ", "##### ", "###### "],
+                    6 => &["> "],
+                    7 => &["- ", "* "],
+                    8 => &["1. "],
+                    _ => &["- [ ] ", "- [x] ", "* [ ] ", "* [x] "],
+                };
+                let non_empty: Vec<&str> = segment
+                    .split('\n')
+                    .filter(|line| !line.trim().is_empty())
+                    .collect();
+                let all_target = !non_empty.is_empty()
+                    && non_empty
+                        .iter()
+                        .all(|line| line.trim_start().starts_with(target));
+                let mut lines = Vec::new();
+                for line in segment.split('\n') {
+                    let line = line.trim_start();
+                    let stripped = if all_target {
+                        line.strip_prefix(target).unwrap_or(line).trim_start()
+                    } else {
+                        let mut rest = line;
+                        for prefix in prefixes {
+                            if let Some(after) = rest.strip_prefix(prefix) {
+                                rest = after.trim_start();
+                                break;
+                            }
+                        }
+                        rest
+                    };
+                    if all_target {
+                        lines.push(stripped.to_owned());
+                    } else if stripped.is_empty() {
+                        lines.push(String::new());
+                    } else {
+                        lines.push(format!("{target}{stripped}"));
+                    }
+                }
+                let replacement = lines.join("\n");
+                let start_char = text[..line_start].chars().count();
+                let end_char = start_char + segment.chars().count();
+                let caret = start_char + replacement.chars().count();
+                (start_char..end_char, replacement, caret)
+            }
+            _ => {
+                let snippet = "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n";
+                let caret = start + snippet.chars().count();
+                (start..start, snippet.to_owned(), caret)
+            }
+        };
+        let Some(doc) = self.editor.documents.iter_mut().find(|doc| doc.id == input) else {
+            return;
+        };
+        if !doc.replace_text_range(range, replacement, Selection::point(caret)) {
+            return;
+        }
+        self.markdown_sync_active_content();
+        self.markdown_mark_synced();
+        self.simple_run_impl(false);
+        self.set_focus(Focus::Editor);
+        self.request_redraw();
+    }
+
+    /// 点击大纲标题：把输入文档光标移到对应行并滚动到可见位置。
+    pub(super) fn markdown_outline_jump(&mut self, index: usize) {
+        let Some(input) = self.toolkit.generic.input else {
+            return;
+        };
+        let Some(text) = self.doc_text(input) else {
+            return;
+        };
+        let Some(heading) = markdown_headings(&text).into_iter().nth(index) else {
+            return;
+        };
+        let start_byte: usize = text
+            .lines()
+            .take(heading.line)
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            .min(text.len());
+        let position = text[..start_byte].chars().count();
+        if let Some(doc) = self.editor.documents.iter_mut().find(|doc| doc.id == input) {
+            doc.selection = Selection::point(position);
+        }
+        self.set_focus(Focus::Editor);
+        self.scroll_to_line(heading.line, 1.0 / 3.0, false);
+        self.request_redraw();
+    }
+
+    /// 把图片字节写入应用数据目录 `markdown_assets/img-<hex>.<ext>` 并在光标处插入 `mdasset:` 引用。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：资源写入应用自己的数据目录"
+    )]
+    pub(super) fn markdown_insert_asset(&mut self, ext: &str, bytes: Vec<u8>) {
+        let ext = ext.to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            self.toolkit.message = Some(toolkit_error(
+                "image format must be png, jpeg or webp".to_owned(),
+            ));
+            self.request_redraw();
+            return;
+        }
+        if bytes.len() > 16 * 1024 * 1024 {
+            self.toolkit.message = Some(toolkit_error("image too large (max 16MB)".to_owned()));
+            self.request_redraw();
+            return;
+        }
+        let base = self
+            .toolkit
+            .prefs_path
+            .as_ref()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_else(|| std::env::temp_dir().join("winc-toolkit"));
+        let dir = base.join("markdown_assets");
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.toolkit.message = Some(toolkit_error(format!("create assets dir: {error}")));
+            self.request_redraw();
+            return;
+        }
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let seed = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+            & 0xffff_ffff_ffff;
+        let name = (0_u64..)
+            .map(|offset| format!("img-{:012x}.{ext}", (seed + offset) & 0xffff_ffff_ffff))
+            .find(|name| !dir.join(name).exists())
+            .expect("unique asset name");
+        let path = dir.join(&name);
+        if let Err(error) = winc_config::files::write_private(&path, &bytes) {
+            self.toolkit.message = Some(toolkit_error(format!("save image asset: {error}")));
+            self.request_redraw();
+            return;
+        }
+        let Some(input) = self.toolkit.generic.input else {
+            return;
+        };
+        let Some(text) = self.doc_text(input) else {
+            return;
+        };
+        let selection = self
+            .editor
+            .documents
+            .iter()
+            .find(|doc| doc.id == input)
+            .map_or(Selection::point(0), |doc| doc.selection);
+        let len = text.chars().count();
+        let start = selection.from().min(len);
+        let end = selection.to().min(len);
+        let snippet = format!("![image](mdasset:{name})");
+        let caret = start + snippet.chars().count();
+        if let Some(doc) = self.editor.documents.iter_mut().find(|doc| doc.id == input)
+            && doc.replace_text_range(start..end, snippet, Selection::point(caret))
+        {
+            self.markdown_sync_active_content();
+            self.markdown_mark_synced();
+            self.toolkit.message = None;
+            self.simple_run_impl(false);
+            self.set_focus(Focus::Editor);
+        }
+        self.request_redraw();
+    }
+
+    /// 在编辑器中打开当前 Markdown 文档：有未修改路径时打开原文件，否则用当前内容新建标签。
+    pub(super) fn markdown_open_in_editor(&mut self, split: bool) {
+        self.markdown_sync_active_content();
+        let Some(doc) = self.markdown_active_doc().cloned() else {
+            return;
+        };
+        self.toolkit_dismiss(None);
+        let path = doc
+            .path
+            .as_deref()
+            .filter(|path| {
+                !doc.is_dirty() && winc_backend::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+            })
+            .map(|path| Path::new(path).to_path_buf());
+        if let Some(path) = path {
+            self.open_path(&path);
+        } else {
+            let title = if doc.title.trim().is_empty() {
+                t!("tools-markdown-editor-document").to_owned()
+            } else {
+                doc.title.clone()
+            };
+            self.editor.open_untitled_with(&title, &doc.content);
+            if let Some(language) = self.editor.find_language("markdown") {
+                self.editor.choose_active_language(language);
+            }
+        }
+        self.choose_preview_mode(if split {
+            winc_editor::PreviewMode::Split
+        } else {
+            winc_editor::PreviewMode::Preview
+        });
+        self.set_focus(Focus::Editor);
+        self.relayout();
         self.request_redraw();
     }
 }

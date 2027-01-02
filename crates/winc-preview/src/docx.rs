@@ -1396,9 +1396,7 @@ fn extract_element_outside(
             from = start + open.len();
             continue;
         }
-        let Some(open_end_rel) = inner[start..].find('>') else {
-            return None;
-        };
+        let open_end_rel = inner[start..].find('>')?;
         let open_end = start + open_end_rel + 1;
         if inner[start..open_end].trim_end().ends_with("/>") {
             if exclude.is_none_or(|(x, y)| open_end <= x || start >= y) {
@@ -1407,9 +1405,7 @@ fn extract_element_outside(
             from = open_end;
             continue;
         }
-        let Some(close_rel) = inner[open_end..].find(&close) else {
-            return None;
-        };
+        let close_rel = inner[open_end..].find(&close)?;
         let end = open_end + close_rel + close.len();
         if exclude.is_none_or(|(x, y)| end <= x || start >= y) {
             return Some(inner[start..end].to_owned());

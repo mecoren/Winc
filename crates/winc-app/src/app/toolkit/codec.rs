@@ -290,6 +290,17 @@ impl App {
         if let Some(ToolId::Generic(id)) = self.toolkit_page() {
             if id == "markdown_editor" {
                 if self.layout.editor.w > 0.0 && self.layout.editor.contains(x, y) {
+                    let image_ext = path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp"));
+                    if let Some(ext) = image_ext
+                        && let Ok(bytes) = winc_backend::fs::read(path)
+                    {
+                        self.markdown_insert_asset(&ext, bytes);
+                        return true;
+                    }
                     self.markdown_open_path(path);
                     return true;
                 }

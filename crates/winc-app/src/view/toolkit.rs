@@ -171,6 +171,11 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     {
         simple::draw_markdown_tab_menu(app, frame);
     }
+    if app.toolkit_page() == Some(ToolId::Generic("markdown_editor"))
+        && app.toolkit.markdown_outline
+    {
+        simple::draw_markdown_outline(app, frame);
+    }
     if app.toolkit_page() == Some(ToolId::Generic("regex_tester"))
         && app.toolkit.regex_panel.is_some()
     {

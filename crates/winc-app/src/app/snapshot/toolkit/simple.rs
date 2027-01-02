@@ -274,7 +274,7 @@ fn markdown_list_media_and_pdf_tools_run_through_generic_page() {
     paint(&mut app);
     let output = app.toolkit.generic.output.expect("输出文档");
     let html = text(&app, output);
-    assert!(html.contains("<h1>Hi</h1>"));
+    assert!(html.contains(">Hi</h1>"), "{html}");
     assert!(html.contains("<strong>bold</strong>"));
 
     let mut app = toolkit_app();
@@ -994,7 +994,7 @@ fn markdown_multidoc_open_save_close_and_persist() {
     assert_eq!(app.toolkit.markdown_docs[0].title, "Hello Markdown");
     assert!(app.toolkit.markdown_docs[0].is_dirty());
     let output = app.toolkit.generic.output.expect("Markdown 输出");
-    assert!(text(&app, output).contains("<h1>Hello Markdown</h1>"));
+    assert!(text(&app, output).contains(">Hello Markdown</h1>"));
 
     // 「+」新建第二个文档并切换。
     press(&mut app, ToolkitHit::MarkdownTabNew);
@@ -2160,14 +2160,14 @@ fn markdown_actions_copy_export_and_print() {
     paint(&mut app);
     assert!(app.clipboard_text().unwrap().contains("Print Me"));
     let html = app.clipboard.copied_html.clone().expect("富文本 HTML");
-    assert!(html.contains("<h1>Print Me</h1>"), "{html}");
-    assert!(html.contains("<strong>bold</strong>"), "{html}");
+    assert!(html.contains(">Print Me</h1>"), "{html}");
+    assert!(html.contains(">bold</strong>"), "{html}");
 
     // 复制 HTML 源码：只写纯文本。
     press(&mut app, ToolkitHit::SimpleAction(9));
     paint(&mut app);
     let source = app.clipboard_text().unwrap();
-    assert!(source.contains("<h1>Print Me</h1>"), "{source}");
+    assert!(source.contains(">Print Me</h1>"), "{source}");
     assert!(app.clipboard.copied_html.is_none());
 
     // 导出 HTML：写出独立 HTML 文档，不改变文档路径。
@@ -2182,7 +2182,7 @@ fn markdown_actions_copy_export_and_print() {
     );
     let exported = std::fs::read_to_string(&html_path).unwrap();
     assert!(exported.contains("<!DOCTYPE html>"), "{exported}");
-    assert!(exported.contains("<h1>Print Me</h1>"), "{exported}");
+    assert!(exported.contains(">Print Me</h1>"), "{exported}");
     assert!(app.toolkit.markdown_docs[0].path.is_none());
 
     // 导出 Markdown：写出正文，不改变文档路径与脏状态。
@@ -2209,7 +2209,7 @@ fn markdown_actions_copy_export_and_print() {
         .join("markdown-print.html");
     let printed = std::fs::read_to_string(&print_path).unwrap();
     assert!(printed.contains("window.print()"), "{printed}");
-    assert!(printed.contains("<h1>Print Me</h1>"), "{printed}");
+    assert!(printed.contains(">Print Me</h1>"), "{printed}");
 }
 
 #[test]
@@ -2625,8 +2625,12 @@ fn office_docx_paragraph_mode_edits_and_export_preserves_package() {
     assert!(
         matches!(
             app.toolkit.simple_preview,
-            Some(crate::app::toolkit::SimplePreview::Docx { pages }) if pages >= 1
-        ),
+            Some(crate::app::toolkit::SimplePreview::Docx)
+        ) && app
+            .toolkit
+            .docx_pages
+            .as_ref()
+            .is_some_and(|pages| !pages.pages.is_empty()),
         "docx 应显示分页预览"
     );
     let output = app.toolkit.generic.output.expect("Office 输出");
@@ -2754,12 +2758,11 @@ fn office_legacy_xlsx_merge_and_pptx_preview() {
     paint(&mut app);
     assert!(matches!(
         app.toolkit.simple_preview,
-        Some(SimplePreview::Pptx {
-            slides: 2,
-            current: 0
-        })
+        Some(SimplePreview::Pptx)
     ));
     let workspace = app.toolkit.pptx_workspace.as_ref().expect("PPTX 工作区");
+    assert_eq!(workspace.pages.len(), 2);
+    assert_eq!(workspace.current, 0);
     assert!(!workspace.rendered.is_empty(), "首页幻灯片应已渲染");
     assert!(has_hit(&app, ToolkitHit::PptxNext));
     assert!(!has_hit(&app, ToolkitHit::PptxPrev));
@@ -2791,9 +2794,10 @@ fn pdf_workspace_renders_places_annotations_and_confirms_close() {
     paint(&mut app);
     assert!(matches!(
         app.toolkit.simple_preview,
-        Some(SimplePreview::Pdf { pages: 1 })
+        Some(SimplePreview::Pdf)
     ));
     let workspace = app.toolkit.pdf_workspace.as_ref().expect("PDF 工作区");
+    assert_eq!(workspace.pages.len(), 1);
     assert!(!workspace.rendered.is_empty(), "首页应已渲染缓存");
     let page_rect = workspace.page_rects[0];
 
@@ -3825,4 +3829,116 @@ fn wide_table_preview_scrolls_horizontally() {
     );
     paint(&mut app);
     assert!(app.toolkit.simple_table_scroll_x > 0.0);
+}
+
+#[test]
+fn markdown_toolbar_formats_and_outline_jumps() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    paint(&mut app);
+    for op in 0..=10 {
+        assert!(
+            has_hit(&app, ToolkitHit::MarkdownFormat(op)),
+            "缺少 Markdown 格式按钮 {op}"
+        );
+    }
+    assert!(has_hit(&app, ToolkitHit::MarkdownOutlineToggle));
+    app.run(winc_editor::Command::Insert(
+        "# First\n\n## Second\n\nbody".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::MarkdownOutlineToggle);
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::MarkdownOutlineItem(0)));
+    assert!(has_hit(&app, ToolkitHit::MarkdownOutlineItem(1)));
+    assert!(!has_hit(&app, ToolkitHit::MarkdownOutlineItem(2)));
+
+    // 点击第二个标题：输入文档选区跳到对应行。
+    press(&mut app, ToolkitHit::MarkdownOutlineItem(1));
+    paint(&mut app);
+    let input = app.toolkit.generic.input.expect("输入文档");
+    let line = app
+        .editor
+        .documents
+        .iter()
+        .find(|doc| doc.id == input)
+        .map(|doc| doc.selection.from())
+        .expect("输入文档存在");
+    assert_eq!(line, 9, "应跳到 ## Second 所在行");
+
+    // 选中 body 后点击粗体格式按钮。
+    let source = text(&app, input);
+    let start = source.find("body").expect("body 文本");
+    app.editor
+        .documents
+        .iter_mut()
+        .find(|doc| doc.id == input)
+        .expect("输入文档存在")
+        .selection = Selection::new(start, start + 4);
+    press(&mut app, ToolkitHit::MarkdownFormat(0));
+    paint(&mut app);
+    let text = text(&app, input);
+    assert!(text.ends_with("**body**"), "{text}");
+}
+
+#[test]
+fn markdown_tabs_scroll_auto_reveal_and_context_menu_activate() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    for _ in 0..8 {
+        paint(&mut app);
+        press(&mut app, ToolkitHit::MarkdownTabNew);
+    }
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs.len(), 9);
+    for (index, doc) in app.toolkit.markdown_docs.iter_mut().enumerate() {
+        doc.title = format!("Very long markdown document title number {index}");
+    }
+    let last = app.toolkit.markdown_docs.len() - 1;
+    let first_id = app.toolkit.markdown_docs[0].id.clone();
+    let last_id = app.toolkit.markdown_docs[last].id.clone();
+    app.toolkit.markdown_active = Some(first_id);
+    app.toolkit.markdown_tab_seen_active = None;
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_tab_scroll, 0.0);
+    app.toolkit.markdown_active = Some(last_id);
+    paint(&mut app);
+    assert!(
+        app.toolkit.markdown_tab_max_scroll > 0.0,
+        "长标题列表应可横向滚动"
+    );
+    assert!(
+        has_hit(&app, ToolkitHit::MarkdownTab(last)),
+        "激活的最后一个标签应自动滚入可见区域"
+    );
+    let rect = app.toolkit.markdown_tab_rect.expect("标签栏矩形");
+    let before = app.toolkit.markdown_tab_scroll;
+    assert!(app.toolkit_scroll_wheel(
+        rect.x + rect.w / 2.0,
+        rect.y + rect.h / 2.0,
+        winit::event::MouseScrollDelta::LineDelta(0.0, 2.0),
+    ));
+    assert!(
+        app.toolkit.markdown_tab_scroll < before,
+        "滚轮应能滚动标签栏"
+    );
+
+    // 滚回开头后右键菜单点「激活」。
+    app.toolkit.markdown_tab_scroll = 0.0;
+    paint(&mut app);
+    let point = at(&app, ToolkitHit::MarkdownTab(0));
+    assert!(app.toolkit_context_click(point.0, point.1));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::MarkdownTabMenuActivate(0)));
+    press(&mut app, ToolkitHit::MarkdownTabMenuActivate(0));
+    paint(&mut app);
+    assert_eq!(app.markdown_active_index(), Some(0));
+
+    // 中键点另一个标签：直接关闭该文档。
+    let point = at(&app, ToolkitHit::MarkdownTab(1));
+    app.on_mouse_move(point.0, point.1);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs.len(), 8, "中键应关闭标签");
 }

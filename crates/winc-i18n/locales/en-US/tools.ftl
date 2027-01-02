@@ -320,6 +320,11 @@ tools-markdown-rich-copied = Copied as rich text
 tools-markdown-html-copied = Copied HTML source
 tools-markdown-copy-failed = Copy failed
 tools-markdown-print-failed = Could not open the browser to print: { $error }
+tools-markdown-status-summary = { $words } words · { $chars } chars · { $lines } lines
+tools-markdown-reading-time = about { $minutes } min read
+tools-markdown-outline = Outline
+tools-markdown-outline-empty = No headings yet. Start with # to build an outline.
+tools-markdown-tab-activate = Activate
 
 tools-workbook-sheet-stats = { $rows } rows × { $cols } columns
 tools-workbook-readonly-large = Sheet exceeds 2000 rows or 100 columns; editing disabled

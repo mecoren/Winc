@@ -211,7 +211,7 @@ pub(crate) fn config_rows(
         + visible_fields.div_ceil(FIELDS_PER_ROW)
         + usize::from(tool_id == "color_converter")
         + usize::from(tool_id == "timestamp_converter")
-        + usize::from(tool_id == "markdown_editor")
+        + 2 * usize::from(tool_id == "markdown_editor")
         + usize::from(uses_file_tabs(tool_id))
 }
 
@@ -4590,9 +4590,7 @@ impl App {
                 if workspace.pages.is_empty() {
                     return None;
                 }
-                Some(SimplePreview::Pdf {
-                    pages: workspace.pages.len(),
-                })
+                Some(SimplePreview::Pdf)
             }
             "office_editor" => {
                 let source = self.toolkit.simple.fields[0].text().trim().to_owned();
@@ -4606,19 +4604,14 @@ impl App {
                     if workspace.pages.is_empty() {
                         return None;
                     }
-                    return Some(SimplePreview::Pptx {
-                        slides: workspace.pages.len(),
-                        current: workspace.current,
-                    });
+                    return Some(SimplePreview::Pptx);
                 }
                 if matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm") {
                     let pages = self.toolkit.docx_pages.as_ref()?;
                     if pages.pages.is_empty() {
                         return None;
                     }
-                    return Some(SimplePreview::Docx {
-                        pages: pages.pages.len(),
-                    });
+                    return Some(SimplePreview::Docx);
                 }
                 if !matches!(ext.as_str(), "xlsx" | "xlsm") {
                     return None;
@@ -5213,61 +5206,33 @@ impl App {
     /// 以 `img-<hex>.<ext>` 命名并插入 `mdasset:` 引用（与 qraft 同命名空间）。
     #[allow(
         clippy::disallowed_methods,
-        reason = "只访问本机：资源写入应用自己的数据目录"
+        reason = "只访问本机：剪贴板图片文件来自本机路径"
     )]
     pub(super) fn markdown_paste_asset(&mut self) {
-        let Some(tool) = self.toolkit.active else {
-            return;
-        };
-        let Some(png) = self.clipboard.png() else {
-            self.toolkit.message = Some(toolkit_error(
-                "clipboard has no image (copy a screenshot first)".to_owned(),
-            ));
-            self.request_redraw();
-            return;
-        };
-        if png.len() > 16 * 1024 * 1024 {
-            self.toolkit.message = Some(toolkit_error("image too large (max 16MB)".to_owned()));
-            self.request_redraw();
+        if let Some(png) = self.clipboard.png() {
+            self.markdown_insert_asset("png", png);
             return;
         }
-        let base = self
-            .toolkit
-            .prefs_path
-            .as_ref()
-            .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-            .unwrap_or_else(|| std::env::temp_dir().join("winc-toolkit"));
-        let dir = base.join("markdown_assets");
-        if let Err(error) = std::fs::create_dir_all(&dir) {
-            self.toolkit.message = Some(toolkit_error(format!("create assets dir: {error}")));
-            self.request_redraw();
+        for file in self.clipboard_files() {
+            let Some(ext) = file
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase)
+            else {
+                continue;
+            };
+            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&file) else {
+                continue;
+            };
+            self.markdown_insert_asset(&ext, bytes);
             return;
         }
-        use std::hash::{BuildHasher as _, Hasher as _};
-        let seed = std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish()
-            & 0xffff_ffff_ffff;
-        let name = (0_u64..)
-            .map(|offset| format!("img-{:012x}.png", (seed + offset) & 0xffff_ffff_ffff))
-            .find(|name| !dir.join(name).exists())
-            .expect("unique asset name");
-        let path = dir.join(&name);
-        if let Err(error) = winc_config::files::write_private(&path, &png) {
-            self.toolkit.message = Some(toolkit_error(format!("save image asset: {error}")));
-            self.request_redraw();
-            return;
-        }
-        let mut text = self.toolkit_docs_text(tool).unwrap_or_default();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&format!("![image](mdasset:{name})"));
-        if let Some(input) = self.toolkit.generic.input {
-            self.doc_replace(input, &text);
-        }
-        self.toolkit.message = None;
-        self.simple_run();
+        self.toolkit.message = Some(toolkit_error(
+            "clipboard has no image (copy a screenshot first)".to_owned(),
+        ));
         self.request_redraw();
     }
 
@@ -6042,7 +6007,7 @@ impl App {
                 ];
                 self.show_alert(
                     &message,
-                    &detail,
+                    detail,
                     buttons,
                     None,
                     move |choice, _| match choice {
@@ -6397,17 +6362,7 @@ impl App {
             return;
         }
         if tool.id() == "markdown_editor" && action.op == 1 {
-            let text = self.toolkit_docs_text(tool).unwrap_or_default();
-            self.toolkit_dismiss(None);
-            let title = t!("tools-markdown-editor-document");
-            self.editor.open_untitled_with(title, &text);
-            if let Some(language) = self.editor.find_language("markdown") {
-                self.editor.choose_active_language(language);
-            }
-            self.choose_preview_mode(winc_editor::PreviewMode::Split);
-            self.set_focus(crate::app::Focus::Editor);
-            self.relayout();
-            self.request_redraw();
+            self.markdown_open_in_editor(true);
             return;
         }
         if tool.id() == "pdf_editor" && action.op == 1 {
@@ -6451,17 +6406,7 @@ impl App {
             )
         {
             if tool.id() == "markdown_editor" {
-                let text = self.toolkit_docs_text(tool).unwrap_or_default();
-                self.toolkit_dismiss(None);
-                let title = t!("tools-markdown-editor-document");
-                self.editor.open_untitled_with(title, &text);
-                if let Some(language) = self.editor.find_language("markdown") {
-                    self.editor.choose_active_language(language);
-                }
-                self.choose_preview_mode(winc_editor::PreviewMode::Preview);
-                self.set_focus(crate::app::Focus::Editor);
-                self.relayout();
-                self.request_redraw();
+                self.markdown_open_in_editor(false);
                 return;
             }
             let source = self.toolkit.simple.fields[0].text().trim().to_owned();

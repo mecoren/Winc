@@ -2,19 +2,10 @@
 
 use std::path::Path;
 
-/// 把 Markdown 转为独立 HTML 片段。
+/// 把 Markdown 转为 HTML 片段（复用预览的块级渲染器：表格、任务列表、提示块、脚注、公式与转义）。
 #[must_use]
 pub fn markdown_html(input: &str) -> String {
-    use pulldown_cmark::{Options, Parser, html};
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_TABLES);
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_FOOTNOTES);
-    let parser = Parser::new_ext(input, options);
-    let mut out = String::new();
-    html::push_html(&mut out, parser);
-    out
+    winc_preview::markdown::to_html::markdown_to_html(input)
 }
 
 /// 把 Markdown 导出为带基础样式的独立 HTML 文档（qraft 独立导出语义）。
@@ -1062,9 +1053,12 @@ mod tests {
     #[test]
     fn markdown_html_renders_basic_markup() {
         let html = markdown_html("# Title\n\n**bold** and `code`");
-        assert!(html.contains("<h1>Title</h1>"));
-        assert!(html.contains("<strong>bold</strong>"));
-        assert!(html.contains("<code>code</code>"));
+        assert!(html.contains("Title</h1>"), "{html}");
+        assert!(html.contains("<strong>bold</strong>"), "{html}");
+        assert!(html.contains("<code"), "{html}");
+        // 原始 HTML 不会原样透传为可执行标记。
+        let escaped = markdown_html("<script>alert(1)</script>");
+        assert!(!escaped.contains("<script>"), "{escaped}");
     }
 
     #[test]
@@ -1443,7 +1437,7 @@ mod tests {
         let dark = markdown_document_with_theme("# Hi", "Doc", true);
         assert!(dark.contains("class=\"dark\""), "{dark}");
         assert!(dark.contains("background:#0d1117"), "{dark}");
-        assert!(dark.contains("<h1>Hi</h1>"), "{dark}");
+        assert!(dark.contains(">Hi</h1>"), "{dark}");
         assert!(markdown_document_with_theme_index("# Hi", "Doc", 2).contains("#0969da"));
         assert!(
             markdown_document_with_theme_index("# Hi", "Doc", 3).contains("background:#f6f0e4")
@@ -1471,6 +1465,6 @@ mod tests {
         assert!(!markdown_plain_text(&html).contains('<'));
         let print = markdown_print_document_with_theme_index("# Hi", "Hi", 0);
         assert!(print.contains("window.print()"), "{print}");
-        assert!(print.contains("<h1>Hi</h1>"));
+        assert!(print.contains(">Hi</h1>"), "{print}");
     }
 }

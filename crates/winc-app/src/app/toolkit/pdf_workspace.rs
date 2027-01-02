@@ -142,7 +142,7 @@ impl App {
             return;
         }
         self.toolkit.pdf_workspace = None;
-        let Ok(bytes) = std::fs::read(&source) else {
+        let Ok(bytes) = winc_backend::fs::read(&source) else {
             return;
         };
         if bytes.len() > 256 * 1024 * 1024 {
@@ -343,7 +343,7 @@ impl App {
         let generation = workspace.generation;
         let bytes = Arc::clone(&workspace.bytes);
         workspace.pending.insert(key);
-        let slot: Arc<Mutex<Option<Result<Arc<Pixels>, String>>>> = Arc::new(Mutex::new(None));
+        let slot: RenderSlot = Arc::new(Mutex::new(None));
         let event = UserEvent::ToolkitPdfPage {
             generation,
             page,
@@ -366,7 +366,7 @@ impl App {
         generation: u64,
         page: usize,
         width: u32,
-        slot: Arc<Mutex<Option<Result<Arc<Pixels>, String>>>>,
+        slot: RenderSlot,
     ) {
         let result = slot
             .lock()

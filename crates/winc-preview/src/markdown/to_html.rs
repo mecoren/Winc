@@ -19,6 +19,19 @@ const TH_STYLE_PREFIX: &str =
 const TD_STYLE_PREFIX: &str = "border: 1px solid #d0d7de; padding: 6px 13px;";
 const MARK_STYLE: &str = "background-color: #fff8c5;";
 
+/// 把 Markdown 源码 `source` 渲染为完整 HTML 片段（全部块，带内联样式；文本与属性均转义）。
+///
+/// 与 [`blocks_to_rich_html`] 不同：纯文本段落也照常输出，供工具页输出、HTML 导出与打印共用。
+#[must_use]
+pub fn markdown_to_html(source: &str) -> String {
+    let parsed = parse(source);
+    let mut out = String::new();
+    for block in &parsed.blocks {
+        write_block(&mut out, block);
+    }
+    out
+}
+
 /// 把 Markdown 源码 `source` 渲染为带 `<meta charset="utf-8">` 和内联样式的富文本 HTML。
 ///
 /// 仅包含一段无任何格式样式的纯文本时返回 `None`，保留纯文本复制。
