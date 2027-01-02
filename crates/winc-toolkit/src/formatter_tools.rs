@@ -1,5 +1,7 @@
 //! 文本处理、SQL/XML/YAML/TOML 格式化与正则测试。
 
+mod yaml_format;
+
 use rand::seq::SliceRandom;
 use regex::Regex;
 
@@ -892,23 +894,6 @@ fn indent_yaml_four_spaces(text: &str) -> String {
     out.join("\n")
 }
 
-/// 按顶层 `---` 行切分 YAML 文档（容忍行首/行尾空白）。
-fn split_yaml_documents(text: &str) -> Vec<&str> {
-    let mut documents = Vec::new();
-    let mut start = 0usize;
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.trim() == "---" {
-            documents.push(&text[start..offset]);
-            start = offset + line.len();
-        }
-        offset += line.len();
-    }
-    documents.push(&text[start..]);
-    documents
-}
-
 #[derive(Debug, Default)]
 struct YamlCommentEntry {
     /// 行前的整行注释（已去掉行首空白）。
@@ -971,14 +956,25 @@ fn split_yaml_inline_comment(line: &str) -> (&str, Option<String>) {
 fn collect_yaml_comments(document: &str) -> Vec<YamlCommentAnchor> {
     let mut anchors = Vec::new();
     let mut pending = Vec::new();
+    let mut block_parent: Option<usize> = None;
     for line in document.lines() {
         let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some(parent) = block_parent {
+            if trimmed.is_empty() || indent > parent {
+                continue;
+            }
+            block_parent = None;
+        }
         if trimmed.is_empty() {
             continue;
         }
         if trimmed.starts_with('#') {
             pending.push(trimmed.to_owned());
             continue;
+        }
+        if is_yaml_block_scalar_header(trimmed) {
+            block_parent = Some(indent);
         }
         let (content, inline) = split_yaml_inline_comment(line);
         let key = yaml_line_key(content);
@@ -1008,10 +1004,23 @@ fn reattach_yaml_comments(document: &str, formatted: &str) -> String {
     let mut used = vec![false; anchors.len()];
     let mut output = String::new();
     let mut emitted = 0usize;
+    let mut block_parent: Option<usize> = None;
     for line in formatted.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if let Some(parent) = block_parent {
+            if trimmed.is_empty() || indent > parent {
+                output.push_str(line);
+                output.push('\n');
+                continue;
+            }
+            block_parent = None;
+        }
+        if is_yaml_block_scalar_header(trimmed) {
+            block_parent = Some(indent);
+        }
         let key = yaml_line_key(line);
         let (content, _) = split_yaml_inline_comment(line);
-        let indent = line.len() - line.trim_start().len();
         let mut matched = None;
         if emitted < anchors.len()
             && let Some(key_name) = key.as_ref()
@@ -1063,42 +1072,13 @@ fn reattach_yaml_comments(document: &str, formatted: &str) -> String {
 
 /// 格式化 YAML（对齐 qraft：2/4 缩进或流式精简、递归键排序、多文档保留、注释重挂、行列错误）。
 ///
+/// 块模式保留锚点/别名、引号与块标量样式、流式集合与指令；无法结构化的合法文档回退值级序列化。
+///
 /// # Errors
 ///
 /// YAML 语法非法时返回错误。
 pub fn yaml_format_with(indent: usize, sort_keys: bool, input: &str) -> Result<String, String> {
-    let mut docs = Vec::new();
-    for document in split_yaml_documents(input) {
-        if document.trim().is_empty() {
-            continue;
-        }
-        let value: serde_yaml::Value = serde_yaml::from_str(document).map_err(yaml_error)?;
-        let value = if sort_keys {
-            sort_yaml_value(&value)
-        } else {
-            value
-        };
-        if indent == 2 {
-            docs.push(yaml_flow(&value));
-        } else {
-            let mut text =
-                serde_yaml::to_string(&value).map_err(|e| format!("YAML format failed: {e}"))?;
-            text = indent_yaml_sequences(&text);
-            if indent == 1 {
-                text = indent_yaml_four_spaces(&text);
-            }
-            let formatted = text.trim_end();
-            docs.push(
-                reattach_yaml_comments(document, formatted)
-                    .trim_end()
-                    .to_owned(),
-            );
-        }
-    }
-    if docs.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(format!("{}\n", docs.join("\n---\n")))
+    yaml_format::format_yaml(indent, sort_keys, input)
 }
 
 fn sort_toml_table(table: &mut toml_edit::Table) {
@@ -2257,5 +2237,9 @@ mod tests {
         let quoted = yaml_format_with(0, false, "a: \"x # y\"\n").expect("quoted hash");
         assert!(quoted.contains("x # y"), "{quoted}");
         assert_eq!(quoted.lines().count(), 1, "{quoted}");
+
+        // 块标量内容里的 # 不是注释，不应被重复挂载。
+        let block = yaml_format_with(0, false, "text: |\n  # keep\n  line\n").expect("block hash");
+        assert_eq!(block, "text: |\n  # keep\n  line\n");
     }
 }
