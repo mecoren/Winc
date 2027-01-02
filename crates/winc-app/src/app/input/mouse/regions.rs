@@ -24,6 +24,12 @@ impl App {
             return Some(hit(&self.hits.problems, x, y).map_or(Hover::None, Hover::Problem));
         }
 
+        if self.layout.rail.w > 0.0 && self.layout.rail.contains(x, y) {
+            if let Some(view) = self.sidebar_tab_at(x, y) {
+                return Some(Hover::ViewTab(view));
+            }
+            return None;
+        }
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
             return None;
@@ -587,6 +593,19 @@ impl App {
             return true;
         }
 
+        if self.layout.rail.w > 0.0 && self.layout.rail.contains(x, y) {
+            if let Some(view) = self.sidebar_tab_at(x, y) {
+                match view {
+                    SidebarView::Files => self.show_files(),
+                    SidebarView::Search => self.show_global_search(false, None),
+                    SidebarView::Commit => self.show_commit(),
+                    SidebarView::Tools => self.show_tools(),
+                    SidebarView::Plugin(id) => self.show_plugin_view(id),
+                }
+                return true;
+            }
+            return false;
+        }
         let spilled = self.in_commit_overflow(x, y) || self.in_result_overflow(x, y);
         if sidebar.right() <= 0.0 || !(sidebar.contains(x, y) || spilled) {
             return false;

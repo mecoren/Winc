@@ -1075,6 +1075,42 @@ fn tree_entry_color(app: &App, entry: &Entry) -> Color {
     }
 }
 
+/// 绘制侧栏收起后的 56px 图标轨：视图图标与侧栏开关（开关由 [`draw_sidebar_button`] 绘制）。
+pub(in crate::view) fn draw_rail(app: &mut App, frame: &mut Frame<'_>) {
+    let rail = app.layout.rail;
+    if rail.w <= 0.0 || rail.h <= 0.0 {
+        return;
+    }
+    let window = app.layout.window;
+    {
+        let p = &*app.palette;
+        frame.rect_clipped(rail, RADIUS_ISLAND, p.sidebar_bg, window);
+        let border = Stroke::rounded_rect(rail, RADIUS_ISLAND);
+        frame.stroke(&border, 1.0, p.border, window);
+    }
+    let tabs: Vec<_> = app.sidebar_tabs().collect();
+    for (rect, view) in tabs {
+        let on = app.panels.sidebar.view == view;
+        let hovered = app.pointer.hover == Hover::ViewTab(view);
+        let p = &*app.palette;
+        if on {
+            frame.rect_clipped(rect, RADIUS_ROW, p.selected, window);
+        } else if hovered {
+            frame.rect_clipped(rect, RADIUS_ROW, p.hover, window);
+        }
+        let color = if hovered { p.text } else { p.text_muted };
+        match view {
+            SidebarView::Files => icons::files(frame, center(rect), 0.93, color, window),
+            SidebarView::Search => icons::search(frame, center(rect), 0.93, color, window),
+            SidebarView::Commit => icons::git(frame, center(rect), 0.93, color, window),
+            SidebarView::Tools => icons::wrench(frame, center(rect), color, window),
+            SidebarView::Plugin(id) => {
+                app.draw_plugin_view_icon(frame, id, center(rect), color, window)
+            }
+        }
+    }
+}
+
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     let p = &*app.palette;

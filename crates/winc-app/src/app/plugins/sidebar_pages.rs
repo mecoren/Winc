@@ -71,15 +71,44 @@ impl App {
     /// 按显示比例排布侧栏视图，提交视图淡出时仍参与排版。
     pub(crate) fn sidebar_tabs(&self) -> impl Iterator<Item = (Rect, SidebarView)> + Clone + '_ {
         let commit = self.view_tab_share(SidebarView::Commit);
-        let views = winc_layout::BASE_VIEWS
+        let views: Vec<(SidebarView, f32)> = winc_layout::BASE_VIEWS
             .into_iter()
             .map(|v| (v, 1.0))
             .chain(self.tools_enabled().then_some((SidebarView::Tools, 1.0)))
             .chain(
                 (self.git.root.is_some() || commit > 0.0).then_some((SidebarView::Commit, commit)),
             )
-            .chain(self.contributed_views().iter().map(|&v| (v, 1.0)));
-        winc_layout::view_tabs(self.layout.sidebar_button, self.layout.sidebar, views)
+            .chain(self.contributed_views().iter().map(|&v| (v, 1.0)))
+            .collect();
+        if self.layout.rail.w > 0.0 {
+            let rail = self.layout.rail;
+            let mut y = rail.y + 46.0;
+            let mut tabs = Vec::new();
+            for (view, share) in views {
+                if share <= 0.0 {
+                    continue;
+                }
+                tabs.push((
+                    Rect::new(
+                        rail.x + (rail.w - winc_layout::SEGMENT_W) / 2.0,
+                        y,
+                        winc_layout::SEGMENT_W,
+                        winc_layout::SEGMENT_H,
+                    ),
+                    view,
+                ));
+                y += winc_layout::SEGMENT_H + 6.0;
+            }
+            tabs.into_iter()
+        } else {
+            winc_layout::view_tabs(
+                self.layout.sidebar_button,
+                self.layout.sidebar,
+                views.into_iter(),
+            )
+            .collect::<Vec<_>>()
+            .into_iter()
+        }
     }
 
     /// 指针所在的侧栏视图。

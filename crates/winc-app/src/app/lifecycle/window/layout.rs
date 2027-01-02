@@ -110,6 +110,39 @@ impl App {
             status_height,
             (self.left_end(), self.sidebar_view_count()),
         );
+        // 侧栏收起后保留 56px 图标轨：从主区域让出图标轨和岛间距，供文件 / 搜索 / 提交 /
+        // 工具箱 / 插件视图图标与侧栏开关使用；独立工具窗口和设置窗口不保留图标轨。
+        if !self.panels.sidebar.visible
+            && shown <= 0.0
+            && !self.toolkit.standalone
+            && !self.is_settings_window()
+            && w >= 480.0
+        {
+            let l = &mut self.layout;
+            let rail = Rect::new(
+                ISLAND_MARGIN,
+                ISLAND_MARGIN,
+                winc_layout::SIDEBAR_RAIL_WIDTH,
+                (h - status_height - ISLAND_MARGIN).max(0.0),
+            );
+            l.rail = rail;
+            let shift = winc_layout::SIDEBAR_RAIL_WIDTH + ISLAND_GAP;
+            l.top_bar.x += shift;
+            l.top_bar.w = (l.top_bar.w - shift).max(0.0);
+            l.tabs.x = (l.top_bar.x + TAB_INSET).min(l.top_bar.right());
+            l.tabs.w = (l.top_bar.right() - 8.0 - l.tabs.x).max(0.0);
+            l.editor.x += shift;
+            l.editor.w = (l.editor.w - shift).max(0.0);
+            l.gutter.x += shift;
+            l.text.x += shift;
+            l.text.w = (l.text.w - shift).max(0.0);
+            l.sidebar_button = Rect::new(
+                rail.x + (rail.w - winc_theme::BUTTON) / 2.0,
+                rail.y + 8.0,
+                winc_theme::BUTTON,
+                winc_theme::BUTTON,
+            );
+        }
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;

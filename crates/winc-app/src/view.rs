@@ -67,7 +67,7 @@ use find_bar::{draw_match, draw_search};
 use overlays::{draw_conflict, draw_goto, draw_notice_stack, draw_picker};
 use status::draw_status;
 use workspace::sidebar::{
-    draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
+    draw_rail, draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
 use workspace::top_bar::{draw_top_bar, draw_window_controls};
@@ -293,6 +293,9 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
     if layout.sidebar.right() > 0.0 && (!partial || frame.damaged(layout.sidebar)) {
         draw_sidebar(app, frame);
     }
+    if layout.rail.w > 0.0 && (!partial || frame.damaged(layout.rail)) {
+        draw_rail(app, frame);
+    }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if !partial && app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
         app.motion.tool_fold.settle();
@@ -337,7 +340,11 @@ fn draw_contents(app: &mut App, frame: &mut Frame<'_>) {
         git::panel::draw_git_panel(app, frame);
     }
     // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if !partial || frame.damaged(layout.top_bar) || frame.damaged(layout.sidebar) {
+    if !partial
+        || frame.damaged(layout.top_bar)
+        || frame.damaged(layout.sidebar)
+        || frame.damaged(layout.rail)
+    {
         draw_sidebar_button(app, frame);
         draw_window_controls(app, frame);
     }

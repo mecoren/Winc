@@ -82,6 +82,7 @@ fn standalone_tool_window_hides_sidebar_and_keeps_tool_active() {
     assert!(app.is_tool_window(ToolId::Base64Codec));
     assert!(!app.panels.sidebar.visible, "独立工具窗口不显示侧栏");
     assert!(!has_hit(&app, ToolkitHit::PopOutTool));
+    assert_eq!(app.layout.rail.w, 0.0, "独立工具窗口不保留侧栏图标轨");
 
     // 独立窗口不能被命令面板/快速打开/侧栏开关导航离开当前工具。
     app.toolkit_open_tool(ToolId::JsonFormatter);

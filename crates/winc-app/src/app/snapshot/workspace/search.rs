@@ -380,3 +380,60 @@ fn folder_replace_writes_only_the_confirmed_root() {
     assert!(app.panels.global.engine.total() > 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn collapsed_sidebar_shows_rail_and_view_icons_expand_it() {
+    let dir = search_folder("sidebar-rail");
+    let mut app = app_with(&dir, false);
+    paint(&mut app);
+    assert!(app.panels.sidebar.visible);
+    assert_eq!(app.layout.rail.w, 0.0);
+
+    app.toggle_sidebar();
+    paint(&mut app);
+    assert!(!app.panels.sidebar.visible);
+    assert_eq!(app.layout.rail.w, winc_layout::SIDEBAR_RAIL_WIDTH);
+    assert!(app.layout.rail.x >= 0.0);
+    assert!(
+        app.layout.editor.x >= app.layout.rail.right() + winc_theme::ISLAND_GAP,
+        "主区域应为图标轨让出空间"
+    );
+    let tabs: Vec<_> = app.sidebar_tabs().collect();
+    assert!(!tabs.is_empty(), "图标轨应包含视图图标");
+    let (search_rect, search_view) = *tabs
+        .iter()
+        .find(|(_, view)| *view == SidebarView::Search)
+        .expect("搜索视图图标");
+    assert_eq!(search_view, SidebarView::Search);
+    assert!(app.layout.rail.contains(search_rect.x, search_rect.y));
+
+    // 悬停图标轨图标显示对应提示目标，点击后展开侧栏并切到该视图。
+    let point = (
+        search_rect.x + search_rect.w / 2.0,
+        search_rect.y + search_rect.h / 2.0,
+    );
+    app.on_mouse_move(point.0, point.1);
+    paint(&mut app);
+    assert_eq!(app.pointer.hover, Hover::ViewTab(SidebarView::Search));
+    click(&mut app, point);
+    paint(&mut app);
+    assert!(app.panels.sidebar.visible, "点击图标轨应展开侧栏");
+    assert_eq!(app.panels.sidebar.view, SidebarView::Search);
+    assert_eq!(app.layout.rail.w, 0.0);
+
+    // 再次收起后，点击图标轨顶部的侧栏开关也能展开。
+    app.toggle_sidebar();
+    paint(&mut app);
+    assert_eq!(app.layout.rail.w, winc_layout::SIDEBAR_RAIL_WIDTH);
+    let button = app.layout.sidebar_button;
+    assert!(
+        app.layout.rail.contains(button.x, button.y),
+        "侧栏开关应位于图标轨内"
+    );
+    click(
+        &mut app,
+        (button.x + button.w / 2.0, button.y + button.h / 2.0),
+    );
+    paint(&mut app);
+    assert!(app.panels.sidebar.visible);
+}

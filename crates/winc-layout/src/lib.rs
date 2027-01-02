@@ -23,6 +23,9 @@ pub const PLACES_FOOTER: f32 = 28.0;
 /// 标签栏和插件工具栏上内置按钮的数量，不含预览切换和「移至面板」。
 pub const BAR_BUTTONS: usize = 3;
 
+/// 侧栏收起后图标轨的宽度（逻辑像素），与 qraft 的 56px 折叠侧栏一致。
+pub const SIDEBAR_RAIL_WIDTH: f32 = 56.0;
+
 mod dialog;
 mod overlays;
 mod plugin_input;
@@ -60,6 +63,8 @@ pub struct Layout {
     pub tree_filter: Rect,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
+    /// 侧栏收起后左侧的图标轨；侧栏展开或独立工具窗口时为默认空矩形。
+    pub rail: Rect,
     /// 侧栏开关按钮：固定在红绿灯右侧，侧栏展开、收起时都不动。
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
@@ -229,6 +234,7 @@ impl Layout {
             outline: Rect::default(),
             tree_filter: Rect::default(),
             splitter,
+            rail: Rect::default(),
             sidebar_button,
             top_bar,
             controls: Rect::default(),
