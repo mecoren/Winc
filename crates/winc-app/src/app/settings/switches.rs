@@ -106,6 +106,12 @@ impl App {
             Setting::GitModule => self.git_enabled(),
             Setting::ToolsModule => self.tools_enabled(),
             Setting::ToolsSmartDetection => self.config.tools_smart_detection == Some(true),
+            Setting::ToolsConfirmClear => self.config.tools_confirm_clear != Some(false),
+            Setting::ToolsJsonUseTabs => self.toolkit.indent.is_tab(),
+            Setting::NamingEnabled(style) => self
+                .naming_enabled()
+                .iter()
+                .any(|enabled| enabled.id() == style.id()),
             Setting::ProxyGit => self.config.network_proxy_git != Some(false),
             Setting::ProxyAi => self.config.network_proxy_ai != Some(false),
             Setting::Telemetry => self.config.telemetry_enabled != Some(false),
@@ -356,6 +362,18 @@ impl App {
                 self.config.tools_smart_detection = Some(on);
                 self.toolkit_check_clipboard();
                 self.relayout();
+            }
+            Setting::ToolsConfirmClear => self.config.tools_confirm_clear = Some(on),
+            Setting::ToolsJsonUseTabs => {
+                self.toolkit.indent = if on {
+                    winc_toolkit::json::Indent::Tab
+                } else {
+                    winc_toolkit::json::Indent::from_choice(false, self.json_indent_size())
+                };
+                self.settings_json_indent_changed();
+            }
+            Setting::NamingEnabled(style) => {
+                self.settings_set_naming_enabled(style, on);
             }
             Setting::ProxyGit => {
                 self.config.network_proxy_git = Some(on);

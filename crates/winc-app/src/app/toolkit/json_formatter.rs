@@ -5,7 +5,7 @@ use super::*;
 impl App {
     /// 格式化 JSON：先做智能解析（JSON / JSON5 / YAML / TOML / XML / Properties / URL 参数），
     /// 再按当前缩进输出；`compact` 为真时压缩为单行。结果写入输出文档，并记录统计或错误位置。
-    pub(super) fn toolkit_format(&mut self, compact: bool) {
+    pub(crate) fn toolkit_format(&mut self, compact: bool) {
         self.json_sync_active_content();
         self.json_mark_input_synced();
         let Some(text) = self.toolkit_docs_text(ToolId::JsonFormatter) else {

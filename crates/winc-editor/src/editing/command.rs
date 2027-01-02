@@ -154,6 +154,13 @@ pub enum Command {
     },
     /// 改变选区的大小写；没有选区时改变光标所在的词。
     ChangeCase(Case),
+    /// 按配置的启用风格与顺序循环切换命名风格；没有选区时作用于光标所在的词。
+    ChangeNamingCase {
+        /// 启用的命名风格。
+        enabled: Vec<transform::NamingConvention>,
+        /// 循环顺序。
+        order: Vec<transform::NamingConvention>,
+    },
     /// 交换光标两侧的两个字素；光标在行尾时交换行末的两个字素。
     TransposeChars,
     /// 在光标处换行（缩进与回车相同），光标留在原处。
@@ -698,6 +705,9 @@ impl Document {
             Command::Duplicate => Some(self.duplicate()),
             &Command::DropText { at, copy } => edit::drop_text(text, sel, at, copy),
             &Command::ChangeCase(case) => transform::change_case(text, sel, case),
+            Command::ChangeNamingCase { enabled, order } => {
+                transform::change_naming_case(text, sel, enabled, order)
+            }
             Command::TransposeChars => transform::transpose(text, sel),
             Command::LineBreakInsert => {
                 let mut transaction = edit::newline(text, sel, &options);

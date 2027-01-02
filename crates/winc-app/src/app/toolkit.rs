@@ -717,6 +717,8 @@ pub(crate) struct ToolkitState {
     pub search: TextField,
     /// JSON 的缩进方式。
     pub indent: json::Indent,
+    /// JSON 使用空格缩进时的空格数（1..=8）；切换到制表符后再切回时沿用。
+    pub indent_size: u32,
     /// JSON 页头打开的下拉菜单。
     pub json_menu: Option<JsonMenu>,
     /// 下拉菜单锚点（触发按钮的矩形）。
@@ -978,6 +980,7 @@ impl ToolkitState {
     pub(crate) fn new() -> Self {
         Self {
             data_url: true,
+            indent_size: 2,
             ..Self::default()
         }
     }
@@ -987,6 +990,57 @@ impl App {
     /// 开发者工具箱模块是否启用（`tools.enabled`，默认为否）。
     pub(crate) fn tools_enabled(&self) -> bool {
         self.config.tools_enabled == Some(true)
+    }
+
+    /// 安排一次工具箱偏好写回（供设置页修改工具默认设置时调用）。
+    pub(crate) fn toolkit_schedule_prefs_save(&mut self) {
+        prefs::schedule_save(self);
+    }
+
+    /// 开发者工具箱执行历史保留的最大条数；0 表示不限制。
+    pub(crate) fn tools_history_limit(&self) -> usize {
+        self.config
+            .tools_history_max
+            .unwrap_or(winc_config::Config::TOOLS_HISTORY_MAX_DEFAULT)
+    }
+
+    /// JSON 使用空格缩进时的空格数（1..=8）。
+    pub(crate) fn json_indent_size(&self) -> u32 {
+        if (1..=8).contains(&self.toolkit.indent_size) {
+            self.toolkit.indent_size
+        } else {
+            2
+        }
+    }
+
+    /// 命名风格循环中启用的风格；配置为空时使用 qraft 默认的四种。
+    pub(crate) fn naming_enabled(&self) -> Vec<winc_core::transform::NamingConvention> {
+        let parsed: Vec<_> = self
+            .config
+            .naming_convention_enabled
+            .iter()
+            .filter_map(|id| winc_core::transform::NamingConvention::from_id(id))
+            .collect();
+        if parsed.is_empty() {
+            winc_core::transform::NamingConvention::DEFAULT_ENABLED.to_vec()
+        } else {
+            parsed
+        }
+    }
+
+    /// 命名风格循环顺序；配置为空时使用 qraft 默认顺序。
+    pub(crate) fn naming_order(&self) -> Vec<winc_core::transform::NamingConvention> {
+        let parsed: Vec<_> = self
+            .config
+            .naming_convention_order
+            .iter()
+            .filter_map(|id| winc_core::transform::NamingConvention::from_id(id))
+            .collect();
+        if parsed.is_empty() {
+            winc_core::transform::NamingConvention::DEFAULT_ORDER.to_vec()
+        } else {
+            parsed
+        }
     }
 
     /// 当前显示的工具页；回到编辑器或模块关闭时为 `None`。
@@ -2188,7 +2242,7 @@ impl App {
     }
 
     /// 返回工具输入文档的全文。
-    fn toolkit_docs_text(&self, tool: ToolId) -> Option<String> {
+    pub(crate) fn toolkit_docs_text(&self, tool: ToolId) -> Option<String> {
         self.docs(tool).input.and_then(|id| self.doc_text(id))
     }
 

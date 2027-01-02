@@ -54,6 +54,67 @@ fn cancelling_a_font_draft_preserves_an_external_change() {
 }
 
 #[test]
+fn toolkit_and_naming_settings_toggle_persist_and_apply() {
+    let mut app = blank_app(false);
+    app.open_settings();
+    // 历史保留条数与清空前确认。
+    assert!(app.switch_on(Setting::ToolsConfirmClear));
+    app.settings_toggle(Setting::ToolsConfirmClear);
+    assert_eq!(app.config.tools_confirm_clear, Some(false));
+    assert_eq!(app.setting_value(Setting::ToolsHistoryMax).0, "100");
+    app.settings_adjust(Setting::ToolsHistoryMax, false);
+    assert_eq!(app.config.tools_history_max, Some(99));
+    app.settings_adjust(Setting::ToolsHistoryMax, false);
+    assert_eq!(app.config.tools_history_max, Some(98));
+
+    // JSON 默认缩进：Tab 与空格尺寸分开保存，切回空格沿用原尺寸。
+    assert!(!app.switch_on(Setting::ToolsJsonUseTabs));
+    app.settings_toggle(Setting::ToolsJsonUseTabs);
+    assert_eq!(app.toolkit.indent, winc_toolkit::json::Indent::Tab);
+    app.settings_adjust(Setting::ToolsJsonIndentSize, true);
+    assert_eq!(app.json_indent_size(), 3);
+    assert_eq!(app.toolkit.indent, winc_toolkit::json::Indent::Tab);
+    app.settings_toggle(Setting::ToolsJsonUseTabs);
+    assert_eq!(app.toolkit.indent, winc_toolkit::json::Indent::Three);
+
+    // 命名风格：开关改变启用集合，顺序步进交换相邻风格。
+    assert!(app.switch_on(Setting::NamingEnabled(winc_layout::NamingStyle::SnakeLower)));
+    app.settings_toggle(Setting::NamingEnabled(winc_layout::NamingStyle::Kebab));
+    assert!(
+        app.config
+            .naming_convention_enabled
+            .iter()
+            .any(|id| id == "kebab-case")
+    );
+    app.settings_adjust(Setting::NamingOrder(winc_layout::NamingStyle::Camel), true);
+    assert_eq!(app.config.naming_convention_order[0], "snake_case");
+    assert_eq!(app.config.naming_convention_order[1], "SNAKE_CASE");
+    assert_eq!(app.config.naming_convention_order[2], "camelCase");
+    assert_eq!(
+        app.setting_value(Setting::NamingOrder(winc_layout::NamingStyle::Camel))
+            .0,
+        "3"
+    );
+
+    // 新增设置项在设置页中可定位到对应行（工具设置位于「模块」页，命名风格位于「编辑器」页）。
+    for setting in [
+        Setting::ToolsHistoryMax,
+        Setting::ToolsConfirmClear,
+        Setting::ToolsJsonIndentSize,
+        Setting::ToolsJsonUseTabs,
+        Setting::NamingEnabled(winc_layout::NamingStyle::Kebab),
+        Setting::NamingOrder(winc_layout::NamingStyle::Camel),
+    ] {
+        app.open_settings_local(crate::winc::SettingsTarget::Setting(setting));
+        paint(&mut app);
+        assert!(
+            app.settings_layout().row(setting).is_some(),
+            "设置项应出现在所在页中：{setting:?}"
+        );
+    }
+}
+
+#[test]
 fn changing_vim_case_options_affects_the_next_substitution() {
     let mut editor = Editor::default();
     editor.open_untitled_with("draft", "abc ABC foo FOO bar BAR");

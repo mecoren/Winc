@@ -30,6 +30,61 @@ fn successful_json_run_records_history_and_persists() {
 }
 
 #[test]
+fn history_respects_configured_limit_and_trims_when_lowered() {
+    let mut app = toolkit_app();
+    app.config.tools_history_max = Some(2);
+    for index in 0..4 {
+        app.toolkit_record_execution_history(
+            ToolId::JsonFormatter,
+            &index.to_string(),
+            "out",
+            std::time::Duration::from_millis(1),
+        );
+    }
+    assert_eq!(app.toolkit.history.len(), 2);
+    assert_eq!(app.toolkit.history[0].input_summary, "3");
+    app.config.tools_history_max = Some(0);
+    for index in 0..3 {
+        app.toolkit_record_execution_history(
+            ToolId::JsonFormatter,
+            &index.to_string(),
+            "out",
+            std::time::Duration::from_millis(1),
+        );
+    }
+    assert_eq!(app.toolkit.history.len(), 5, "0 表示不限制");
+    app.config.tools_history_max = Some(1);
+    app.trim_toolkit_history();
+    assert_eq!(app.toolkit.history.len(), 1);
+    assert_eq!(app.toolkit.history[0].input_summary, "2");
+}
+
+#[test]
+fn history_is_trimmed_to_configured_limit_on_load() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    let mut app = toolkit_app();
+    app.config.tools_history_max = Some(0);
+    app.toolkit.prefs_path = Some(prefs.clone());
+    for index in 0..6 {
+        app.toolkit_record_execution_history(
+            ToolId::JsonFormatter,
+            &index.to_string(),
+            "out",
+            std::time::Duration::from_millis(1),
+        );
+    }
+    app.toolkit_flush_prefs();
+
+    let mut reloaded = toolkit_app();
+    reloaded.config.tools_history_max = Some(3);
+    reloaded.toolkit.prefs_path = Some(prefs);
+    reloaded.toolkit_load_prefs();
+    assert_eq!(reloaded.toolkit.history.len(), 3);
+    assert_eq!(reloaded.toolkit.history[0].input_summary, "5");
+}
+
+#[test]
 fn palette_searches_and_opens_toolkit_tools() {
     let mut app = toolkit_app();
     app.open_palette();

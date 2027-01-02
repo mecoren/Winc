@@ -84,6 +84,12 @@ pub struct Config {
     /// 前台窗格最多同时打开的标签数；超出时关闭最久没有使用的、没有未保存修改且未固定的标签。
     /// 0 或未设置为不限制。可用范围见 [`Config::MAX_TABS_RANGE`]。
     pub max_tabs: Option<usize>,
+    /// 文本编辑器命名风格循环启用的风格标识（`editor.namingConvention.enabled`）；
+    /// 为空时使用 qraft 默认的四种风格。
+    pub naming_convention_enabled: Vec<String>,
+    /// 文本编辑器命名风格循环顺序（`editor.namingConvention.order`）；
+    /// 为空时使用 qraft 默认顺序。
+    pub naming_convention_order: Vec<String>,
     /// 界面字体（文件树、标签、状态栏）。
     pub ui_font: Option<String>,
     /// 界面字号（点）。
@@ -648,6 +654,10 @@ pub struct Config {
     pub tools_recents: Vec<String>,
     /// 是否启用工具箱的剪贴板智能检测；默认为否，与 qraft 一致。
     pub tools_smart_detection: Option<bool>,
+    /// 开发者工具箱执行历史保留的最大条数，默认 100；0 表示不限制。
+    pub tools_history_max: Option<usize>,
+    /// 清空开发者工具箱历史前是否确认，默认为是。
+    pub tools_confirm_clear: Option<bool>,
     /// 是否启用调试。没有写明时，有插件或设置提供调试适配器即启用。调试在终端中运行程序，须同时启用
     /// 终端模块。
     pub debug_enabled: Option<bool>,
@@ -1224,6 +1234,10 @@ impl Config {
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，足够多又不会让标签栏无法使用。
     pub const MAX_TABS_RANGE: std::ops::RangeInclusive<f32> = 0.0..=99.0;
+    /// 开发者工具箱历史保留条数的合法范围（条）；0 为不限制。
+    pub const TOOLS_HISTORY_MAX_RANGE: std::ops::RangeInclusive<f32> = 0.0..=10_000.0;
+    /// 开发者工具箱默认保留的历史条数，与 qraft 的 `general.max_history` 默认值一致。
+    pub const TOOLS_HISTORY_MAX_DEFAULT: usize = 100;
     /// Vim 模式下光标与窗口上下边缘之间保留行数的可用范围（行）。
     ///
     /// 超出范围的值在读入时忽略并报告；上限取自调参，超过窗口高度一半的值效果相同。

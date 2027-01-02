@@ -102,6 +102,38 @@ pub(super) const EDITOR: &[Field] = &[
         write: |config| config.max_tabs.map(|count| Json::Number(count as f64)),
     },
     Field {
+        // 与 qraft 的 `editor.namingConvention` 同形：`{ enabled: [...], order: [...] }`。
+        key: "namingConvention",
+        hint: Hint::Object,
+        read: |config, value, name, problems| {
+            let Some(object) = value.as_object() else {
+                problems.push(t!("config-not-object", name = name));
+                return;
+            };
+            if let Some(enabled) = object.get("enabled")
+                && let Some(items) =
+                    read_string_array(enabled, &format!("{name}.enabled"), problems)
+            {
+                config.naming_convention_enabled = items;
+            }
+            if let Some(order) = object.get("order")
+                && let Some(items) = read_string_array(order, &format!("{name}.order"), problems)
+            {
+                config.naming_convention_order = items;
+            }
+        },
+        write: |config| {
+            let enabled = &config.naming_convention_enabled;
+            let order = &config.naming_convention_order;
+            (!enabled.is_empty() || !order.is_empty()).then(|| {
+                Json::object([
+                    ("enabled".to_owned(), string_array_json(enabled)),
+                    ("order".to_owned(), string_array_json(order)),
+                ])
+            })
+        },
+    },
+    Field {
         key: "autoSave",
         hint: Hint::String,
         // 早先的版本是开关：`true` 即切换焦点时保存。

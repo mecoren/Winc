@@ -450,7 +450,11 @@ impl App {
             TransformToUppercase => editing(self, Command::ChangeCase(Case::Upper)),
             TransformToLowercase => editing(self, Command::ChangeCase(Case::Lower)),
             TransformToggleCase => editing(self, Command::ChangeCase(Case::Toggle)),
-            TransformCycleNamingCase => editing(self, Command::ChangeCase(Case::NamingCycle)),
+            TransformCycleNamingCase => {
+                let enabled = self.naming_enabled();
+                let order = self.naming_order();
+                editing(self, Command::ChangeNamingCase { enabled, order });
+            }
             TransformToTitlecase => editing(self, Command::ChangeCase(Case::Title)),
             SortLinesAscending => editing(self, Command::SortLines { descending: false }),
             SortLinesDescending => editing(self, Command::SortLines { descending: true }),

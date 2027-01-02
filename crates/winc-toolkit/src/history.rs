@@ -45,10 +45,17 @@ pub fn preview(text: &str) -> String {
     text.chars().take(PREVIEW_CHARS).collect()
 }
 
-/// 记录一次成功执行：新条目置顶，超出上限时丢弃最旧的条目。
-pub fn record(entries: &mut Vec<HistoryEntry>, entry: HistoryEntry) {
+/// 记录一次成功执行：新条目置顶，超出 `limit` 时丢弃最旧的条目；`limit` 为 0 表示不限制。
+pub fn record_with_limit(entries: &mut Vec<HistoryEntry>, entry: HistoryEntry, limit: usize) {
     entries.insert(0, entry);
-    entries.truncate(MAX_HISTORY_ENTRIES);
+    if limit > 0 {
+        entries.truncate(limit);
+    }
+}
+
+/// 记录一次成功执行：新条目置顶，超出默认上限时丢弃最旧的条目。
+pub fn record(entries: &mut Vec<HistoryEntry>, entry: HistoryEntry) {
+    record_with_limit(entries, entry, MAX_HISTORY_ENTRIES);
 }
 
 /// 把历史数组序列化为 JSON 值。
@@ -57,12 +64,13 @@ pub fn to_value(entries: &[HistoryEntry]) -> Value {
     serde_json::to_value(entries).unwrap_or_else(|_| Value::Array(Vec::new()))
 }
 
-/// 从持久化值还原历史数组；非法条目丢弃，保留顺序。
+/// 从持久化值还原历史数组；非法条目丢弃，保留顺序，最多保留 `limit` 条（0 表示不限制）。
 #[must_use]
-pub fn normalize(raw: Option<&Value>) -> Vec<HistoryEntry> {
+pub fn normalize_with_limit(raw: Option<&Value>, limit: usize) -> Vec<HistoryEntry> {
     let Some(items) = raw.and_then(Value::as_array) else {
         return Vec::new();
     };
+    let cap = if limit == 0 { usize::MAX } else { limit };
     items
         .iter()
         .filter_map(|item| {
@@ -99,8 +107,14 @@ pub fn normalize(raw: Option<&Value>) -> Vec<HistoryEntry> {
                 duration_ms,
             })
         })
-        .take(MAX_HISTORY_ENTRIES)
+        .take(cap)
         .collect()
+}
+
+/// 从持久化值还原历史数组；非法条目丢弃，保留顺序。
+#[must_use]
+pub fn normalize(raw: Option<&Value>) -> Vec<HistoryEntry> {
+    normalize_with_limit(raw, MAX_HISTORY_ENTRIES)
 }
 
 /// 清空历史（由调用方决定是否保留固定条目；当前结构与 qraft 相同时全部清空）。
@@ -150,6 +164,33 @@ mod tests {
             (MAX_HISTORY_ENTRIES + 4).to_string()
         );
         assert_eq!(entries[MAX_HISTORY_ENTRIES - 1].input_summary, "5");
+    }
+
+    #[test]
+    fn configurable_limit_caps_recording_and_normalization() {
+        let mut entries = Vec::new();
+        for index in 0..5 {
+            record_with_limit(
+                &mut entries,
+                HistoryEntry::new("json_formatter", &index.to_string(), "out", index, 1),
+                2,
+            );
+        }
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].input_summary, "4");
+        assert_eq!(entries[1].input_summary, "3");
+        // 0 表示不限制。
+        for index in 5..8 {
+            record_with_limit(
+                &mut entries,
+                HistoryEntry::new("json_formatter", &index.to_string(), "out", index, 1),
+                0,
+            );
+        }
+        assert_eq!(entries.len(), 5);
+        let raw = to_value(&entries);
+        assert_eq!(normalize_with_limit(Some(&raw), 3).len(), 3);
+        assert_eq!(normalize_with_limit(Some(&raw), 0).len(), 5);
     }
 
     #[test]

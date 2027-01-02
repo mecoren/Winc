@@ -181,6 +181,10 @@ impl Setting {
             S::GitModule => "git.enabled",
             S::ToolsModule => "tools.enabled",
             S::ToolsSmartDetection => "tools.smartDetection",
+            S::ToolsHistoryMax => "tools.historyMax",
+            S::ToolsConfirmClear => "tools.confirmClear",
+            S::ToolsJsonIndentSize | S::ToolsJsonUseTabs => return None,
+            S::NamingEnabled(_) | S::NamingOrder(_) => "editor.namingConvention",
             S::GitConfirmPush => "git.confirmPush",
             S::GitRememberCredentials => "git.rememberCredentials",
             S::GitTrustAllRepositories => "git.trustAllRepositories",
@@ -490,6 +494,13 @@ impl Setting {
             Setting::GitModule => "Git",
             Setting::ToolsModule => t!("settings-tools-module"),
             Setting::ToolsSmartDetection => t!("settings-tools-smart-detection"),
+            Setting::ToolsHistoryMax => t!("settings-tools-history-max"),
+            Setting::ToolsConfirmClear => t!("settings-tools-confirm-clear"),
+            Setting::ToolsJsonIndentSize => t!("settings-tools-json-indent-size"),
+            Setting::ToolsJsonUseTabs => t!("settings-tools-json-use-tabs"),
+            Setting::NamingEnabled(style) | Setting::NamingOrder(style) => {
+                naming_style_label(style)
+            }
             Setting::GitConfirmPush => t!("settings-git-confirm-push"),
             Setting::GitRememberCredentials => t!("settings-git-remember-credentials"),
             Setting::GitTrustAllRepositories => t!("settings-git-trust-all"),
@@ -602,5 +613,18 @@ impl Setting {
             Setting::Keymap => t!("settings-keys-keymap"),
             Setting::KeyMatches => t!("settings-key-matches"),
         }
+    }
+}
+
+/// 返回命名风格在设置页显示的名称。
+fn naming_style_label(style: NamingStyle) -> &'static str {
+    match style {
+        NamingStyle::Kebab => t!("settings-naming-kebab-case"),
+        NamingStyle::SnakeUpper => t!("settings-naming-snake-upper"),
+        NamingStyle::CamelSpaced => t!("settings-naming-camel-spaced"),
+        NamingStyle::Pascal => t!("settings-naming-pascal"),
+        NamingStyle::Camel => t!("settings-naming-camel"),
+        NamingStyle::SnakeLower => t!("settings-naming-snake-lower"),
+        NamingStyle::Space => t!("settings-naming-space"),
     }
 }

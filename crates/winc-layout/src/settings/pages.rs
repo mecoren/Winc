@@ -276,6 +276,8 @@ impl Setting {
             | S::VimFindBar
             | S::VimRelativeNumber
             | S::VimYankHighlight
+            | S::NamingEnabled(_)
+            | S::NamingOrder(_)
             | S::VimKey(_) => SettingsPage::Editor,
             S::DefaultLanguage
             | S::FilesEncoding
@@ -464,6 +466,10 @@ impl Setting {
             S::GitModule
             | S::ToolsModule
             | S::ToolsSmartDetection
+            | S::ToolsHistoryMax
+            | S::ToolsConfirmClear
+            | S::ToolsJsonIndentSize
+            | S::ToolsJsonUseTabs
             | S::TerminalModule
             | S::RemoteModule
             | S::PluginsModule => SettingsPage::Modules,

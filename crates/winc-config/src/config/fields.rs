@@ -629,6 +629,35 @@ const TOOLS: &[Field] = &[
     string_array_field!("favorites", tools_favorites),
     string_array_field!("recents", tools_recents),
     bool_field!("smartDetection", tools_smart_detection),
+    Field {
+        key: "historyMax",
+        hint: Hint::Number,
+        read: |config, value, name, problems| {
+            let label = t!("config-label-tool-history-max");
+            config.tools_history_max = read_number(
+                value,
+                name,
+                Config::TOOLS_HISTORY_MAX_RANGE,
+                label,
+                problems,
+            )
+            .filter(|v| {
+                let whole = v.fract() == 0.0;
+                if !whole {
+                    let value = v.to_string();
+                    problems.with_value(t!("config-not-integer", name = name, value = value));
+                }
+                whole
+            })
+            .map(|v| v as usize)
+        },
+        write: |config| {
+            config
+                .tools_history_max
+                .map(|count| Json::Number(count as f64))
+        },
+    },
+    bool_field!("confirmClear", tools_confirm_clear),
 ];
 /// `git` 一节。
 const GIT: &[Field] = &[

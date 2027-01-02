@@ -336,3 +336,4 @@ config-lsp-command-item = Each entry in { $name } must be a command string or ob
 config-lsp-edit-conflict = “{ $field }” changed on disk, so this edit was discarded. Check config.json before editing it again.
 config-project-user-only = Set { $key } in your user config.json. Projects cannot set server commands, arguments or environment variables
 config-move-options = Move server options
+config-label-tool-history-max = tool history limit

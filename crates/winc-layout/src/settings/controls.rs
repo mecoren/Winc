@@ -157,6 +157,9 @@ impl Setting {
             | Setting::VimTimeoutLen
             | Setting::VimYankHighlight
             | Setting::MaxTabs
+            | Setting::ToolsHistoryMax
+            | Setting::ToolsJsonIndentSize
+            | Setting::NamingOrder(_)
             | Setting::GitScanDepth
             | Setting::GitInlineBlameHoverDelay
             | Setting::LspInitializeTimeout
@@ -259,6 +262,9 @@ impl Setting {
             | Setting::GitModule
             | Setting::ToolsModule
             | Setting::ToolsSmartDetection
+            | Setting::ToolsConfirmClear
+            | Setting::ToolsJsonUseTabs
+            | Setting::NamingEnabled(_)
             | Setting::ProxyGit
             | Setting::ProxyAi
             | Setting::Telemetry

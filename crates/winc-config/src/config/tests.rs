@@ -928,6 +928,40 @@ fn tools_enabled_reads_and_writes_back() {
     assert!(!problems.is_empty());
 }
 
+/// `tools.historyMax` / `tools.confirmClear`：历史上限与清空确认读写，越界值报告问题。
+#[test]
+fn tools_history_settings_read_and_write_back() {
+    let (config, problems) = Config::parse(r#"{"tools":{"historyMax":250,"confirmClear":false}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.tools_history_max, Some(250));
+    assert_eq!(config.tools_confirm_clear, Some(false));
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+    let (config, problems) = Config::parse(r#"{"tools":{"historyMax":20000}}"#);
+    assert_eq!(config.tools_history_max, None);
+    assert!(!problems.is_empty());
+    let (config, problems) = Config::parse(r#"{"tools":{"historyMax":1.5}}"#);
+    assert_eq!(config.tools_history_max, None);
+    assert!(!problems.is_empty());
+}
+
+/// `editor.namingConvention`：启用风格与循环顺序按对象读写，坏形状报告问题。
+#[test]
+fn editor_naming_convention_reads_and_writes_back() {
+    let (config, problems) = Config::parse(
+        r#"{"editor":{"namingConvention":{"enabled":["snake_case","camelCase"],"order":["camelCase","snake_case"]}}}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        config.naming_convention_enabled,
+        ["snake_case", "camelCase"]
+    );
+    assert_eq!(config.naming_convention_order, ["camelCase", "snake_case"]);
+    assert_eq!(Config::parse(&config.to_json()).0, config);
+    let (config, problems) = Config::parse(r#"{"editor":{"namingConvention":"no"}}"#);
+    assert!(config.naming_convention_enabled.is_empty());
+    assert!(!problems.is_empty());
+}
+
 /// `tools.favorites`：工具收藏按顺序读入、写回。
 #[test]
 fn tools_favorites_reads_and_writes_back() {

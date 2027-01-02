@@ -431,3 +431,39 @@ impl ProxyMode {
     /// 配置中没有这两项时的方式，即菜单的第一项。
     pub(crate) const DEFAULT: ProxyMode = ProxyMode::LISTED[0];
 }
+
+impl App {
+    /// JSON 格式化器默认缩进在设置页改动后：刷新当前工具输出并安排偏好写回。
+    pub(in crate::app) fn settings_json_indent_changed(&mut self) {
+        if self.toolkit_page() == Some(winc_toolkit::ToolId::JsonFormatter)
+            && self
+                .toolkit_docs_text(winc_toolkit::ToolId::JsonFormatter)
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            self.toolkit_format(false);
+        }
+        self.toolkit_schedule_prefs_save();
+        self.request_redraw();
+    }
+
+    /// 在命名风格循环中启用或停用 `style`，按 qraft 口径写入启用列表。
+    pub(in crate::app) fn settings_set_naming_enabled(
+        &mut self,
+        style: winc_layout::NamingStyle,
+        on: bool,
+    ) {
+        let mut enabled: Vec<String> = self
+            .naming_enabled()
+            .iter()
+            .map(|item| item.id().to_owned())
+            .collect();
+        if on {
+            if !enabled.iter().any(|id| id == style.id()) {
+                enabled.push(style.id().to_owned());
+            }
+        } else {
+            enabled.retain(|id| id != style.id());
+        }
+        self.config.naming_convention_enabled = enabled;
+    }
+}

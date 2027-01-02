@@ -15,11 +15,11 @@ use winc_toolkit::json_ops::IndentChoice;
 /// 偏好写回的防抖窗口（毫秒），与自动格式的 400ms 错开。
 const PREFS_SAVE_DELAY: Duration = Duration::from_millis(500);
 
-/// 把界面缩进档位转为持久化用的 `IndentChoice`。
-pub(super) fn indent_to_choice(indent: json::Indent) -> IndentChoice {
+/// 把界面缩进档位转为持久化用的 `IndentChoice`；`size` 为切回空格时使用的空格数。
+pub(super) fn indent_to_choice(indent: json::Indent, size: u32) -> IndentChoice {
     if indent.is_tab() {
         IndentChoice {
-            size: 2,
+            size: if (1..=8).contains(&size) { size } else { 2 },
             use_tabs: true,
         }
     } else {
@@ -81,7 +81,14 @@ pub(crate) fn load_prefs(app: &mut App) {
     app.compare_apply_options(options);
     let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
     app.toolkit.indent = indent_from_choice(choice);
-    app.toolkit.history = winc_toolkit::history::normalize(root.get("tool_history_v1"));
+    app.toolkit.indent_size = if (1..=8).contains(&choice.size) {
+        choice.size
+    } else {
+        2
+    };
+    let limit = app.tools_history_limit();
+    app.toolkit.history =
+        winc_toolkit::history::normalize_with_limit(root.get("tool_history_v1"), limit);
     // 旧版按 3 个分组保存折叠状态，迁移到按 8 个分类槽位保存的 v2。
     let mut collapsed = if root.contains_key("sidebar_collapsed_v2") {
         winc_toolkit::prefs::normalize_collapsed(root.get("sidebar_collapsed_v2"), TOOL_GROUP_COUNT)
@@ -148,7 +155,7 @@ fn managed_values(app: &App) -> Map<String, Value> {
         "tool_history_v1".into(),
         winc_toolkit::history::to_value(&app.toolkit.history),
     );
-    let choice = indent_to_choice(app.toolkit.indent);
+    let choice = indent_to_choice(app.toolkit.indent, app.json_indent_size());
     values.insert(
         "json_formatter".into(),
         json!({ "values": { "indent": choice } }),

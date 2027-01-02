@@ -66,6 +66,46 @@ fn naming_cycle_rotates_enabled_conventions_and_falls_back_from_unknown() {
 }
 
 #[test]
+fn naming_cycle_respects_enabled_styles_and_order() {
+    use super::NamingConvention::{Camel, Kebab, Pascal, SnakeLower, SnakeUpper};
+    let enabled = [SnakeLower, SnakeUpper];
+    let order = [SnakeUpper, SnakeLower, Camel, Pascal, Kebab];
+    assert_eq!(
+        cycle_naming_case_with("hello_world", &enabled, &order),
+        "HELLO_WORLD"
+    );
+    assert_eq!(
+        cycle_naming_case_with("HELLO_WORLD", &enabled, &order),
+        "hello_world"
+    );
+    // 当前风格未启用时从启用的第一个开始。
+    assert_eq!(
+        cycle_naming_case_with("helloWorld", &enabled, &order),
+        "HELLO_WORLD"
+    );
+    // 只启用一种风格时总转到该风格。
+    assert_eq!(
+        cycle_naming_case_with("helloWorld", &[Kebab], &order),
+        "hello-world"
+    );
+    // 没有启用风格时退回大小写切换；没有可拆分单词时原样返回。
+    assert_eq!(
+        cycle_naming_case_with("helloWorld", &[], &order),
+        "HELLOWORLD"
+    );
+    assert_eq!(cycle_naming_case_with("", &enabled, &order), "");
+    assert_eq!(cycle_naming_case_with("!!!", &enabled, &order), "!!!");
+    // 选区与光标词的转换走同一套配置。
+    let (out, _) = run(
+        "let HELLO_WORLD = 1;",
+        Selection::point(8),
+        |text, selection| change_naming_case(text, selection, &enabled, &order),
+    )
+    .expect("configured naming cycle");
+    assert_eq!(out, "let hello_world = 1;");
+}
+
+#[test]
 fn sorting_sorts_the_selected_lines_or_the_whole_file() {
     let sort = |t: &Rope, s| sort_lines(t, s, false);
     // 选区在一行之内：排整个文件，末尾的空行不动；比较时忽略大小写，相同时小写在前。

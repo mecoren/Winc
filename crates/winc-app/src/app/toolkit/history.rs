@@ -7,7 +7,7 @@ use winc_toolkit::history::{self, HistoryEntry};
 
 impl App {
     /// 记录一次成功执行；预览截断与条数上限由纯逻辑模块负责。
-    pub(super) fn toolkit_record_execution_history(
+    pub(crate) fn toolkit_record_execution_history(
         &mut self,
         tool: ToolId,
         input: &str,
@@ -20,10 +20,21 @@ impl App {
                 u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
             });
         let duration_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
-        history::record(
+        let limit = self.tools_history_limit();
+        history::record_with_limit(
             &mut self.toolkit.history,
             HistoryEntry::new(tool.id(), input, output, timestamp, duration_ms),
+            limit,
         );
+    }
+
+    /// 按当前配置的最大条数裁剪历史并安排写回；0 表示不限制。
+    pub(crate) fn trim_toolkit_history(&mut self) {
+        let limit = self.tools_history_limit();
+        if limit > 0 {
+            self.toolkit.history.truncate(limit);
+        }
+        prefs::schedule_save(self);
     }
 
     /// 清空统一执行历史。

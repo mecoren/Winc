@@ -41,14 +41,25 @@ impl SettingsPage {
                     tools(&listed.debug_adapters, S::DebugAdapter, S::AddDebugAdapter),
                 ),
             ],
-            SettingsPage::Modules => vec![plain(vec![
-                S::GitModule,
-                S::TerminalModule,
-                S::RemoteModule,
-                S::PluginsModule,
-                S::ToolsModule,
-                S::ToolsSmartDetection,
-            ])],
+            SettingsPage::Modules => vec![
+                plain(vec![
+                    S::GitModule,
+                    S::TerminalModule,
+                    S::RemoteModule,
+                    S::PluginsModule,
+                    S::ToolsModule,
+                    S::ToolsSmartDetection,
+                ]),
+                group(
+                    t!("settings-group-tools"),
+                    vec![
+                        S::ToolsHistoryMax,
+                        S::ToolsConfirmClear,
+                        S::ToolsJsonIndentSize,
+                        S::ToolsJsonUseTabs,
+                    ],
+                ),
+            ],
             SettingsPage::Format => formatting(listed),
             SettingsPage::LanguageServices => language_services(listed),
             SettingsPage::Keys => Vec::new(),
@@ -241,6 +252,14 @@ pub(super) fn editor(vim_keys: &[char]) -> Vec<Section> {
             vim_keys.iter().copied().map(S::VimKey).collect(),
         ));
     }
+    groups.push(group(
+        t!("settings-group-naming"),
+        NamingStyle::ALL.into_iter().map(S::NamingEnabled).collect(),
+    ));
+    groups.push(group(
+        t!("settings-group-naming-order"),
+        NamingStyle::ALL.into_iter().map(S::NamingOrder).collect(),
+    ));
     groups
 }
 

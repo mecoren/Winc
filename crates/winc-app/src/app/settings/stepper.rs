@@ -268,6 +268,23 @@ impl App {
                 Config::MAX_TABS_RANGE,
                 Integer(1.0),
             ),
+            Setting::ToolsHistoryMax => (
+                self.tools_history_limit() as f32,
+                Config::TOOLS_HISTORY_MAX_RANGE,
+                Integer(1.0),
+            ),
+            Setting::ToolsJsonIndentSize => {
+                (self.json_indent_size() as f32, 1.0..=8.0, Integer(1.0))
+            }
+            Setting::NamingOrder(style) => {
+                let order = self.naming_order();
+                let position = order
+                    .iter()
+                    .position(|item| item.id() == style.id())
+                    .map_or(1, |index| index + 1);
+                let count = winc_layout::NamingStyle::ALL.len() as f32;
+                (position as f32, 1.0..=count, Integer(1.0))
+            }
             Setting::GitScanDepth => (
                 self.repository_scan_depth() as f32,
                 Config::REPOSITORY_SCAN_DEPTH_RANGE,
@@ -309,6 +326,8 @@ impl App {
         let value = number.value;
         let text = if setting == Setting::MaxTabs && value == 0.0 {
             t!("settings-max-tabs-unlimited").to_owned()
+        } else if setting == Setting::ToolsHistoryMax && value == 0.0 {
+            t!("settings-tools-history-max-unlimited").to_owned()
         } else {
             number.text(value)
         };
@@ -467,6 +486,35 @@ impl App {
                 self.ensure_caret_visible();
             }
             Setting::MaxTabs => self.config.max_tabs = Some(next as usize),
+            Setting::ToolsHistoryMax => {
+                self.config.tools_history_max = Some(next as usize);
+                self.trim_toolkit_history();
+            }
+            Setting::ToolsJsonIndentSize => {
+                self.toolkit.indent_size = (next.round() as u32).clamp(1, 8);
+                if !self.toolkit.indent.is_tab() {
+                    self.toolkit.indent =
+                        winc_toolkit::json::Indent::from_choice(false, self.json_indent_size());
+                }
+                self.settings_json_indent_changed();
+            }
+            Setting::NamingOrder(style) => {
+                let mut order: Vec<String> = self
+                    .naming_order()
+                    .iter()
+                    .map(|item| item.id().to_owned())
+                    .collect();
+                let target = (next.round() as usize)
+                    .clamp(1, order.len())
+                    .saturating_sub(1);
+                if let Some(current) = order.iter().position(|id| id == style.id())
+                    && current != target
+                {
+                    let id = order.remove(current);
+                    order.insert(target.min(order.len()), id);
+                    self.config.naming_convention_order = order;
+                }
+            }
             // 加深后查找新增的层；减少层数不移除已列出的仓库。
             Setting::GitScanDepth => {
                 self.config.repository_scan_depth = Some(next as usize);

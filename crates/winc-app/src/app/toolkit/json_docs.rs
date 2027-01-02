@@ -113,9 +113,13 @@ impl App {
     /// 切换缩进：更新全局档位与当前文档的独立覆盖，并立即重新格式化当前输入。
     pub(super) fn json_set_indent(&mut self, indent: json::Indent) {
         self.toolkit.indent = indent;
+        if !indent.is_tab() {
+            self.toolkit.indent_size = u32::try_from(indent.spaces()).unwrap_or(2);
+        }
+        let size = self.json_indent_size();
         if let Some(index) = self.json_active_index() {
             self.toolkit.json_docs[index].indent_override =
-                Some(super::prefs::indent_to_choice(indent));
+                Some(super::prefs::indent_to_choice(indent, size));
         }
         if self.toolkit_page() == Some(ToolId::JsonFormatter)
             && self

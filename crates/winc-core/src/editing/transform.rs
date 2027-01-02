@@ -45,18 +45,76 @@ impl Case {
     }
 }
 
+/// 一种命名风格，标识与 qraft 的 `NamingConventionId` 一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NamingConvention {
+pub enum NamingConvention {
+    /// `kebab-case`。
     Kebab,
+    /// `SNAKE_CASE`。
     SnakeUpper,
+    /// `Camel Case`。
     CamelSpaced,
+    /// `CamelCase`。
     Pascal,
+    /// `camelCase`。
     Camel,
+    /// `snake_case`。
     SnakeLower,
+    /// `space case`。
     Space,
 }
 
 impl NamingConvention {
+    /// 全部风格，按检测顺序（更具体的风格在前）排列。
+    pub const ALL: [Self; 7] = [
+        Self::Kebab,
+        Self::SnakeUpper,
+        Self::CamelSpaced,
+        Self::Pascal,
+        Self::Camel,
+        Self::SnakeLower,
+        Self::Space,
+    ];
+
+    /// 默认启用的风格，与 qraft `DEFAULT_EDITOR_CONFIG.namingConvention.enabled` 一致。
+    pub const DEFAULT_ENABLED: [Self; 4] = [
+        Self::SnakeLower,
+        Self::Camel,
+        Self::SnakeUpper,
+        Self::Pascal,
+    ];
+
+    /// 默认循环顺序，与 qraft `DEFAULT_EDITOR_CONFIG.namingConvention.order` 一致。
+    pub const DEFAULT_ORDER: [Self; 7] = [
+        Self::SnakeLower,
+        Self::Camel,
+        Self::SnakeUpper,
+        Self::Pascal,
+        Self::Kebab,
+        Self::Space,
+        Self::CamelSpaced,
+    ];
+
+    /// 返回配置中使用的标识。
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Kebab => "kebab-case",
+            Self::SnakeUpper => "SNAKE_CASE",
+            Self::CamelSpaced => "Camel Case",
+            Self::Pascal => "CamelCase",
+            Self::Camel => "camelCase",
+            Self::SnakeLower => "snake_case",
+            Self::Space => "space case",
+        }
+    }
+
+    /// 按配置中的标识查找风格；未知标识返回 `None`。
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.id() == id)
+    }
+
     fn matches(self, text: &str) -> bool {
         let parts = |separator: char| -> Vec<&str> {
             text.split(separator)
@@ -202,36 +260,46 @@ fn split_words(text: &str) -> Vec<String> {
     words
 }
 
-/// 按 qraft 默认启用风格循环切换命名：`snake_case` → `camelCase` → `SNAKE_CASE` → `CamelCase`。
-/// 无法识别当前风格时从 `snake_case` 开始；没有可拆分单词时退回大小写切换。
+/// 在启用的风格中按给定顺序循环切换（移植 qraft `cycleNamingCase`）：
+/// 当前文本可识别为某个启用风格时切到它的下一个，否则从启用的第一个开始；
+/// 没有启用风格时退回大小写切换；没有可拆分单词时原样返回。
 #[must_use]
-pub fn cycle_naming_case(text: &str) -> String {
-    const ORDER: [NamingConvention; 4] = [
-        NamingConvention::SnakeLower,
-        NamingConvention::Camel,
-        NamingConvention::SnakeUpper,
-        NamingConvention::Pascal,
-    ];
-    const DETECT: [NamingConvention; 7] = [
-        NamingConvention::Kebab,
-        NamingConvention::SnakeUpper,
-        NamingConvention::CamelSpaced,
-        NamingConvention::Pascal,
-        NamingConvention::Camel,
-        NamingConvention::SnakeLower,
-        NamingConvention::Space,
-    ];
-    let words = split_words(text);
-    if words.is_empty() {
+pub fn cycle_naming_case_with(
+    text: &str,
+    enabled: &[NamingConvention],
+    order: &[NamingConvention],
+) -> String {
+    let mut ordered: Vec<NamingConvention> = Vec::with_capacity(order.len());
+    for style in order {
+        if enabled.contains(style) && !ordered.contains(style) {
+            ordered.push(*style);
+        }
+    }
+    if ordered.is_empty() {
         return Case::Toggle.apply(text);
     }
-    let current = DETECT
+    let words = split_words(text);
+    if words.is_empty() {
+        return text.to_owned();
+    }
+    let current = NamingConvention::ALL
         .into_iter()
-        .find(|convention| convention.matches(text));
-    let next = current
-        .and_then(|convention| ORDER.iter().position(|item| *item == convention))
-        .map_or(0, |index| (index + 1) % ORDER.len());
-    ORDER[next].convert(&words)
+        .find(|style| style.matches(text));
+    let start = current
+        .and_then(|style| ordered.iter().position(|item| *item == style))
+        .map_or(0, |index| (index + 1) % ordered.len());
+    ordered[start].convert(&words)
+}
+
+/// 按 qraft 默认启用风格循环切换命名：`snake_case` → `camelCase` → `SNAKE_CASE` → `CamelCase`。
+/// 无法识别当前风格时从 `snake_case` 开始。
+#[must_use]
+pub fn cycle_naming_case(text: &str) -> String {
+    cycle_naming_case_with(
+        text,
+        &NamingConvention::DEFAULT_ENABLED,
+        &NamingConvention::DEFAULT_ORDER,
+    )
 }
 
 /// 把 `s` 转为每个词首字母大写、其余小写的形式。
@@ -262,6 +330,27 @@ fn title_case(s: &str) -> String {
 ///
 /// 有选区时转换选区；没有选区时转换光标所在的词，光标位置不变，转换成更短的文本时夹取到词尾。
 pub fn change_case(text: &impl Lines, selection: Selection, case: Case) -> Option<Transaction> {
+    change_selection(text, selection, |old| case.apply(old))
+}
+
+/// 按配置的启用风格与顺序循环切换命名风格的事务；没有内容需要改变时返回 `None`。
+pub fn change_naming_case(
+    text: &impl Lines,
+    selection: Selection,
+    enabled: &[NamingConvention],
+    order: &[NamingConvention],
+) -> Option<Transaction> {
+    change_selection(text, selection, |old| {
+        cycle_naming_case_with(old, enabled, order)
+    })
+}
+
+/// 对选区（或光标所在词）应用 `convert`，返回编辑事务。
+fn change_selection(
+    text: &impl Lines,
+    selection: Selection,
+    convert: impl FnOnce(&str) -> String,
+) -> Option<Transaction> {
     let (from, to) = if selection.is_empty() {
         let (start, end) = movement::word_at(text, selection.head);
         let word = text.substring(start, end);
@@ -274,7 +363,7 @@ pub fn change_case(text: &impl Lines, selection: Selection, case: Case) -> Optio
     };
 
     let old = text.substring(from, to);
-    let new = case.apply(&old);
+    let new = convert(&old);
     if new == old {
         return None;
     }

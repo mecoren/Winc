@@ -50,6 +50,58 @@ pub struct Section {
     pub items: Vec<Setting>,
 }
 
+/// 文本编辑器命名风格循环中的一种风格，标识与 qraft 的 `NamingConventionId` 一致。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamingStyle {
+    /// `kebab-case`。
+    Kebab,
+    /// `SNAKE_CASE`。
+    SnakeUpper,
+    /// `Camel Case`。
+    CamelSpaced,
+    /// `CamelCase`。
+    Pascal,
+    /// `camelCase`。
+    Camel,
+    /// `snake_case`。
+    SnakeLower,
+    /// `space case`。
+    Space,
+}
+
+impl NamingStyle {
+    /// 全部风格，顺序与 qraft 的 `NAMING_CONVENTIONS` 一致。
+    pub const ALL: [Self; 7] = [
+        Self::Kebab,
+        Self::SnakeUpper,
+        Self::CamelSpaced,
+        Self::Pascal,
+        Self::Camel,
+        Self::SnakeLower,
+        Self::Space,
+    ];
+
+    /// 返回配置中的标识。
+    #[must_use]
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Kebab => "kebab-case",
+            Self::SnakeUpper => "SNAKE_CASE",
+            Self::CamelSpaced => "Camel Case",
+            Self::Pascal => "CamelCase",
+            Self::Camel => "camelCase",
+            Self::SnakeLower => "snake_case",
+            Self::Space => "space case",
+        }
+    }
+
+    /// 按配置中的标识查找风格；未知标识返回 `None`。
+    #[must_use]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.id() == id)
+    }
+}
+
 /// 一个设置项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Setting {
@@ -457,6 +509,18 @@ pub enum Setting {
     ToolsModule,
     /// 剪贴板智能检测（`tools.smartDetection`）。
     ToolsSmartDetection,
+    /// 开发者工具箱执行历史最多保留的条数（`tools.historyMax`），0 为不限制。
+    ToolsHistoryMax,
+    /// 清空开发者工具箱历史前是否确认（`tools.confirmClear`）。
+    ToolsConfirmClear,
+    /// JSON 格式化器默认缩进空格数（1–8）。
+    ToolsJsonIndentSize,
+    /// JSON 格式化器默认使用制表符缩进。
+    ToolsJsonUseTabs,
+    /// 命名风格循环中是否启用某个风格（`editor.namingConvention.enabled`）。
+    NamingEnabled(NamingStyle),
+    /// 命名风格在循环顺序中的位置（`editor.namingConvention.order`），1 起算。
+    NamingOrder(NamingStyle),
     /// Git 工作树目录（`git.worktreeRoot`）。
     GitWorktreeRoot,
     /// 发布、推送或同步分支前确认（`git.confirmPush`）。
