@@ -100,6 +100,13 @@ pub enum Pick {
         /// 默认文件名。
         name: Box<str>,
     },
+    /// 差异视图导出统一格式补丁：选择保存位置。
+    SavePatch {
+        /// 默认文件名。
+        name: Box<str>,
+        /// 待写入的补丁内容。
+        text: Box<str>,
+    },
 }
 
 /// 系统文件对话框的选择模式。
@@ -140,7 +147,8 @@ impl Pick {
             | Pick::SaveProject
             | Pick::ExportSettings
             | Pick::PluginInputSaveFile { .. }
-            | Pick::ToolkitSave { .. } => PickMode::SaveFile,
+            | Pick::ToolkitSave { .. }
+            | Pick::SavePatch { .. } => PickMode::SaveFile,
         }
     }
 
@@ -182,7 +190,7 @@ impl Pick {
             Pick::PluginInputSaveFile { .. } => t!("settings-plugin-input-save-file"),
             Pick::ToolkitOpen { .. } => t!("cmd-open-file"),
             Pick::ToolkitOpenFolder => t!("cmd-open-folder"),
-            Pick::ToolkitSave { .. } => t!("cmd-save-as"),
+            Pick::ToolkitSave { .. } | Pick::SavePatch { .. } => t!("cmd-save-as"),
         }
     }
 
@@ -255,7 +263,7 @@ impl App {
                 (String::new(), dir.clone())
             }
             Pick::PluginInputSaveFile { dir, name, .. } => (name.to_string(), dir.clone()),
-            Pick::ToolkitSave { name } => (name.to_string(), None),
+            Pick::ToolkitSave { name } | Pick::SavePatch { name, .. } => (name.to_string(), None),
             Pick::ToolkitOpen { .. }
             | Pick::ToolkitOpenFolder
             | Pick::Open
@@ -487,7 +495,8 @@ impl App {
             | Pick::PluginInputSaveFile { .. }
             | Pick::ToolkitOpen { .. }
             | Pick::ToolkitOpenFolder
-            | Pick::ToolkitSave { .. } => None,
+            | Pick::ToolkitSave { .. }
+            | Pick::SavePatch { .. } => None,
         };
 
         let Some(path) = path else {
@@ -527,6 +536,7 @@ impl App {
             },
             Pick::ToolkitOpen { .. } | Pick::ToolkitOpenFolder => self.toolkit_file_opened(&path),
             Pick::ToolkitSave { .. } => self.toolkit_file_saved(&path),
+            Pick::SavePatch { text, .. } => self.diff_patch_saved(&path, &text),
             Pick::SaveAs(id) => {
                 if self.editable_page(id) {
                     self.save_page(id, Some(path), continuation);

@@ -127,12 +127,15 @@ pub(super) fn draw_header(
     let combined = app.diff_combinable().then_some(DiffTarget::Combined);
     let combined_on = app.config.git_combined_diff == Some(true);
     let text_only = |targets: [DiffTarget; 2]| targets.into_iter().filter(|_| view.image.is_none());
+    let pair = view.file_pair.is_some();
     let targets = combined
         .into_iter()
         .chain(text_only([DiffTarget::Layout, DiffTarget::Collapse]))
         .chain(files)
         .chain(text_only([DiffTarget::Next, DiffTarget::Previous]))
-        .chain(open);
+        .chain(open)
+        .chain(pair.then_some(DiffTarget::SwapSides))
+        .chain(pair.then_some(DiffTarget::ExportPatch));
     for target in targets {
         let rect = Rect::new(right - BUTTON, y, BUTTON, BUTTON);
         right = rect.x - 2.0;
@@ -165,6 +168,8 @@ pub(super) fn draw_header(
             DiffTarget::Layout => icons::single_column(frame, c, p.text_muted, rect),
             DiffTarget::Combined if combined_on => icons::files(frame, c, 1.0, p.text, rect),
             DiffTarget::Combined => icons::files(frame, c, 1.0, p.text_muted, rect),
+            DiffTarget::SwapSides => icons::swap(frame, c, p.text_muted, rect),
+            DiffTarget::ExportPatch => icons::download(frame, c, p.text_muted, rect),
             _ => icons::fold_all(frame, c, view.shows_folds(), p.text_muted, rect),
         }
         hits.push((rect, target));

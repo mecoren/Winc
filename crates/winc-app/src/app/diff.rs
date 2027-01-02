@@ -21,6 +21,7 @@ pub(crate) use geometry::{
 mod image;
 mod navigate;
 mod open;
+mod patch;
 mod pointer;
 pub(in crate::app) use pointer::DragView;
 mod split;
@@ -225,6 +226,10 @@ pub enum DiffTarget {
     ImageZoom,
     /// 逐行追溯一栏中的一行：（侧，行号，从 0 起）。悬停提示提交，点击在日志中选中它。
     Blame(usize, usize),
+    /// 差异视图标题栏：交换文件比较的左右两侧。
+    SwapSides,
+    /// 差异视图标题栏：导出统一格式补丁（`.patch`）。
+    ExportPatch,
     /// 切换单栏显示和并排显示。
     Layout,
     /// 折叠或展开所有未改动的长段。
@@ -453,6 +458,8 @@ impl App {
             DiffTarget::FilesEdge | DiffTarget::Split => {}
             DiffTarget::BannerBack => self.git_show_log(),
             DiffTarget::Layout => self.settings_toggle(winc_layout::Setting::DiffInline),
+            DiffTarget::SwapSides => self.swap_diff_sides(),
+            DiffTarget::ExportPatch => self.export_diff_patch(),
             DiffTarget::Combined => self.toggle_combined_diff(),
             // 与设置中的「折叠未更改的内容」是同一项：所有差异一起折叠或展开。各段已逐段全部
             // 展开时开关显示「折叠」，只重新折叠本标签，设置本已是折叠。

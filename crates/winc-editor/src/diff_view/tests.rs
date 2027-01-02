@@ -2,6 +2,7 @@
 //! 逐词标记，以及重新比较后沿用的状态。
 
 use super::*;
+use crate::document::DocumentId;
 
 fn view(old: &str, new: &str) -> DiffView {
     let language = winc_syntax::detect("a.rs");
@@ -67,6 +68,58 @@ fn comparing_elsewhere_then_applying_matches_comparing_in_place() {
     });
     assert_eq!(b.read_selected(), None);
     assert_eq!(b.read_caret(), Some((RIGHT, range.0)));
+}
+
+#[test]
+fn swapping_file_pair_sides_keeps_texts_paths_and_versions_aligned() {
+    let language = winc_syntax::detect("a.rs");
+    let mut v = DiffView::new_with(
+        DiffSide::new("left.rs", "a\nb\n", None, language),
+        DiffSide::new("right.rs", "a\nc\n", None, language),
+        true,
+    );
+    v.file_pair = Some(FilePair {
+        paths: [PathBuf::from("left.rs"), PathBuf::from("right.rs")],
+        versions: [Some((DocumentId(1), 11)), Some((DocumentId(2), 22))],
+    });
+    v.editing = Some(RIGHT);
+    v.read_selection = Some(ReadSelection {
+        side: LEFT,
+        range: (0, 1),
+    });
+    v.swap_file_pair_sides();
+    assert_eq!(v.old.title, "right.rs");
+    assert_eq!(v.new.title, "left.rs");
+    assert_eq!(v.old.text.to_string(), "a\nc\n");
+    assert_eq!(v.new.text.to_string(), "a\nb\n");
+    let pair = v.file_pair.as_ref().expect("文件比较");
+    assert_eq!(
+        pair.paths,
+        [PathBuf::from("right.rs"), PathBuf::from("left.rs")]
+    );
+    assert_eq!(
+        pair.versions,
+        [Some((DocumentId(2), 22)), Some((DocumentId(1), 11)),]
+    );
+    assert_eq!(v.editing, Some(LEFT));
+    assert_eq!(v.read_selection.map(|read| read.side), Some(RIGHT));
+    assert_eq!(v.hunks.len(), 1);
+    assert_eq!(v.hunks[0].old, 1..2);
+    assert_eq!(v.hunks[0].new, 1..2);
+    assert_eq!(
+        v.editable_path(LEFT),
+        Some(std::path::Path::new("right.rs"))
+    );
+    assert_eq!(
+        v.editable_path(RIGHT),
+        Some(std::path::Path::new("left.rs"))
+    );
+
+    // 非文件比较不交换。
+    let mut plain = view("a\n", "b\n");
+    plain.swap_file_pair_sides();
+    assert_eq!(plain.old.title, "old");
+    assert_eq!(plain.new.title, "new");
 }
 
 mod measure {

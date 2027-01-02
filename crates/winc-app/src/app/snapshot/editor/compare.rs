@@ -12,6 +12,65 @@ fn active_view(app: &App) -> &DiffView {
 }
 
 #[test]
+fn file_comparison_exposes_swap_and_patch_export() {
+    use crate::app::DiffTarget;
+
+    let dir = sample_folder("compare-swap-patch");
+    let left = dir.join("left.txt");
+    let right = dir.join("right.txt");
+    std::fs::write(&left, "alpha\n").unwrap();
+    std::fs::write(&right, "beta\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.compare_files(&left, &right);
+    paint(&mut app);
+    for target in [DiffTarget::SwapSides, DiffTarget::ExportPatch] {
+        assert!(
+            app.hits.diff.iter().any(|(_, hit)| *hit == target),
+            "文件比较标题栏缺少 {target:?}"
+        );
+    }
+    let swap = app
+        .hits
+        .diff
+        .iter()
+        .find(|(_, hit)| *hit == DiffTarget::SwapSides)
+        .unwrap()
+        .0;
+    click(&mut app, (swap.x + 5.0, swap.y + 5.0));
+    paint(&mut app);
+    let view = active_view(&app);
+    assert_eq!(view.old.text.to_string(), "beta\n");
+    assert_eq!(view.new.text.to_string(), "alpha\n");
+    let pair = view.file_pair.as_ref().expect("文件比较");
+    assert_eq!(pair.paths, [right.clone(), left.clone()]);
+
+    let (name, patch) = app.diff_patch().expect("应生成补丁");
+    assert_eq!(name, "right.txt-left.txt.patch");
+    assert!(patch.contains("--- right.txt"), "{patch}");
+    assert!(patch.contains("+++ left.txt"), "{patch}");
+    assert!(patch.contains("-beta"), "{patch}");
+    assert!(patch.contains("+alpha"), "{patch}");
+    let out = dir.join("change.patch");
+    let export = app
+        .hits
+        .diff
+        .iter()
+        .find(|(_, hit)| *hit == DiffTarget::ExportPatch)
+        .unwrap()
+        .0;
+    click(&mut app, (export.x + 5.0, export.y + 5.0));
+    app.on_picked(
+        crate::app::Pick::SavePatch {
+            name: name.into_boxed_str(),
+            text: patch.clone().into_boxed_str(),
+        },
+        Some(out.clone()),
+    );
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), patch);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn file_comparison_copies_hunks_in_both_directions_as_undoable_edits() {
     use crate::app::DiffTarget;
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};

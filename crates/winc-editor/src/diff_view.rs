@@ -551,6 +551,34 @@ impl DiffView {
         self.take_compared(compared);
     }
 
+    /// 交换两个文件比较的左右两侧（标题、文本、路径与跟随的文档版本），并重新比较。
+    ///
+    /// 只对文件比较有效；历史版本、暂存区等非文件比较不交换。
+    pub fn swap_file_pair_sides(&mut self) {
+        if self.file_pair.is_none() {
+            return;
+        }
+        std::mem::swap(&mut self.old, &mut self.new);
+        if let Some(pair) = self.file_pair.as_mut() {
+            pair.paths.swap(0, 1);
+            pair.versions.swap(0, 1);
+        }
+        self.blamed.swap(0, 1);
+        self.editing = self.editing.map(|side| 1 - side);
+        self.read_selection = self.read_selection.map(|mut read| {
+            read.side = 1 - read.side;
+            read
+        });
+        self.expanded.clear();
+        self.open_folds.clear();
+        self.focus = None;
+        self.pinned = None;
+        self.code_folds.clear();
+        self.code_hidden = [Vec::new(), Vec::new()];
+        let compared = Compared::new_with(&self.old.text, &self.new.text, self.indent_heuristic);
+        self.take_compared(compared);
+    }
+
     /// 返回当前视图使用的缩进启发式开关。
     pub fn indent_heuristic(&self) -> bool {
         self.indent_heuristic
