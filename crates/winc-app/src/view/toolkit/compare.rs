@@ -446,6 +446,8 @@ pub(super) fn draw_compare_tab_menu(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制文本比较页内实时差异面板（覆盖编辑区上方，不阻断下方输入与工具栏开关）。
+///
+/// 每个差异块首行的右端绘制箭头按钮，把该块复制到对侧：`→` 取左侧写入右侧，`←` 取右侧写入左侧。
 pub(super) fn draw_compare_inline(app: &mut App, frame: &mut Frame<'_>) {
     let l = app.layout;
     if l.editor.w <= 0.0 || l.editor.h <= 0.0 {
@@ -454,13 +456,26 @@ pub(super) fn draw_compare_inline(app: &mut App, frame: &mut Frame<'_>) {
     let width = (l.editor.w - 16.0).max(0.0);
     let height = (l.editor.h * 0.42).clamp(80.0, 260.0).min(l.editor.h);
     let area = Rect::new(l.editor.x + 8.0, l.editor.y + 8.0, width, height);
-    let p = &*app.palette;
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
     frame.rect_clipped(area, RADIUS_ROW, p.popup_bg, l.window);
     let border = Stroke::rounded_rect(area, RADIUS_ROW);
     frame.stroke(&border, 1.0, p.popup_border, l.window);
     let header = t!("tools-compare-inline-title");
     let header_rect = Rect::new(area.x + 8.0, area.y + 4.0, area.w - 16.0, 20.0);
     ui_text_small(frame, app, header_rect.x, header_rect, header, p.text, area);
+    let hint = t!("tools-compare-inline-hint");
+    let header_w = frame.measure(Font::ui(app.fonts.ui_small), header);
+    let hint_w = frame.measure(Font::ui(app.fonts.ui_small), hint);
+    if header_rect.w >= header_w + hint_w + 16.0 {
+        let hint_rect = Rect::new(
+            header_rect.right() - hint_w,
+            header_rect.y,
+            hint_w,
+            header_rect.h,
+        );
+        ui_text_small(frame, app, hint_rect.x, hint_rect, hint, p.text_dim, area);
+    }
     let body = Rect::new(
         area.x + 8.0,
         area.y + 26.0,
@@ -470,15 +485,83 @@ pub(super) fn draw_compare_inline(app: &mut App, frame: &mut Frame<'_>) {
     if body.h > 0.0 {
         let line_h = 16.0;
         let max_lines = (body.h / line_h).floor().max(1.0) as usize;
-        for (index, line) in app
-            .toolkit
-            .compare_inline_text
-            .lines()
-            .take(max_lines)
-            .enumerate()
-        {
-            let baseline = Rect::new(body.x, body.y + index as f32 * line_h, body.w, line_h);
-            ui_text_small(frame, app, body.x, baseline, line, p.text_muted, body);
+        let lines = app.toolkit.compare_inline_lines.clone();
+        let blocks = app.toolkit.compare_blocks.clone();
+        if lines.is_empty() {
+            for (index, line) in app
+                .toolkit
+                .compare_inline_text
+                .lines()
+                .take(max_lines)
+                .enumerate()
+            {
+                let baseline = Rect::new(body.x, body.y + index as f32 * line_h, body.w, line_h);
+                ui_text_small(frame, app, body.x, baseline, line, p.text_muted, body);
+            }
+        } else {
+            let mut seen = vec![false; blocks.len()];
+            for (index, line) in lines.iter().take(max_lines).enumerate() {
+                let baseline = Rect::new(body.x, body.y + index as f32 * line_h, body.w, line_h);
+                let mut buttons: Vec<(Rect, ToolkitHit, icons::Direction)> = Vec::new();
+                let mut left_most = body.right();
+                if let Some(block_index) = line.block
+                    && let Some(block) = blocks.get(block_index)
+                    && let Some(is_seen) = seen.get_mut(block_index)
+                    && !*is_seen
+                {
+                    *is_seen = true;
+                    let mut x = body.right() - 20.0;
+                    if block.mod_start.is_some() {
+                        let rect = Rect::new(x, baseline.y + 1.0, 18.0, line_h - 2.0);
+                        buttons.push((
+                            rect,
+                            ToolkitHit::CompareBlockCopy(
+                                block_index,
+                                winc_toolkit::compare::BlockSide::Modified,
+                            ),
+                            icons::Direction::Left,
+                        ));
+                        left_most = left_most.min(rect.x);
+                        x -= 20.0;
+                    }
+                    if block.orig_start.is_some() {
+                        let rect = Rect::new(x, baseline.y + 1.0, 18.0, line_h - 2.0);
+                        buttons.push((
+                            rect,
+                            ToolkitHit::CompareBlockCopy(
+                                block_index,
+                                winc_toolkit::compare::BlockSide::Original,
+                            ),
+                            icons::Direction::Right,
+                        ));
+                        left_most = left_most.min(rect.x);
+                    }
+                }
+                let text_right = if left_most < body.right() {
+                    (left_most - 4.0).max(body.x)
+                } else {
+                    body.right()
+                };
+                let shown = ellipsize(
+                    frame,
+                    &line.text,
+                    app.fonts.ui_small,
+                    (text_right - body.x).max(1.0),
+                );
+                ui_text_small(frame, app, body.x, baseline, &shown, p.text_muted, body);
+                for (rect, hit, direction) in buttons {
+                    let hovered = app.pointer.hover == Hover::Toolkit(hit);
+                    if hovered {
+                        frame.rect_clipped(rect, RADIUS_ROW, p.hover, body);
+                    }
+                    let color = if hovered { p.text } else { p.text_muted };
+                    icons::chevron(frame, center(rect), 6.0, direction, color, body);
+                    let hit_rect = rect.intersect(body);
+                    if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                        app.hits.toolkit_overlay.push((hit_rect, hit));
+                    }
+                }
+            }
         }
     }
     app.hits

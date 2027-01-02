@@ -2159,6 +2159,72 @@ fn text_compare_inline_diff_panel_updates_with_edits() {
 }
 
 #[test]
+fn text_compare_inline_panel_copies_diff_blocks_to_the_other_side() {
+    use winc_toolkit::compare::BlockSide;
+
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::TextCompare);
+    app.compare_set_side(
+        true, "a
+old
+c
+", None,
+    );
+    app.compare_set_side(
+        false, "a
+new
+c
+", None,
+    );
+    paint(&mut app);
+    press(&mut app, ToolkitHit::CompareInline);
+    paint(&mut app);
+    assert!(has_hit(
+        &app,
+        ToolkitHit::CompareBlockCopy(0, BlockSide::Original)
+    ));
+    assert!(has_hit(
+        &app,
+        ToolkitHit::CompareBlockCopy(0, BlockSide::Modified)
+    ));
+
+    // 取左侧块写入右侧。
+    press(
+        &mut app,
+        ToolkitHit::CompareBlockCopy(0, BlockSide::Original),
+    );
+    paint(&mut app);
+    assert_eq!(
+        app.compare_active_doc().expect("激活比较文档").modified,
+        "a
+old
+c
+"
+    );
+
+    // 再把右侧改回后取右侧块写入左侧。
+    app.compare_set_side(
+        false, "a
+new
+c
+", None,
+    );
+    paint(&mut app);
+    press(
+        &mut app,
+        ToolkitHit::CompareBlockCopy(0, BlockSide::Modified),
+    );
+    paint(&mut app);
+    assert_eq!(
+        app.compare_active_doc().expect("激活比较文档").original,
+        "a
+new
+c
+"
+    );
+}
+
+#[test]
 fn base64_media_preview_supports_embedded_audio_and_video_playback() {
     use std::time::{Duration, Instant};
 

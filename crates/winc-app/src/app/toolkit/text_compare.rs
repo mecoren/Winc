@@ -25,7 +25,7 @@ impl App {
         let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
-        self.toolkit.compare_inline_text = compare_inline_text(&result);
+        self.compare_set_inline_state(&result);
         if result.stats.added == 0 && result.stats.removed == 0 && result.stats.modified == 0 {
             self.toolkit.message = Some(ToolMessage {
                 text: t!("tools-compare-identical").to_owned(),
@@ -105,6 +105,8 @@ impl App {
             self.toolkit.compare_stats = None;
             self.toolkit.compare_similarity = None;
             self.toolkit.compare_inline_text = t!("tools-compare-live-too-large").to_owned();
+            self.toolkit.compare_inline_lines.clear();
+            self.toolkit.compare_blocks.clear();
             self.toolkit.message = None;
             return;
         }
@@ -112,8 +114,43 @@ impl App {
         let result = compare::compute_diff(&left, &right, options);
         self.toolkit.compare_stats = Some(result.stats);
         self.toolkit.compare_similarity = Some(result.similarity);
-        self.toolkit.compare_inline_text = compare_inline_text(&result);
+        self.compare_set_inline_state(&result);
         self.toolkit.message = None;
+    }
+
+    /// 把一次比较结果的页内差异文本、行与差异块写入状态。
+    fn compare_set_inline_state(&mut self, result: &compare::DiffResult) {
+        self.toolkit.compare_blocks = result.blocks.clone();
+        self.toolkit.compare_inline_lines = compare_inline_lines(result);
+        self.toolkit.compare_inline_text = compare_inline_text(result);
+    }
+
+    /// 把页内差异面板中的第 `index` 个差异块复制到对侧：
+    /// `Original` 表示取左侧块写入右侧，`Modified` 表示取右侧块写入左侧。
+    pub(super) fn compare_copy_block(&mut self, index: usize, side: compare::BlockSide) {
+        self.compare_sync_active_content();
+        let Some((left, right)) = self.toolkit_compare_texts() else {
+            return;
+        };
+        let Some(block) = self.toolkit.compare_blocks.get(index).copied() else {
+            return;
+        };
+        match side {
+            compare::BlockSide::Original => {
+                let next = compare::apply_diff_block_copy(&left, &right, &block, side);
+                if next != right {
+                    self.compare_set_side(false, &next, None);
+                }
+            }
+            compare::BlockSide::Modified => {
+                let next = compare::apply_diff_block_copy(&right, &left, &block, side);
+                if next != left {
+                    self.compare_set_side(true, &next, None);
+                }
+            }
+        }
+        self.toolkit.message = None;
+        self.request_redraw();
     }
 
     /// 交换比较两侧的内容与来源文件名。
@@ -182,37 +219,69 @@ impl App {
     }
 }
 
-/// 生成页内实时差异文本（最多 200 行，带统一前缀供面板绘制）。
-fn compare_inline_text(result: &compare::DiffResult) -> String {
+/// 生成页内实时差异的行（最多 200 行，带统一前缀与所属差异块下标）。
+fn compare_inline_lines(result: &compare::DiffResult) -> Vec<CompareInlineLine> {
     use winc_toolkit::compare::RowKind;
-    let mut out = String::new();
+    let mut lines = Vec::new();
+    let mut block_cursor = 0_usize;
     for row in result.rows.iter().take(200) {
-        use std::fmt::Write as _;
-        match row.kind {
+        let (text, prefix) = match row.kind {
             RowKind::Equal => {
                 let text = row.left.as_ref().map_or("", |cell| cell.text.as_str());
-                let _ = writeln!(out, "  {text}");
+                (text.to_owned(), "  ")
             }
             RowKind::Delete => {
                 let text = row.left.as_ref().map_or("", |cell| cell.text.as_str());
-                let _ = writeln!(out, "- {text}");
+                (text.to_owned(), "- ")
             }
             RowKind::Insert => {
                 let text = row.right.as_ref().map_or("", |cell| cell.text.as_str());
-                let _ = writeln!(out, "+ {text}");
+                (text.to_owned(), "+ ")
             }
             RowKind::Replace => {
                 let left = row.left.as_ref().map_or("", |cell| cell.text.as_str());
                 let right = row.right.as_ref().map_or("", |cell| cell.text.as_str());
-                let _ = writeln!(out, "~ {left} -> {right}");
+                (format!("{left} -> {right}"), "~ ")
             }
-        }
+        };
+        let block = if row.kind == RowKind::Equal {
+            None
+        } else {
+            while block_cursor < result.blocks.len()
+                && !compare::row_in_block(row, &result.blocks[block_cursor])
+            {
+                block_cursor += 1;
+            }
+            (block_cursor < result.blocks.len()).then_some(block_cursor)
+        };
+        lines.push(CompareInlineLine {
+            text: format!("{prefix}{text}"),
+            block,
+        });
     }
     if result.rows.len() > 200 {
-        out.push_str(&format!("... ({} more lines)\n", result.rows.len() - 200));
+        lines.push(CompareInlineLine {
+            text: format!("... ({} more lines)", result.rows.len() - 200),
+            block: None,
+        });
     }
-    if out.is_empty() {
-        out.push_str("(no differences)");
+    if lines.is_empty() {
+        lines.push(CompareInlineLine {
+            text: "(no differences)".into(),
+            block: None,
+        });
     }
-    out.trim_end().to_owned()
+    lines
+}
+
+/// 生成页内实时差异文本（由行拼接）；保留供状态查询与既有测试使用。
+fn compare_inline_text(result: &compare::DiffResult) -> String {
+    compare_inline_lines(result)
+        .into_iter()
+        .map(|line| line.text)
+        .collect::<Vec<_>>()
+        .join(
+            "
+",
+        )
 }

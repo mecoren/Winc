@@ -538,6 +538,8 @@ pub(crate) enum ToolkitHit {
     CompareInline,
     /// 文本比较：实时差异面板空白区域（遮挡下方编辑区，不触发动作）。
     CompareInlinePanel,
+    /// 文本比较：实时差异面板里把差异块复制到对侧。
+    CompareBlockCopy(usize, compare::BlockSide),
     /// JSON：跳到输入文档中出错的行列。
     ErrorChip,
     /// Base64 的转换方向。
@@ -665,6 +667,15 @@ pub(crate) struct ToolkitContextMenu {
     pub x: f32,
     /// 菜单左上角位置（逻辑像素）。
     pub y: f32,
+}
+
+/// 页内差异面板的一行：文本与所属差异块下标（块首行绘制复制到对侧按钮）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompareInlineLine {
+    /// 行文字（带 `+` / `-` / `~` 前缀）。
+    pub text: String,
+    /// 所属差异块下标；未变更行或省略提示为 `None`。
+    pub block: Option<usize>,
 }
 
 /// JSON 文档 Tab 的右键菜单。
@@ -915,6 +926,10 @@ pub(crate) struct ToolkitState {
     pub compare_tab_rect: Option<Rect>,
     /// 页内实时差异面板的文本内容。
     pub compare_inline_text: String,
+    /// 页内差异面板的行（含所属差异块下标）。
+    pub compare_inline_lines: Vec<CompareInlineLine>,
+    /// 当前比较的差异块列表（页内差异面板逐块复制用）。
+    pub compare_blocks: Vec<compare::DiffBlock>,
     /// 等待保存的补丁文本。
     pub compare_patch: Option<String>,
     /// JSON 格式化器的文档。
@@ -1879,6 +1894,7 @@ impl App {
             }
             ToolkitHit::CompareSwap => self.toolkit_compare_swap(),
             ToolkitHit::ComparePatch => self.toolkit_compare_export_patch(),
+            ToolkitHit::CompareBlockCopy(index, side) => self.compare_copy_block(index, side),
             ToolkitHit::Run => self.toolkit_run(),
             ToolkitHit::Copy => self.toolkit_copy(),
         }
