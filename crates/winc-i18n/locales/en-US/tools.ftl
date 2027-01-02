@@ -366,3 +366,9 @@ tools-office-legacy-step2 = 2. Save as docx / xlsx / pptx
 tools-office-legacy-step3 = 3. Reopen the converted file in Winc
 tools-workbook-edited = Edited
 tools-docx-pages-hint = Paginated preview · { $pages } pages
+
+tools-markdown-menu-new = New
+tools-markdown-menu-open = Open...
+tools-markdown-menu-save = Save
+tools-markdown-menu-save-as = Save As...
+tools-markdown-menu-close = Close

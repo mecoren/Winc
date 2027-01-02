@@ -58,6 +58,8 @@ pub enum MenuTarget {
     CompareTabs(DocumentId, Vec<DocumentId>),
     /// 编辑区中当前标签的文字。
     Editor(DocumentId),
+    /// 工具在顶栏贡献的菜单。
+    ToolMenu(ToolMenuKind),
     /// 当前标签显示的图片（图片、SVG 的预览，含分栏预览右侧的 SVG）。
     Picture,
     /// 右键打开 Markdown 菜单时的文档和选区。

@@ -853,6 +853,17 @@ fn draw_markdown_doc_tabs(
 ) {
     let height = 24.0;
     let top = y + (SIMPLE_ROW_H - height) / 2.0;
+    let menu_rect = Rect::new(x, top, crate::app::toolkit::TOOL_MENU_W, height);
+    draw_tool_menu_button(
+        app,
+        frame,
+        menu_rect,
+        t!("menu-file"),
+        crate::app::ToolMenuKind::MarkdownFile,
+        ToolkitHit::MarkdownFileMenu,
+        area,
+    );
+    let x = menu_rect.right() + 8.0;
     let active = app.markdown_active_index();
     let tabs: Vec<(usize, String, bool, bool)> = app
         .markdown_sorted_doc_indices()

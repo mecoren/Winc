@@ -366,3 +366,9 @@ tools-office-legacy-step2 = 2. 另存为 docx / xlsx / pptx
 tools-office-legacy-step3 = 3. 在 Winc 中重新打开转换后的文件
 tools-workbook-edited = 已编辑
 tools-docx-pages-hint = 分页预览 · { $pages } 页
+
+tools-markdown-menu-new = 新建
+tools-markdown-menu-open = 打开…
+tools-markdown-menu-save = 保存
+tools-markdown-menu-save-as = 另存为…
+tools-markdown-menu-close = 关闭

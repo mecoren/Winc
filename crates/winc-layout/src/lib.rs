@@ -76,6 +76,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
+    /// 顶栏左端的每工具菜单（文本编辑器的「文件」「视图」）；没有时为空矩形。
+    pub tool_menus: Rect,
     /// 前台窗格标签栏最右端的插件工具栏轻胶囊，没有可见按钮时宽度为 0。
     pub plugin_toolbar: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -240,6 +242,7 @@ impl Layout {
             controls: Rect::default(),
             controls_left: Rect::default(),
             tabs,
+            tool_menus: Rect::default(),
             plugin_toolbar: Rect::default(),
             preview: Rect::default(),
             bar_buttons: [Rect::default(); BAR_BUTTONS],

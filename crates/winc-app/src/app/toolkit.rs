@@ -55,6 +55,10 @@ pub(crate) use catalog::{toolkit_category_slot, toolkit_search_tools, toolkit_vi
 
 /// 工具页输入、输出两手栏头部的高度（逻辑像素）：与 qraft 的编辑器标题栏同高（26，含 1 像素底线）。
 pub(crate) const TOOL_HEADER_H: f32 = 26.0;
+/// 顶栏每工具菜单按钮的宽度（逻辑像素）。
+pub(crate) const TOOL_MENU_W: f32 = 48.0;
+/// 文本编辑器顶栏「文件」「视图」两个菜单按钮占用的总宽度（逻辑像素）。
+pub(crate) const EDITOR_MENU_W: f32 = TOOL_MENU_W * 2.0 + 2.0;
 /// JSON 修复报告 / 精度警示条的高度（逻辑像素）。
 pub(crate) const JSON_BANNER_H: f32 = 24.0;
 /// Base64 工具页配置面板的高度（逻辑像素）：从卡片顶部（原标签栏位置）开始，包含标题与两行选项。
@@ -284,6 +288,12 @@ enum TreeCopyKind {
 pub(crate) enum ToolkitHit {
     /// 侧栏工具列表中的「文本编辑器」：回到编辑器视图。
     Editor,
+    /// 文本编辑器顶栏「文件」菜单按钮。
+    EditorFileMenu,
+    /// 文本编辑器顶栏「视图」菜单按钮。
+    EditorViewMenu,
+    /// Markdown 工具顶栏「文件」菜单按钮。
+    MarkdownFileMenu,
     /// 侧栏工具列表中的一个分类标题：展开或折叠子工具。
     Group(usize),
     /// 侧栏工具列表中的一项工具。
@@ -1004,6 +1014,36 @@ impl App {
             .unwrap_or(winc_config::Config::TOOLS_HISTORY_MAX_DEFAULT)
     }
 
+    /// 主窗口的文本编辑器是否在顶栏显示「文件」「视图」菜单。
+    pub(crate) fn editor_tool_menus_shown(&self) -> bool {
+        self.toolkit_page().is_none()
+            && self.editor.active().is_some()
+            && !self.is_settings_window()
+    }
+
+    /// 打开工具在顶栏贡献的菜单（锚定在对应菜单按钮下方）。
+    pub(crate) fn open_tool_menu(&mut self, kind: crate::app::ToolMenuKind) {
+        let hit = match kind {
+            crate::app::ToolMenuKind::EditorFile => ToolkitHit::EditorFileMenu,
+            crate::app::ToolMenuKind::EditorView => ToolkitHit::EditorViewMenu,
+            crate::app::ToolMenuKind::MarkdownFile => ToolkitHit::MarkdownFileMenu,
+        };
+        let Some(rect) = self
+            .hits
+            .toolkit
+            .iter()
+            .find_map(|(rect, entry)| (*entry == hit).then_some(*rect))
+        else {
+            return;
+        };
+        let at = crate::app::input::context_menu::menu_below(rect);
+        self.open_button_menu(
+            crate::app::MenuButton::ToolMenu(kind),
+            crate::app::input::context_menu::MenuTarget::ToolMenu(kind),
+            at,
+        );
+    }
+
     /// JSON 使用空格缩进时的空格数（1..=8）。
     pub(crate) fn json_indent_size(&self) -> u32 {
         if (1..=8).contains(&self.toolkit.indent_size) {
@@ -1532,6 +1572,11 @@ impl App {
                 }
             }
             ToolkitHit::ToolIdentity => {}
+            ToolkitHit::EditorFileMenu => self.open_tool_menu(crate::app::ToolMenuKind::EditorFile),
+            ToolkitHit::EditorViewMenu => self.open_tool_menu(crate::app::ToolMenuKind::EditorView),
+            ToolkitHit::MarkdownFileMenu => {
+                self.open_tool_menu(crate::app::ToolMenuKind::MarkdownFile);
+            }
             ToolkitHit::JsonDocTab(index) => self.json_switch_doc(index),
             ToolkitHit::JsonDocClose(index) => self.json_request_close_doc(index),
             ToolkitHit::JsonDocNew => self.json_new_doc(""),

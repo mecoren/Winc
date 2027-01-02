@@ -18,6 +18,11 @@ pub(super) fn command_label(command: MenuCommand) -> &'static str {
             let rest = title.split_once(['：', ':']).map(|(_, rest)| rest);
             rest.map_or(title, str::trim_start)
         }
+        MenuCommand::MarkdownNew => t!("tools-markdown-menu-new"),
+        MenuCommand::MarkdownOpen => t!("tools-markdown-menu-open"),
+        MenuCommand::MarkdownSave => t!("tools-markdown-menu-save"),
+        MenuCommand::MarkdownSaveAs => t!("tools-markdown-menu-save-as"),
+        MenuCommand::MarkdownClose => t!("tools-markdown-menu-close"),
         MenuCommand::NewFile => t!("menu-new-file"),
         MenuCommand::NewFolder => t!("menu-new-folder"),
         MenuCommand::AddFolder => t!("cmd-add-folder"),

@@ -85,6 +85,17 @@ impl MenuLabel {
 /// 菜单项左边图标的宽和高（逻辑像素），等于 `icons::folder` 绘制的目录图标的尺寸 15×12。
 const MENU_ICON: (f32, f32) = (15.0, 12.0);
 
+/// 工具在顶栏贡献的菜单。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolMenuKind {
+    /// 文本编辑器「文件」。
+    EditorFile,
+    /// 文本编辑器「视图」。
+    EditorView,
+    /// Markdown 工具「文件」。
+    MarkdownFile,
+}
+
 /// 弹出系统菜单的按钮。
 ///
 /// 菜单打开期间，按钮绘制为按下的样子。
@@ -134,6 +145,8 @@ pub enum MenuButton {
     Crumb(usize),
     /// 状态栏右侧的缩进、行尾等项。
     Status(StatusItem),
+    /// 工具在顶栏贡献的菜单按钮。
+    ToolMenu(ToolMenuKind),
 }
 
 /// 菜单中的一条命令。
@@ -973,6 +986,16 @@ pub enum MenuCommand {
     CopyLinkUrl,
     /// 块把手菜单里的一项操作：复制、剪切、粘贴、删除、插入块、转换为。
     MarkdownBlock(BlockOp),
+    /// Markdown 工具「文件」菜单：新建文档。
+    MarkdownNew,
+    /// Markdown 工具「文件」菜单：打开 Markdown 文件。
+    MarkdownOpen,
+    /// Markdown 工具「文件」菜单：保存当前文档。
+    MarkdownSave,
+    /// Markdown 工具「文件」菜单：另存为。
+    MarkdownSaveAs,
+    /// Markdown 工具「文件」菜单：关闭当前文档。
+    MarkdownClose,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件原本就是 CR 时才列出。
@@ -1045,6 +1068,11 @@ impl MenuCommand {
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,
             MenuCommand::CloseAll => Action::CloseAllTabs,
+            MenuCommand::MarkdownNew => Action::NewFile,
+            MenuCommand::MarkdownOpen => Action::OpenFile,
+            MenuCommand::MarkdownSave => Action::Save,
+            MenuCommand::MarkdownSaveAs => Action::SaveAs,
+            MenuCommand::MarkdownClose => Action::CloseTab,
             MenuCommand::NewWindow => Action::NewWindow,
             MenuCommand::MoreRecent => Action::OpenRecent,
             MenuCommand::OpenFolder => Action::OpenFolder,

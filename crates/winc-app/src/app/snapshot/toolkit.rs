@@ -7,6 +7,7 @@ mod pdf_preview;
 mod routing;
 mod simple;
 
+use winc_keymap::Action;
 use winc_toolkit::ToolId;
 
 use super::*;
@@ -2379,4 +2380,109 @@ fn compare_tabs_scroll_and_reveal_active_document() {
         app.toolkit.compare_tab_scroll < before,
         "滚轮应横向滚动标签条"
     );
+}
+
+#[test]
+fn markdown_tool_titlebar_file_menu_runs_actions() {
+    let mut app = toolkit_app();
+    open_tool(&mut app, ToolId::Generic("markdown_editor"));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::MarkdownFileMenu));
+    press(&mut app, ToolkitHit::MarkdownFileMenu);
+    paint(&mut app);
+    let commands = menu_commands(&app);
+    let has = |command| commands.iter().any(|(c, _)| *c == command);
+    assert!(has(MenuCommand::MarkdownNew));
+    assert!(has(MenuCommand::MarkdownOpen));
+    assert!(has(MenuCommand::MarkdownSave));
+    assert!(has(MenuCommand::MarkdownSaveAs));
+    assert!(has(MenuCommand::MarkdownClose));
+
+    let before = app.toolkit.markdown_docs.len();
+    app.run_menu_command(MenuCommand::MarkdownNew);
+    paint(&mut app);
+    assert_eq!(app.toolkit.markdown_docs.len(), before + 1);
+    let active_doc = app.markdown_active_index().expect("激活的新文档");
+    assert_eq!(active_doc, app.toolkit.markdown_docs.len() - 1);
+
+    press(&mut app, ToolkitHit::MarkdownFileMenu);
+    paint(&mut app);
+    app.run_menu_command(MenuCommand::MarkdownClose);
+    paint(&mut app);
+    assert!(app.toolkit.markdown_docs.len() <= before + 1);
+}
+
+#[test]
+fn editor_titlebar_menus_show_file_and_view_commands() {
+    let mut app = blank_app(false);
+    // 开始页没有编辑器标签时不显示菜单栏。
+    paint(&mut app);
+    assert_eq!(app.layout.tool_menus.w, 0.0);
+    app.new_file();
+    paint(&mut app);
+    assert!(app.layout.tool_menus.w > 0.0);
+    assert!(has_hit(&app, ToolkitHit::EditorFileMenu));
+    assert!(has_hit(&app, ToolkitHit::EditorViewMenu));
+
+    press(&mut app, ToolkitHit::EditorFileMenu);
+    paint(&mut app);
+    let commands = menu_commands(&app);
+    let enabled = |command| {
+        commands
+            .iter()
+            .find_map(|(c, enabled)| (*c == command).then_some(*enabled))
+    };
+    assert_eq!(enabled(MenuCommand::GitAction(Action::NewFile)), Some(true));
+    assert_eq!(
+        enabled(MenuCommand::GitAction(Action::OpenFile)),
+        Some(true)
+    );
+    assert_eq!(
+        enabled(MenuCommand::GitAction(Action::OpenFolder)),
+        Some(true)
+    );
+    assert_eq!(enabled(MenuCommand::GitAction(Action::Save)), Some(true));
+    assert_eq!(
+        enabled(MenuCommand::GitAction(Action::SaveAll)),
+        Some(false)
+    );
+    assert_eq!(
+        enabled(MenuCommand::GitAction(Action::CloseTab)),
+        Some(true)
+    );
+    assert_eq!(
+        enabled(MenuCommand::GitAction(Action::CloseAllTabs)),
+        Some(true)
+    );
+    app.overlays.context_menu = None;
+    // 文档有未保存修改后「全部保存」可用。
+    app.run(winc_editor::Command::Insert("x".into()));
+    press(&mut app, ToolkitHit::EditorFileMenu);
+    paint(&mut app);
+    assert!(
+        menu_commands(&app)
+            .iter()
+            .any(|(c, enabled)| { *c == MenuCommand::GitAction(Action::SaveAll) && *enabled })
+    );
+
+    app.overlays.context_menu = None;
+    let visible = app.panels.sidebar.visible;
+    press(&mut app, ToolkitHit::EditorViewMenu);
+    paint(&mut app);
+    assert!(
+        menu_commands(&app)
+            .iter()
+            .any(|(c, enabled)| *c == MenuCommand::GitAction(Action::ToggleSidebar) && *enabled)
+    );
+    app.run_menu_command(MenuCommand::GitAction(Action::ToggleSidebar));
+    paint(&mut app);
+    assert_ne!(app.panels.sidebar.visible, visible);
+
+    // 切到工具页后编辑器菜单栏让出，工具页有自己的 Markdown 菜单。
+    app.config.tools_enabled = Some(true);
+    app.toolkit_open_tool(ToolId::Generic("markdown_editor"));
+    paint(&mut app);
+    assert_eq!(app.layout.tool_menus.w, 0.0);
+    assert!(!has_hit(&app, ToolkitHit::EditorFileMenu));
+    assert!(has_hit(&app, ToolkitHit::MarkdownFileMenu));
 }

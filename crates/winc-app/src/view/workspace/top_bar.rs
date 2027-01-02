@@ -50,6 +50,7 @@ impl App {
 ///
 /// 标签为胶囊形状，一直排到顶栏右端；右端不放按钮。
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
+    crate::view::toolkit::draw_editor_menus(app, frame);
     draw_tabs(app, frame);
 }
 

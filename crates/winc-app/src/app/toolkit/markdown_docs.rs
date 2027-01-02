@@ -126,7 +126,7 @@ impl App {
     }
 
     /// 新建 Markdown 文档并激活；`from_system` 为系统打开（空文件也保留）。
-    pub(super) fn markdown_new_doc(&mut self) {
+    pub(crate) fn markdown_new_doc(&mut self) {
         if self.toolkit.active == Some(ToolId::Generic("markdown_editor")) {
             self.markdown_sync_active_content();
         }
@@ -162,6 +162,14 @@ impl App {
         clippy::disallowed_methods,
         reason = "只访问本机：Markdown 文件来自本机文件对话框或拖放"
     )]
+    /// 弹出 Markdown 文件选择框，选中的文件交给统一的外部文件路由打开。
+    pub(crate) fn markdown_open_dialog(&mut self) {
+        let extensions: Vec<String> = ["md", "markdown", "txt"].map(str::to_owned).to_vec();
+        self.pick(crate::app::Pick::ToolkitOpen {
+            extensions: extensions.into_boxed_slice(),
+        });
+    }
+
     pub(super) fn markdown_open_path(&mut self, path: &Path) {
         let text = match super::codec::read_toolkit_text(path) {
             Ok(text) => text,
@@ -257,7 +265,7 @@ impl App {
     }
 
     /// 保存当前 Markdown 文档：有路径直接写回，否则弹出另存为。
-    pub(super) fn markdown_save_active(&mut self) {
+    pub(crate) fn markdown_save_active(&mut self) {
         self.markdown_sync_active_content();
         let Some(index) = self.markdown_active_index() else {
             return;
@@ -287,7 +295,7 @@ impl App {
     }
 
     /// 当前 Markdown 文档另存为：选择路径后绑定文档并写出。
-    pub(super) fn markdown_save_as_active(&mut self) {
+    pub(crate) fn markdown_save_as_active(&mut self) {
         self.markdown_sync_active_content();
         self.toolkit.markdown_pending_close = None;
         let Some(index) = self.markdown_active_index() else {

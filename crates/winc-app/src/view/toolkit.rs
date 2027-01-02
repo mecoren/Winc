@@ -638,3 +638,80 @@ pub(super) fn draw_header_action(
         }
     }
 }
+
+/// 绘制一个顶栏工具菜单按钮（文字 + 下拉箭头），登记命中并返回。
+pub(in crate::view) fn draw_tool_menu_button(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    kind: crate::app::ToolMenuKind,
+    hit: ToolkitHit,
+    clip: Rect,
+) {
+    let p = &*app.palette;
+    let open = app.overlays.menu_button == Some(crate::app::MenuButton::ToolMenu(kind));
+    let hovered = app.pointer.hover == Hover::Toolkit(hit);
+    if hovered || open {
+        frame.rect_clipped(rect, RADIUS_ROW, p.hover, clip);
+    }
+    let color = if hovered || open {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let size = app.fonts.ui_small;
+    let text_w = frame.measure(Font::ui(size), label);
+    let arrow = 6.0;
+    let total = text_w + 4.0 + arrow;
+    let x = rect.x + ((rect.w - total) / 2.0).max(3.0);
+    ui_text_small(frame, app, x, rect, label, color, clip);
+    icons::chevron(
+        frame,
+        (x + text_w + 4.0 + arrow / 2.0, center(rect).1),
+        arrow,
+        icons::Direction::Down,
+        color,
+        clip,
+    );
+    let hit_rect = rect.intersect(clip);
+    if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+        app.hits.toolkit.push((hit_rect, hit));
+    }
+}
+
+/// 绘制文本编辑器顶栏的「文件」「视图」菜单按钮。
+pub(in crate::view) fn draw_editor_menus(app: &mut App, frame: &mut Frame<'_>) {
+    let area = app.layout.tool_menus;
+    if area.w <= 0.0 || area.h <= 0.0 {
+        return;
+    }
+    let clip = app.layout.top_bar;
+    let height = 24.0;
+    let y = area.y + (area.h - height) / 2.0;
+    let file = Rect::new(area.x, y, crate::app::toolkit::TOOL_MENU_W, height);
+    draw_tool_menu_button(
+        app,
+        frame,
+        file,
+        t!("menu-file"),
+        crate::app::ToolMenuKind::EditorFile,
+        ToolkitHit::EditorFileMenu,
+        clip,
+    );
+    let view = Rect::new(
+        file.right() + 2.0,
+        y,
+        crate::app::toolkit::TOOL_MENU_W,
+        height,
+    );
+    draw_tool_menu_button(
+        app,
+        frame,
+        view,
+        t!("menu-view"),
+        crate::app::ToolMenuKind::EditorView,
+        ToolkitHit::EditorViewMenu,
+        clip,
+    );
+}

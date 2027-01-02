@@ -69,7 +69,7 @@ pub(crate) use input::context_menu::{
     CHECK_COLUMN, FontSample, FontSamples, GRID_COLS, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupCell,
     PopupLevel, PopupMenu, PopupRow, folder_level, grid_below, grid_from_below,
 };
-pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand};
+pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, ToolMenuKind};
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, AlertParts, InAppAlert};
 #[cfg(windows)]

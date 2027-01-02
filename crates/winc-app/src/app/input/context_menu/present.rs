@@ -323,6 +323,7 @@ impl App {
                 menu
             }
             MenuTarget::Picture => vec![MenuEntry::Item(MenuCommand::CopyImage, true)],
+            MenuTarget::ToolMenu(kind) => self.tool_menu_entries(*kind),
             MenuTarget::Editor(id) => 'editor: {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
@@ -1485,4 +1486,48 @@ impl App {
 /// 终端标签菜单中切换关闭工作区后是否保持运行的一项，`on` 是当前的设置。
 fn keep_terminal_entry(on: bool) -> MenuEntry {
     MenuEntry::Item(MenuCommand::KeepTerminal(!on), true)
+}
+
+impl App {
+    /// 返回工具在顶栏贡献的菜单的菜单项。
+    fn tool_menu_entries(&self, kind: ToolMenuKind) -> Vec<MenuEntry> {
+        use MenuEntry::{Item, Separator};
+        use winc_keymap::Action;
+        let action = |action| Item(MenuCommand::GitAction(action), true);
+        match kind {
+            ToolMenuKind::EditorFile => {
+                let active = self.editor.active();
+                let has_active = active.is_some();
+                let save_enabled = active.is_some_and(|doc| !doc.is_large());
+                let dirty = self.editor.tabs().iter().any(|doc| doc.is_dirty());
+                vec![
+                    action(Action::NewFile),
+                    action(Action::OpenFile),
+                    action(Action::OpenFolder),
+                    Separator,
+                    Item(MenuCommand::GitAction(Action::Save), save_enabled),
+                    Item(MenuCommand::GitAction(Action::SaveAll), dirty),
+                    Separator,
+                    Item(MenuCommand::GitAction(Action::CloseTab), has_active),
+                    Item(
+                        MenuCommand::GitAction(Action::CloseAllTabs),
+                        self.editor.tab_count() > 0,
+                    ),
+                ]
+            }
+            ToolMenuKind::EditorView => vec![action(Action::ToggleSidebar)],
+            ToolMenuKind::MarkdownFile => {
+                let active = self.markdown_active_index().is_some();
+                vec![
+                    Item(MenuCommand::MarkdownNew, true),
+                    Item(MenuCommand::MarkdownOpen, true),
+                    Separator,
+                    Item(MenuCommand::MarkdownSave, active),
+                    Item(MenuCommand::MarkdownSaveAs, active),
+                    Separator,
+                    Item(MenuCommand::MarkdownClose, active),
+                ]
+            }
+        }
+    }
 }

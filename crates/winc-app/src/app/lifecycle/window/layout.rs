@@ -143,6 +143,16 @@ impl App {
                 winc_theme::BUTTON,
             );
         }
+        // 文本编辑器在顶栏左端显示「文件」「视图」菜单，标签栏从菜单右侧开始。
+        self.layout.tool_menus = Rect::default();
+        if self.editor_tool_menus_shown() {
+            let x = self.layout.tabs.x;
+            let width = crate::app::toolkit::EDITOR_MENU_W.min(self.layout.tabs.w);
+            let l = &mut self.layout;
+            l.tool_menus = Rect::new(x, l.top_bar.y, width, l.top_bar.h);
+            l.tabs.x += width;
+            l.tabs.w = (l.tabs.w - width).max(0.0);
+        }
         // 缩略图的行高取整到物理像素，行与行之间不出现半个像素的接缝；至少两个物理像素，微缩
         // 字形才有笔画可见。
         self.layout.minimap_row_height = (MINIMAP_ROW * scale).floor().max(2.0) / scale;

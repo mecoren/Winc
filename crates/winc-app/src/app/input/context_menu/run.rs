@@ -206,6 +206,21 @@ impl App {
                 }
             }
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
+            MenuTarget::ToolMenu(_) => match command {
+                MenuCommand::GitAction(action) => {
+                    self.run_action(action);
+                }
+                MenuCommand::MarkdownNew => self.markdown_new_doc(),
+                MenuCommand::MarkdownOpen => self.markdown_open_dialog(),
+                MenuCommand::MarkdownSave => self.markdown_save_active(),
+                MenuCommand::MarkdownSaveAs => self.markdown_save_as_active(),
+                MenuCommand::MarkdownClose => {
+                    if let Some(index) = self.markdown_active_index() {
+                        self.markdown_request_close_doc(index);
+                    }
+                }
+                _ => {}
+            },
             MenuTarget::Picture => {
                 if command == MenuCommand::CopyImage {
                     self.copy_shown_picture();
