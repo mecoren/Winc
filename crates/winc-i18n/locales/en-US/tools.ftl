@@ -347,3 +347,14 @@ tools-pdf-unchecked = Unchecked
 tools-pdf-close-title = Close PDF "{ $title }"?
 tools-pdf-close-dirty-desc = The form or annotations have unsaved changes.
 tools-pdf-discard = Discard
+
+tools-pptx-slide-indicator = { $current }/{ $total }
+tools-pptx-prev-slide = Previous
+tools-pptx-next-slide = Next
+tools-office-legacy-title = Legacy Office format
+tools-office-legacy-desc = This legacy binary format (doc/xls/ppt) cannot be parsed directly. Save it as a newer format in Office or WPS first.
+tools-office-legacy-step1 = 1. Open the file in Microsoft Office or WPS
+tools-office-legacy-step2 = 2. Save as docx / xlsx / pptx
+tools-office-legacy-step3 = 3. Reopen the converted file in Winc
+tools-workbook-edited = Edited
+tools-docx-pages-hint = Paginated preview · { $pages } pages

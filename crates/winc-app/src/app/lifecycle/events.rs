@@ -914,6 +914,12 @@ impl App {
                 width,
                 result,
             } => self.pdf_page_rendered(generation, page, width, result),
+            UserEvent::ToolkitPptxSlide {
+                generation,
+                page,
+                width,
+                result,
+            } => self.pptx_slide_rendered(generation, page, width, result),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.check_remote(Some(&target)),

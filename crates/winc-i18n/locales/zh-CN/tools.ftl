@@ -347,3 +347,14 @@ tools-pdf-unchecked = 未选中
 tools-pdf-close-title = 关闭 PDF「{ $title }」？
 tools-pdf-close-dirty-desc = 表单或标注有未保存的修改。
 tools-pdf-discard = 不保存
+
+tools-pptx-slide-indicator = { $current }/{ $total }
+tools-pptx-prev-slide = 上一页
+tools-pptx-next-slide = 下一页
+tools-office-legacy-title = 旧版 Office 格式
+tools-office-legacy-desc = 无法直接解析该旧版二进制格式（doc/xls/ppt），请在 Office 或 WPS 中另存为新格式后再打开。
+tools-office-legacy-step1 = 1. 用 Microsoft Office 或 WPS 打开该文件
+tools-office-legacy-step2 = 2. 另存为 docx / xlsx / pptx
+tools-office-legacy-step3 = 3. 在 Winc 中重新打开转换后的文件
+tools-workbook-edited = 已编辑
+tools-docx-pages-hint = 分页预览 · { $pages } 页

@@ -4063,12 +4063,16 @@ fn office_text_from_workbook(sheets: &[WorkbookSheet]) -> String {
 }
 
 /// 工作簿网格底部状态摘要。
-fn workbook_summary(rows: usize, cols: usize, read_only: bool) -> String {
+fn workbook_summary(rows: usize, cols: usize, read_only: bool, edited: bool) -> String {
     let mut summary = t!(
         "tools-workbook-sheet-stats",
         rows = rows as u64,
         cols = cols as u64
     );
+    if edited {
+        summary.push_str(" · ");
+        summary.push_str(t!("tools-workbook-edited"));
+    }
     if read_only {
         summary.push_str(" · ");
         summary.push_str(t!("tools-workbook-readonly-large"));
@@ -4117,9 +4121,14 @@ fn office_view(path: &str) -> Result<String, String> {
             }
             Ok(out)
         }
-        "doc" | "xls" | "ppt" => {
-            Ok("Legacy Office format: convert to docx/xlsx/pptx before opening".into())
-        }
+        "doc" | "xls" | "ppt" => Ok([
+            t!("tools-office-legacy-title"),
+            t!("tools-office-legacy-desc"),
+            t!("tools-office-legacy-step1"),
+            t!("tools-office-legacy-step2"),
+            t!("tools-office-legacy-step3"),
+        ]
+        .join("\n")),
         _ => Err(format!("unsupported Office extension: {ext}")),
     }
 }
@@ -4218,6 +4227,8 @@ impl App {
     /// 计算当前通用工具的图片 / 表格预览，并更新输出区预览状态。
     pub(super) fn simple_refresh_preview(&mut self) {
         self.pdf_sync_workspace();
+        self.pptx_sync_workspace();
+        self.docx_sync_preview();
         let preview = self.compute_simple_preview();
         if !matches!(
             preview,
@@ -4276,7 +4287,8 @@ impl App {
             let rows = sheet.rows.len();
             let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
             workbook.read_only = rows > WORKBOOK_MAX_ROWS || cols > WORKBOOK_MAX_COLS;
-            workbook.summary = workbook_summary(rows, cols, workbook.read_only);
+            workbook.edited = true;
+            workbook.summary = workbook_summary(rows, cols, workbook.read_only, workbook.edited);
             office_text_from_workbook(&workbook.sheets)
         };
         if let Some(id) = self.toolkit.generic.output {
@@ -4314,7 +4326,7 @@ impl App {
             let rows = sheet.rows.len();
             let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
             workbook.read_only = rows > WORKBOOK_MAX_ROWS || cols > WORKBOOK_MAX_COLS;
-            workbook.summary = workbook_summary(rows, cols, workbook.read_only);
+            workbook.summary = workbook_summary(rows, cols, workbook.read_only, workbook.edited);
             true
         };
         if changed {
@@ -4589,6 +4601,25 @@ impl App {
                     .and_then(|extension| extension.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
+                if matches!(ext.as_str(), "pptx" | "pptm") {
+                    let workspace = self.toolkit.pptx_workspace.as_ref()?;
+                    if workspace.pages.is_empty() {
+                        return None;
+                    }
+                    return Some(SimplePreview::Pptx {
+                        slides: workspace.pages.len(),
+                        current: workspace.current,
+                    });
+                }
+                if matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm") {
+                    let pages = self.toolkit.docx_pages.as_ref()?;
+                    if pages.pages.is_empty() {
+                        return None;
+                    }
+                    return Some(SimplePreview::Docx {
+                        pages: pages.pages.len(),
+                    });
+                }
                 if !matches!(ext.as_str(), "xlsx" | "xlsm") {
                     return None;
                 }
@@ -4596,6 +4627,18 @@ impl App {
                     return None;
                 }
                 let table = office_table_from_text(&output).ok()?;
+                let original_sheets: std::collections::HashMap<
+                    String,
+                    Vec<winc_preview::table::Area>,
+                > = winc_preview::table::load_workbook(std::path::Path::new(&source))
+                    .map(|original| {
+                        original
+                            .sheets
+                            .into_iter()
+                            .map(|sheet| (sheet.name.clone(), sheet.merges().to_vec()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let sheets: Vec<WorkbookSheet> = table
                     .sheets
                     .into_iter()
@@ -4603,9 +4646,14 @@ impl App {
                         let rows: Vec<Vec<String>> = (0..sheet.row_count())
                             .map(|row| sheet.row(row).map(str::to_owned).collect())
                             .collect();
+                        let merges = original_sheets
+                            .get(&sheet.name)
+                            .cloned()
+                            .unwrap_or_default();
                         WorkbookSheet {
                             name: sheet.name,
                             rows,
+                            merges,
                         }
                     })
                     .collect();
@@ -4625,8 +4673,9 @@ impl App {
                     sheets,
                     active,
                     selected: self.toolkit.workbook_selected,
-                    summary: workbook_summary(rows, cols, read_only),
+                    summary: workbook_summary(rows, cols, read_only, false),
                     read_only,
+                    edited: false,
                 }))
             }
             "json_array_table" => {
@@ -5859,6 +5908,8 @@ impl App {
     pub(super) fn simple_file_tab_open(&mut self, tool: &'static str, path: &std::path::Path) {
         self.reset_workbook_state();
         self.toolkit.pdf_workspace = None;
+        self.toolkit.pptx_workspace = None;
+        self.toolkit.docx_pages = None;
         self.simple_file_tab_sync(tool);
         let path_text = path.to_string_lossy().into_owned();
         let mut state = SimpleToolState::default();
@@ -5944,6 +5995,8 @@ impl App {
         }
         self.reset_workbook_state();
         self.toolkit.pdf_workspace = None;
+        self.toolkit.pptx_workspace = None;
+        self.toolkit.docx_pages = None;
         self.simple_file_tab_sync(id);
         if let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) {
             tabs.active = index;
@@ -6015,6 +6068,8 @@ impl App {
         }
         self.reset_workbook_state();
         self.toolkit.pdf_workspace = None;
+        self.toolkit.pptx_workspace = None;
+        self.toolkit.docx_pages = None;
         self.simple_file_tab_sync(id);
         let remaining = {
             let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) else {

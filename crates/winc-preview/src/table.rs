@@ -470,7 +470,29 @@ pub fn write_xlsx(table: &Table) -> Option<Vec<u8>> {
             }
             sheet_xml.push_str("</row>");
         }
-        sheet_xml.push_str("</sheetData></worksheet>");
+        sheet_xml.push_str("</sheetData>");
+        let merges = sheet.merges();
+        if !merges.is_empty() {
+            let _ = std::fmt::Write::write_fmt(
+                &mut sheet_xml,
+                format_args!("<mergeCells count=\"{}\">", merges.len()),
+            );
+            for area in merges {
+                let reference = format!(
+                    "{}{}:{}{}",
+                    column_name(area.left),
+                    area.top + 1,
+                    column_name(area.right),
+                    area.bottom + 1
+                );
+                let _ = std::fmt::Write::write_fmt(
+                    &mut sheet_xml,
+                    format_args!("<mergeCell ref=\"{reference}\"/>"),
+                );
+            }
+            sheet_xml.push_str("</mergeCells>");
+        }
+        sheet_xml.push_str("</worksheet>");
         files.push((
             format!("xl/worksheets/sheet{number}.xml"),
             sheet_xml.into_bytes(),

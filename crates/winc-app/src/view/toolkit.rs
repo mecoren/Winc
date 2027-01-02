@@ -7,9 +7,11 @@
 
 mod codec;
 mod compare;
+mod docx_pages;
 mod json_formatter;
 mod json_menu;
 mod pdf_workspace;
+mod pptx_preview;
 mod sidebar;
 mod simple;
 use winc_theme::{RADIUS_ROW, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};

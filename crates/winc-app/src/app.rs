@@ -539,6 +539,19 @@ pub enum UserEvent {
             std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
         >,
     },
+    /// Office 工具页的一张幻灯片已在后台渲染完成。
+    ToolkitPptxSlide {
+        /// 工作区代次。
+        generation: u64,
+        /// 幻灯片下标（从 0 起）。
+        page: usize,
+        /// 请求的位图宽度（像素）。
+        width: u32,
+        /// 后台写入的渲染结果（界面线程取走）。
+        result: std::sync::Arc<
+            std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
+        >,
+    },
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
     /// 后台为 Vim 命令行的补全列出了远端的路径。
@@ -1349,6 +1362,12 @@ impl App {
                 width,
                 result,
             } => self.pdf_page_rendered(generation, page, width, result),
+            UserEvent::ToolkitPptxSlide {
+                generation,
+                page,
+                width,
+                result,
+            } => self.pptx_slide_rendered(generation, page, width, result),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

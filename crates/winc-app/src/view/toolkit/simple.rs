@@ -1155,6 +1155,16 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
         super::pdf_workspace::draw_pdf_workspace(app, frame, area);
         return;
     }
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pptx { .. })) {
+        let area = app.layout.editor;
+        super::pptx_preview::draw_pptx_workspace(app, frame, area);
+        return;
+    }
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Docx { .. })) {
+        let area = app.layout.editor;
+        super::docx_pages::draw_docx_pages(app, frame, area);
+        return;
+    }
     let Some(preview) = app.toolkit.simple_preview.clone() else {
         return;
     };
@@ -1528,6 +1538,8 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
             draw_workbook_preview(app, frame, area, &workbook);
         }
         SimplePreview::Pdf { .. } => {}
+        SimplePreview::Pptx { .. } => {}
+        SimplePreview::Docx { .. } => {}
         SimplePreview::Table(table) => {
             let pad = 10.0_f32;
             let inner = Rect::new(
@@ -1762,7 +1774,6 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 工作簿网格的布局尺寸（逻辑像素）。
-const WORKBOOK_COL_W: f32 = 112.0;
 const WORKBOOK_ROW_H: f32 = 24.0;
 const WORKBOOK_HEADER_H: f32 = 24.0;
 const WORKBOOK_INDEX_W: f32 = 44.0;
@@ -1892,8 +1903,25 @@ fn draw_workbook_preview(
         grid.w,
         (grid.h - header_h).max(1.0),
     );
+    let mut col_widths = vec![64.0_f32; cols];
+    for row in &sheet.rows {
+        for (column, cell) in row.iter().enumerate().take(cols) {
+            let chars = cell.chars().count().min(32) as f32;
+            let needed = (chars * 8.0 + 16.0).clamp(64.0, 280.0);
+            if needed > col_widths[column] {
+                col_widths[column] = needed;
+            }
+        }
+    }
+    let mut col_edges = Vec::with_capacity(cols + 1);
+    col_edges.push(0.0_f32);
+    for width in &col_widths {
+        let next = col_edges.last().copied().unwrap_or(0.0) + *width;
+        col_edges.push(next);
+    }
+    let total_w = col_edges.last().copied().unwrap_or(0.0);
     let visible_w = (body.w - WORKBOOK_INDEX_W).max(1.0);
-    let max_scroll_x = (cols as f32 * WORKBOOK_COL_W - visible_w).max(0.0);
+    let max_scroll_x = (total_w - visible_w).max(0.0);
     let max_scroll_y = (rows as f32 * WORKBOOK_ROW_H - body.h).max(0.0);
     app.toolkit.simple_table_max_scroll_x = max_scroll_x;
     app.toolkit.simple_table_max_scroll = max_scroll_y;
@@ -1903,20 +1931,19 @@ fn draw_workbook_preview(
     app.toolkit.simple_table_scroll = scroll_y;
     app.toolkit.simple_table_rect = Some(grid);
 
-    let first_col = (scroll_x / WORKBOOK_COL_W).floor() as usize;
-    let col_offset = scroll_x - first_col as f32 * WORKBOOK_COL_W;
+    let first_col = col_edges
+        .partition_point(|&edge| edge <= scroll_x)
+        .saturating_sub(1)
+        .min(cols.saturating_sub(1));
 
     // 左上角与列标题。
     let corner = Rect::new(grid.x, grid.y, WORKBOOK_INDEX_W, header_h);
     frame.rect_clipped(corner, 0.0, p.sidebar_bg, grid);
     for column in first_col..cols {
-        let cx =
-            grid.x + WORKBOOK_INDEX_W + (column - first_col) as f32 * WORKBOOK_COL_W - col_offset;
-        if cx >= grid.right() {
-            break;
-        }
-        let left = cx.max(grid.x + WORKBOOK_INDEX_W);
-        let right = (cx + WORKBOOK_COL_W).min(grid.right());
+        let left = (grid.x + WORKBOOK_INDEX_W + col_edges[column] - scroll_x)
+            .max(grid.x + WORKBOOK_INDEX_W);
+        let right =
+            (grid.x + WORKBOOK_INDEX_W + col_edges[column + 1] - scroll_x).min(grid.right());
         if right <= left {
             continue;
         }
@@ -1932,7 +1959,7 @@ fn draw_workbook_preview(
         );
     }
 
-    // 行与单元格。
+    // 行与单元格（合并区域以左上角为锚点跨行跨列绘制，被覆盖的格子跳过）。
     let first_row = (scroll_y / WORKBOOK_ROW_H).floor() as usize;
     let row_offset = scroll_y - first_row as f32 * WORKBOOK_ROW_H;
     let mut y = body.y - row_offset;
@@ -1944,7 +1971,6 @@ fn draw_workbook_preview(
             y += WORKBOOK_ROW_H;
             continue;
         }
-        let row_cells = &sheet.rows[row];
         let index_cell = Rect::new(grid.x, y, WORKBOOK_INDEX_W, WORKBOOK_ROW_H);
         frame.rect_clipped(index_cell, 0.0, p.sidebar_bg, body);
         let number = (row + 1).to_string();
@@ -1963,69 +1989,119 @@ fn draw_workbook_preview(
             p.border,
             body,
         );
-        for column in first_col..cols {
-            let cx = grid.x + WORKBOOK_INDEX_W + (column - first_col) as f32 * WORKBOOK_COL_W
-                - col_offset;
-            if cx >= grid.right() {
-                break;
-            }
-            let left = cx.max(grid.x + WORKBOOK_INDEX_W);
-            let right = (cx + WORKBOOK_COL_W).min(grid.right());
-            if right <= left {
+        let mut column = first_col;
+        while column < cols {
+            let merge = sheet
+                .merges
+                .iter()
+                .find(|area| area.contains(row, column))
+                .copied();
+            if let Some(area) = merge {
+                if row != area.top || column != area.left {
+                    column += 1;
+                    continue;
+                }
+                let right_col = area.right.min(cols - 1);
+                let bottom_row = area.bottom.min(rows - 1);
+                let left = (grid.x + WORKBOOK_INDEX_W + col_edges[area.left] - scroll_x)
+                    .max(grid.x + WORKBOOK_INDEX_W);
+                let right = (grid.x + WORKBOOK_INDEX_W + col_edges[right_col + 1] - scroll_x)
+                    .min(grid.right());
+                let height = (bottom_row - area.top + 1) as f32 * WORKBOOK_ROW_H;
+                if right > left {
+                    let cell = Rect::new(left, y, right - left, height);
+                    let value = sheet
+                        .rows
+                        .get(area.top)
+                        .and_then(|cells| cells.get(area.left))
+                        .map_or("", String::as_str);
+                    draw_workbook_cell(
+                        app, frame, workbook, value, area.top, area.left, cell, body,
+                    );
+                }
+                column = right_col + 1;
                 continue;
             }
-            let cell = Rect::new(left, y, right - left, WORKBOOK_ROW_H);
-            let hit = ToolkitHit::WorkbookCell(row, column);
-            let selected = workbook.selected == Some((row, column));
-            let editing = app
-                .toolkit
-                .workbook_edit
-                .as_ref()
-                .is_some_and(|edit| edit.row == row && edit.col == column);
-            if editing {
-                if let Some(mut edit) = app.toolkit.workbook_edit.take() {
-                    frame.rect_clipped(cell, 0.0, p.editor_bg, body);
-                    let field_rect = Rect::new(
-                        cell.x + 1.0,
-                        cell.y + 1.0,
-                        (cell.w - 2.0).max(1.0),
-                        (cell.h - 2.0).max(1.0),
-                    );
-                    let caret = draw_bar_field(app, frame, field_rect, &mut edit.field, "", true);
-                    frame.stroke(&Stroke::rounded_rect(cell, 0.0), 1.0, p.accent, body);
-                    app.toolkit.workbook_edit = Some(edit);
-                    if let Some(caret) = caret {
-                        app.ime.cursor = Some(caret);
-                    }
-                }
-            } else {
-                if selected {
-                    frame.rect_clipped(cell, 0.0, p.selected, body);
-                } else if app.pointer.hover == Hover::Toolkit(hit) {
-                    frame.rect_clipped(cell, 0.0, p.hover, body);
-                }
-                let value = row_cells.get(column).map_or("", String::as_str);
-                let text = ellipsize(frame, value, app.fonts.ui_small, (cell.w - 12.0).max(1.0));
-                ui_text_small(frame, app, cell.x + 5.0, cell, &text, p.text, body);
+            let left = (grid.x + WORKBOOK_INDEX_W + col_edges[column] - scroll_x)
+                .max(grid.x + WORKBOOK_INDEX_W);
+            let right =
+                (grid.x + WORKBOOK_INDEX_W + col_edges[column + 1] - scroll_x).min(grid.right());
+            if right > left {
+                let cell = Rect::new(left, y, right - left, WORKBOOK_ROW_H);
+                let value = sheet
+                    .rows
+                    .get(row)
+                    .and_then(|cells| cells.get(column))
+                    .map_or("", String::as_str);
+                draw_workbook_cell(app, frame, workbook, value, row, column, cell, body);
             }
-            frame.rect_clipped(
-                Rect::new(cell.right() - 1.0, cell.y, 1.0, cell.h),
-                0.0,
-                p.border,
-                body,
+            column += 1;
+        }
+        y += WORKBOOK_ROW_H;
+    }
+}
+
+/// 绘制工作簿网格中的一个单元格（合并区域的锚点覆盖整个区域）。
+#[allow(clippy::too_many_arguments)]
+fn draw_workbook_cell(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    workbook: &WorkbookPreview,
+    value: &str,
+    row: usize,
+    column: usize,
+    cell: Rect,
+    clip: Rect,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let hit = ToolkitHit::WorkbookCell(row, column);
+    let selected = workbook.selected == Some((row, column));
+    let editing = app
+        .toolkit
+        .workbook_edit
+        .as_ref()
+        .is_some_and(|edit| edit.row == row && edit.col == column);
+    if editing {
+        if let Some(mut edit) = app.toolkit.workbook_edit.take() {
+            frame.rect_clipped(cell, 0.0, p.editor_bg, clip);
+            let field_rect = Rect::new(
+                cell.x + 1.0,
+                cell.y + 1.0,
+                (cell.w - 2.0).max(1.0),
+                (cell.h - 2.0).max(1.0),
             );
-            let hit_rect = cell.intersect(body);
-            if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
-                app.hits.toolkit_overlay.push((hit_rect, hit));
+            let caret = draw_bar_field(app, frame, field_rect, &mut edit.field, "", true);
+            frame.stroke(&Stroke::rounded_rect(cell, 0.0), 1.0, p.accent, clip);
+            app.toolkit.workbook_edit = Some(edit);
+            if let Some(caret) = caret {
+                app.ime.cursor = Some(caret);
             }
         }
-        frame.rect_clipped(
-            Rect::new(body.x, y + WORKBOOK_ROW_H - 1.0, body.w, 1.0),
-            0.0,
-            p.border,
-            body,
-        );
-        y += WORKBOOK_ROW_H;
+    } else {
+        if selected {
+            frame.rect_clipped(cell, 0.0, p.selected, clip);
+        } else if app.pointer.hover == Hover::Toolkit(hit) {
+            frame.rect_clipped(cell, 0.0, p.hover, clip);
+        }
+        let text = ellipsize(frame, value, app.fonts.ui_small, (cell.w - 12.0).max(1.0));
+        ui_text_small(frame, app, cell.x + 5.0, cell, &text, p.text, clip);
+    }
+    frame.rect_clipped(
+        Rect::new(cell.right() - 1.0, cell.y, 1.0, cell.h),
+        0.0,
+        p.border,
+        clip,
+    );
+    frame.rect_clipped(
+        Rect::new(cell.x, cell.bottom() - 1.0, cell.w, 1.0),
+        0.0,
+        p.border,
+        clip,
+    );
+    let hit_rect = cell.intersect(clip);
+    if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+        app.hits.toolkit_overlay.push((hit_rect, hit));
     }
 }
 

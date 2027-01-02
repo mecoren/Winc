@@ -11,6 +11,7 @@ mod clipboard;
 pub(crate) use clipboard::detection_reason_text;
 mod codec;
 mod compare_docs;
+mod docx_pages;
 mod files;
 mod history;
 mod json_docs;
@@ -18,10 +19,15 @@ mod json_formatter;
 mod markdown_docs;
 pub(super) mod media;
 mod pdf_workspace;
+mod pptx_preview;
 mod prefs;
 pub(crate) mod simple;
 mod text_compare;
+pub(crate) use docx_pages::{
+    DOCX_LINE_H, DOCX_PAD, DOCX_PAGE_H, DOCX_PAGE_W, DocxLineKind, DocxPages,
+};
 pub(crate) use pdf_workspace::{PdfMode, PdfWorkspace};
+pub(crate) use pptx_preview::PptxWorkspace;
 use simple::SimpleToolState;
 use std::collections::{HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -126,6 +132,8 @@ pub(crate) struct WorkbookSheet {
     pub name: String,
     /// 行 × 列单元格文本。
     pub rows: Vec<Vec<String>>,
+    /// 原工作簿中的合并单元格区域（按输出 TSV 的表名对应）。
+    pub merges: Vec<winc_preview::table::Area>,
 }
 
 /// 通用工具输出区的原生工作簿网格预览（对应 qraft 的 `ExcelView`）。
@@ -141,6 +149,8 @@ pub(crate) struct WorkbookPreview {
     pub summary: String,
     /// 当前工作表是否超出可编辑上限（2000 行或 100 列）。
     pub read_only: bool,
+    /// 本次会话是否编辑过单元格（底部显示已编辑提示）。
+    pub edited: bool,
 }
 
 /// 正在编辑的工作簿单元格状态。
@@ -228,6 +238,18 @@ pub(crate) enum SimplePreview {
     /// PDF 工具页的页级可视化工作区（详细状态在 `ToolkitState::pdf_workspace`）。
     Pdf {
         /// 文档页数。
+        pages: usize,
+    },
+    /// PowerPoint 工具页的幻灯片预览（详细状态在 `ToolkitState::pptx_workspace`）。
+    Pptx {
+        /// 幻灯片总数。
+        slides: usize,
+        /// 当前幻灯片下标（从 0 起）。
+        current: usize,
+    },
+    /// Word 工具页的 DOCX 分页预览（详细状态在 `ToolkitState::docx_pages`）。
+    Docx {
+        /// 页数。
         pages: usize,
     },
 }
@@ -409,6 +431,12 @@ pub(crate) enum ToolkitHit {
     PdfFormToggle(usize),
     /// PDF 预览空白区域：遮挡与滚动。
     PdfPane,
+    /// PPTX 预览：上一张幻灯片。
+    PptxPrev,
+    /// PPTX 预览：下一张幻灯片。
+    PptxNext,
+    /// PPTX 预览空白区域：遮挡。
+    PptxPane,
     /// Markdown 文档标签：切换到对应文档。
     MarkdownTab(usize),
     /// Markdown 文档标签的关闭按钮。
@@ -768,6 +796,12 @@ pub(crate) struct ToolkitState {
     pub pdf_workspace: Option<PdfWorkspace>,
     /// PDF 工作区代次计数（切换文档时递增以丢弃旧渲染结果）。
     pub pdf_generation: u64,
+    /// Office 工具页的 PPTX 幻灯片预览工作区。
+    pub pptx_workspace: Option<PptxWorkspace>,
+    /// PPTX 工作区代次计数。
+    pub pptx_generation: u64,
+    /// Office 工具页的 DOCX 分页预览工作区。
+    pub docx_pages: Option<DocxPages>,
     /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
     pub simple_meta: Option<String>,
     /// 表格预览当前排序列与方向：`(列下标, true 为降序)`。
@@ -1512,6 +1546,9 @@ impl App {
             | ToolkitHit::PdfFormEdit(_)
             | ToolkitHit::PdfFormToggle(_)
             | ToolkitHit::PdfPane => self.pdf_click(hit),
+            ToolkitHit::PptxPrev | ToolkitHit::PptxNext | ToolkitHit::PptxPane => {
+                self.pptx_click(hit);
+            }
             ToolkitHit::MarkdownTab(index) => self.markdown_switch_doc(index),
             ToolkitHit::MarkdownTabClose(index) => self.markdown_request_close_doc(index),
             ToolkitHit::MarkdownTabNew => self.markdown_new_doc(),
@@ -1748,6 +1785,8 @@ impl App {
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;
         self.toolkit.pdf_workspace = None;
+        self.toolkit.pptx_workspace = None;
+        self.toolkit.docx_pages = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
@@ -2039,6 +2078,8 @@ impl App {
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;
         self.toolkit.pdf_workspace = None;
+        self.toolkit.pptx_workspace = None;
+        self.toolkit.docx_pages = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;

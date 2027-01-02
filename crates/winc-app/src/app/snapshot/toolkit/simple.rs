@@ -2622,6 +2622,13 @@ fn office_docx_paragraph_mode_edits_and_export_preserves_package() {
     open_generic(&mut app, "office_editor");
     app.toolkit_file_opened(&docx);
     paint(&mut app);
+    assert!(
+        matches!(
+            app.toolkit.simple_preview,
+            Some(crate::app::toolkit::SimplePreview::Docx { pages }) if pages >= 1
+        ),
+        "docx 应显示分页预览"
+    );
     let output = app.toolkit.generic.output.expect("Office 输出");
     assert!(has_hit(&app, ToolkitHit::SimpleAction(4)), "编辑段落动作");
     press(&mut app, ToolkitHit::SimpleAction(3));
@@ -2664,6 +2671,110 @@ fn office_docx_paragraph_mode_edits_and_export_preserves_package() {
         winc_preview::docx::extract_paragraphs(&std::fs::read(&exported).expect("read"))
             .expect("extract exported");
     assert_eq!(exported_paragraphs, vec!["Title", "", "Exported body"]);
+}
+
+#[test]
+fn office_legacy_xlsx_merge_and_pptx_preview() {
+    use crate::app::toolkit::SimplePreview;
+
+    // 旧格式：本地化转换指引（不再返回英文单行）。
+    let dir = tempfile::tempdir().expect("临时目录");
+    let legacy = dir.path().join("old.doc");
+    std::fs::write(&legacy, b"legacy").expect("write legacy");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&legacy);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    let guide = text(&app, output);
+    assert!(guide.contains("docx / xlsx / pptx"), "{guide}");
+    assert!(!guide.contains("Legacy Office format"), "{guide}");
+
+    // xlsx 合并单元格：预览携带合并区域，锚点格子跨列登记命中。
+    let area = winc_preview::table::Area {
+        top: 0,
+        left: 0,
+        bottom: 0,
+        right: 1,
+    };
+    let mut sheet = winc_preview::table::Sheet::from_rows(
+        "Data",
+        &[
+            vec!["merged".into(), String::new()],
+            vec!["a".into(), "b".into()],
+        ],
+    );
+    sheet.set_merges(vec![area]);
+    let xlsx = dir.path().join("merged.xlsx");
+    std::fs::write(
+        &xlsx,
+        winc_preview::table::write_xlsx(&winc_preview::table::Table {
+            sheets: vec![sheet],
+        })
+        .expect("xlsx"),
+    )
+    .expect("write xlsx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&xlsx);
+    paint(&mut app);
+    match app.toolkit.simple_preview.as_ref() {
+        Some(SimplePreview::Workbook(workbook)) => {
+            assert_eq!(workbook.sheets[0].merges, vec![area]);
+            assert!(!workbook.edited);
+        }
+        other => panic!("应显示工作簿网格，实际为 {other:?}"),
+    }
+    assert!(has_hit(&app, ToolkitHit::WorkbookCell(0, 0)));
+    assert!(
+        !has_hit(&app, ToolkitHit::WorkbookCell(0, 1)),
+        "合并区域覆盖的格子不单独登记"
+    );
+
+    // PPTX：工具内幻灯片预览，渲染首页并支持翻页。
+    let rels_root = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#;
+    let presentation = br#"<?xml version="1.0" encoding="UTF-8"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>"#;
+    let pres_rels = br#"<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>"#;
+    let theme = br#"<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Winc"><a:dk1><a:srgbClr val="1E293B"/></a:dk1><a:lt1><a:srgbClr val="F8FAFC"/></a:lt1><a:accent1><a:srgbClr val="2563EB"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#;
+    let slide = br#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="914400" y="1371600"/><a:ext cx="10363200" cy="1371600"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:rPr sz="3200"/><a:t>Slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+    let pptx = dir.path().join("deck.pptx");
+    let bytes = winc_preview::zip::write(&[
+        ("_rels/.rels", rels_root, false),
+        ("ppt/presentation.xml", presentation, false),
+        ("ppt/_rels/presentation.xml.rels", pres_rels, false),
+        ("ppt/theme/theme1.xml", theme, false),
+        ("ppt/slides/slide1.xml", slide, false),
+        ("ppt/slides/slide2.xml", slide, false),
+    ])
+    .expect("pptx");
+    std::fs::write(&pptx, bytes).expect("write pptx");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&pptx);
+    paint(&mut app);
+    assert!(matches!(
+        app.toolkit.simple_preview,
+        Some(SimplePreview::Pptx {
+            slides: 2,
+            current: 0
+        })
+    ));
+    let workspace = app.toolkit.pptx_workspace.as_ref().expect("PPTX 工作区");
+    assert!(!workspace.rendered.is_empty(), "首页幻灯片应已渲染");
+    assert!(has_hit(&app, ToolkitHit::PptxNext));
+    assert!(!has_hit(&app, ToolkitHit::PptxPrev));
+    press(&mut app, ToolkitHit::PptxNext);
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit
+            .pptx_workspace
+            .as_ref()
+            .expect("workspace")
+            .current,
+        1
+    );
+    assert!(has_hit(&app, ToolkitHit::PptxPrev));
+    assert!(!has_hit(&app, ToolkitHit::PptxNext));
 }
 
 #[cfg(any(windows, target_os = "macos"))]
