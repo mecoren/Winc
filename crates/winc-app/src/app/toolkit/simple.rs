@@ -2046,6 +2046,77 @@ const SQL_TOGGLES: &[SimpleToggle] = &[SimpleToggle {
     },
     default: false,
 }];
+
+/// SQL 方言下拉选项的本地化名称，顺序与 `SQL_DIALECTS` 一致。
+pub(crate) const SQL_DIALECT_LABELS: [Localized; 12] = [
+    Localized {
+        zh: "标准 SQL",
+        en: "Standard SQL",
+    },
+    Localized {
+        zh: "MySQL",
+        en: "MySQL",
+    },
+    Localized {
+        zh: "PostgreSQL",
+        en: "PostgreSQL",
+    },
+    Localized {
+        zh: "SQLite",
+        en: "SQLite",
+    },
+    Localized {
+        zh: "MariaDB",
+        en: "MariaDB",
+    },
+    Localized {
+        zh: "SQL Server (T-SQL)",
+        en: "SQL Server (T-SQL)",
+    },
+    Localized {
+        zh: "Oracle PL/SQL",
+        en: "Oracle PL/SQL",
+    },
+    Localized {
+        zh: "BigQuery",
+        en: "BigQuery",
+    },
+    Localized {
+        zh: "IBM DB2",
+        en: "IBM DB2",
+    },
+    Localized {
+        zh: "Apache Hive",
+        en: "Apache Hive",
+    },
+    Localized {
+        zh: "SingleStoreDB",
+        en: "SingleStoreDB",
+    },
+    Localized {
+        zh: "Trino / Presto",
+        en: "Trino / Presto",
+    },
+];
+
+/// SQL 缩进下拉选项的取值（写入配置字段）。
+pub(crate) const SQL_INDENT_VALUES: [&str; 3] = ["2", "4", "tab"];
+
+/// SQL 缩进下拉选项的本地化名称。
+pub(crate) const SQL_INDENT_LABELS: [Localized; 3] = [
+    Localized {
+        zh: "2 空格",
+        en: "2 spaces",
+    },
+    Localized {
+        zh: "4 空格",
+        en: "4 spaces",
+    },
+    Localized {
+        zh: "Tab",
+        en: "Tab",
+    },
+];
 const TEXT_TOGGLES: &[SimpleToggle] = &[
     SimpleToggle {
         label: Localized {
@@ -5150,6 +5221,18 @@ impl App {
                     password_strength_text(&fields, &toggles)
                 } else if id == "gzip_codec" && choices[0] == 0 {
                     gzip_ratio_text(&input, &output)
+                } else if id == "yaml_formatter" {
+                    if input.trim().is_empty() {
+                        None
+                    } else {
+                        let (docs, keys, depth) = winc_toolkit::formatter_tools::yaml_stats(&input);
+                        Some(t!(
+                            "tools-yaml-stats",
+                            docs = docs as u64,
+                            keys = keys as u64,
+                            depth = depth as u64
+                        ))
+                    }
                 } else {
                     Some(output_meta_text(&input, fields[0].trim(), &output, elapsed))
                 };
@@ -6541,6 +6624,41 @@ impl App {
                 self.toolkit.simple_seen_revision = None;
                 self.simple_run();
             }
+        }
+        self.request_redraw();
+    }
+
+    /// 打开或收起 SQL 格式化器的方言 / 缩进下拉菜单。
+    pub(super) fn simple_sql_select(&mut self, kind: usize) {
+        if self.toolkit.sql_menu.is_some_and(|(open, ..)| open == kind) {
+            self.toolkit.sql_menu = None;
+        } else if let Some(&(rect, _)) = self
+            .hits
+            .toolkit
+            .iter()
+            .find(|(_, hit)| *hit == crate::app::toolkit::ToolkitHit::SqlSelect(kind))
+        {
+            self.toolkit.sql_menu = Some((kind, rect.x, rect.bottom()));
+        }
+        self.request_redraw();
+    }
+
+    /// 选择 SQL 方言或缩进：写回对应配置字段并立即重新格式化。
+    pub(super) fn simple_sql_pick(&mut self, kind: usize, value: usize) {
+        self.toolkit.sql_menu = None;
+        if self.toolkit.active != Some(ToolId::Generic("sql_formatter")) {
+            return;
+        }
+        let text = if kind == 0 {
+            winc_toolkit::formatter_tools::SQL_DIALECTS
+                .get(value)
+                .copied()
+        } else {
+            SQL_INDENT_VALUES.get(value).copied()
+        };
+        if let Some(text) = text {
+            self.toolkit.simple.fields[kind].set_text(text);
+            self.simple_field_edited();
         }
         self.request_redraw();
     }

@@ -70,6 +70,7 @@ tools-json-bytes = { $input } → { $output } 字节 · { $ms }ms
 tools-json-error-chip = L{ $line }:C{ $column }
 tools-json-unescape-failed = 去除转义失败：输入不是有效的 JSON 字符串
 tools-execute = 执行
+tools-yaml-stats = { $docs } 个文档 · { $keys } 个键 · 深度 { $depth }
 tools-base64-config = 配置
 tools-base64-config-desc = 方向、模式与输出格式选项
 tools-base64-direction = 方向

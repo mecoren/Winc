@@ -3,9 +3,9 @@
 use super::*;
 use crate::app::Focus;
 use crate::app::toolkit::simple::{
-    ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
-    actions, config_h, extras, field_visible, option_visible, picks_folder, spec, toggle_visible,
-    uses_file_tabs,
+    ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, SQL_DIALECT_LABELS,
+    SQL_INDENT_LABELS, SQL_INDENT_VALUES, TOGGLES_PER_ROW, action_visible, actions, config_h,
+    extras, field_visible, option_visible, picks_folder, spec, toggle_visible, uses_file_tabs,
 };
 use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H, WorkbookPreview};
 use winc_i18n::Locale;
@@ -465,18 +465,25 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
 
+    // SQL 格式化器：方言与缩进用下拉选择（12 种方言选项）。
+    if tool == "sql_formatter" {
+        draw_sql_select_row(app, frame, label_x, max_x, y, area, english);
+        y += SIMPLE_ROW_H;
+    }
+
     // 单行文本输入按每行两个排列（按当前模式过滤无关字段）。
     let visible_fields: Vec<(usize, _)> = spec
         .fields
         .iter()
         .enumerate()
         .filter(|(index, _)| {
-            field_visible(
-                tool,
-                *index,
-                &app.toolkit.simple.choices,
-                &app.toolkit.simple.toggles,
-            )
+            tool != "sql_formatter"
+                && field_visible(
+                    tool,
+                    *index,
+                    &app.toolkit.simple.choices,
+                    &app.toolkit.simple.toggles,
+                )
         })
         .collect();
     for chunk in visible_fields.chunks(FIELDS_PER_ROW) {
@@ -515,6 +522,207 @@ fn draw_simple_config(app: &mut App, frame: &mut Frame<'_>, tool: &str, height: 
         y += SIMPLE_ROW_H;
     }
     let _ = y;
+}
+
+/// 绘制 SQL 格式化器的方言 / 缩进下拉按钮行。
+fn draw_sql_select_row(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    x: f32,
+    max_x: f32,
+    y: f32,
+    area: Rect,
+    english: bool,
+) {
+    let available = (max_x - x).max(0.0);
+    if available < 80.0 {
+        return;
+    }
+    let show_indent = field_visible(
+        "sql_formatter",
+        1,
+        &app.toolkit.simple.choices,
+        &app.toolkit.simple.toggles,
+    );
+    let (dialect_w, indent_w) = if show_indent {
+        let dialect_w = (available * 0.62).clamp(120.0, 260.0).min(available);
+        let indent_w = (available - dialect_w - 10.0).clamp(80.0, 150.0);
+        (dialect_w, indent_w)
+    } else {
+        (240.0_f32.min(available), 0.0)
+    };
+    let raw_dialect = app.toolkit.simple.fields[0].text().trim();
+    let dialect_index = winc_toolkit::formatter_tools::SQL_DIALECTS
+        .iter()
+        .position(|dialect| dialect.eq_ignore_ascii_case(raw_dialect))
+        .unwrap_or(0);
+    let top = y + (SIMPLE_ROW_H - SEGMENT_H) / 2.0;
+    draw_sql_select(
+        app,
+        frame,
+        Rect::new(x, top, dialect_w, SEGMENT_H),
+        ToolkitHit::SqlSelect(0),
+        SQL_DIALECT_LABELS[dialect_index].text(english),
+        area,
+    );
+    if show_indent && indent_w >= 40.0 {
+        let raw = app.toolkit.simple.fields[1]
+            .text()
+            .trim()
+            .to_ascii_lowercase();
+        let indent_index = match raw.as_str() {
+            "" | "2" => 0,
+            "4" => 1,
+            "tab" | "\t" => 2,
+            _ => 0,
+        };
+        draw_sql_select(
+            app,
+            frame,
+            Rect::new(x + dialect_w + 10.0, top, indent_w, SEGMENT_H),
+            ToolkitHit::SqlSelect(1),
+            SQL_INDENT_LABELS[indent_index].text(english),
+            area,
+        );
+    }
+}
+
+/// 绘制 SQL 下拉选择按钮：当前值 + 向下箭头。
+fn draw_sql_select(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    hit: ToolkitHit,
+    label: &str,
+    clip: Rect,
+) {
+    let open = matches!(
+        hit,
+        ToolkitHit::SqlSelect(kind)
+            if app
+                .toolkit
+                .sql_menu
+                .is_some_and(|(open, ..)| open == kind)
+    );
+    let hovered = app.pointer.hover == Hover::Toolkit(hit) || open;
+    let p = &*app.palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, clip);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(
+        &border,
+        1.0,
+        if hovered { p.accent } else { p.border },
+        clip,
+    );
+    let text = ellipsize(frame, label, app.fonts.ui_small, (rect.w - 36.0).max(1.0));
+    ui_text_small(
+        frame,
+        app,
+        rect.x + 10.0,
+        rect,
+        &text,
+        if hovered { p.text } else { p.text_muted },
+        clip,
+    );
+    icons::chevron(
+        frame,
+        (rect.right() - 14.0, center(rect).1),
+        5.0,
+        icons::Direction::Down,
+        p.text_muted,
+        clip,
+    );
+    app.hits.toolkit.push((rect, hit));
+}
+
+/// 绘制 SQL 格式化器的方言 / 缩进下拉菜单。
+pub(super) fn draw_sql_menu(app: &mut App, frame: &mut Frame<'_>) {
+    let Some((kind, anchor_x, anchor_y)) = app.toolkit.sql_menu else {
+        return;
+    };
+    let english = winc_i18n::locale() == Locale::EnUs;
+    let items: Vec<(&str, &str)> = if kind == 0 {
+        winc_toolkit::formatter_tools::SQL_DIALECTS
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (*value, SQL_DIALECT_LABELS[index].text(english)))
+            .collect()
+    } else {
+        SQL_INDENT_VALUES
+            .iter()
+            .enumerate()
+            .map(|(index, value)| (*value, SQL_INDENT_LABELS[index].text(english)))
+            .collect()
+    };
+    if items.is_empty() {
+        return;
+    }
+    let current = app.toolkit.simple.fields[kind]
+        .text()
+        .trim()
+        .to_ascii_lowercase();
+    let selected = if kind == 0 {
+        items
+            .iter()
+            .position(|(value, _)| value.eq_ignore_ascii_case(&current))
+            .unwrap_or(0)
+    } else {
+        match current.as_str() {
+            "" | "2" => 0,
+            "4" => 1,
+            "tab" => 2,
+            _ => 0,
+        }
+    };
+    let item_h = 26.0_f32;
+    let pad = 4.0_f32;
+    let widest = items
+        .iter()
+        .map(|(_, label)| frame.measure(Font::ui(app.fonts.ui_small), label))
+        .fold(0.0_f32, f32::max);
+    let width = (widest + 40.0).max(132.0);
+    let height = item_h * items.len() as f32 + pad * 2.0;
+    let window = app.layout.window;
+    let x = anchor_x.min(window.right() - width).max(window.x);
+    let below = anchor_y + 4.0;
+    let y = if below + height <= window.bottom() {
+        below
+    } else {
+        (anchor_y - height - 4.0).max(window.y)
+    };
+    let y = y.min(window.bottom() - height).max(window.y);
+    let rect = Rect::new(x, y, width, height);
+    let clip = window;
+    let p = &*app.palette;
+    frame.rect_clipped(rect, RADIUS_ROW, p.sidebar_bg, clip);
+    let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, clip);
+    for (index, (_, label)) in items.iter().enumerate() {
+        let row = Rect::new(
+            rect.x + 3.0,
+            rect.y + pad + index as f32 * item_h,
+            rect.w - 6.0,
+            item_h,
+        );
+        let hit = ToolkitHit::SqlPick(kind, index);
+        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+        if hovered {
+            frame.rect_clipped(row, RADIUS_ROW - 2.0, p.hover, clip);
+        }
+        let color = if hovered || index == selected {
+            p.text
+        } else {
+            p.text_muted
+        };
+        ui_text_small(frame, app, row.x + 9.0, row, label, color, clip);
+        let hit_rect = row.intersect(window);
+        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+            app.hits.toolkit_overlay.push((hit_rect, hit));
+        }
+    }
+    app.hits
+        .toolkit_overlay
+        .push((window, ToolkitHit::SqlMenuDismiss));
 }
 
 /// 读取 Markdown 工具输入文档当前文本。

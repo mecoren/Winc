@@ -321,13 +321,27 @@ impl App {
         let count = dialog.snapshots.len();
         match key {
             Key::Named(NamedKey::Escape) => self.close_local_history(),
+            Key::Named(NamedKey::Home) if count > 0 => {
+                dialog.selected = 0;
+                dialog.clear_armed = false;
+                self.request_redraw();
+            }
+            Key::Named(NamedKey::End) if count > 0 => {
+                dialog.selected = count - 1;
+                dialog.clear_armed = false;
+                self.request_redraw();
+            }
             Key::Named(NamedKey::ArrowUp) if count > 0 => {
-                dialog.selected = dialog.selected.saturating_sub(1);
+                dialog.selected = if dialog.selected == 0 {
+                    count - 1
+                } else {
+                    dialog.selected.saturating_sub(1).min(count - 1)
+                };
                 dialog.clear_armed = false;
                 self.request_redraw();
             }
             Key::Named(NamedKey::ArrowDown) if count > 0 => {
-                dialog.selected = (dialog.selected + 1).min(count - 1);
+                dialog.selected = (dialog.selected + 1) % count;
                 dialog.clear_armed = false;
                 self.request_redraw();
             }

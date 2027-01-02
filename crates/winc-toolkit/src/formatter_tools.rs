@@ -4,6 +4,7 @@ mod yaml_format;
 
 use rand::seq::SliceRandom;
 use regex::Regex;
+use serde::Deserialize;
 
 fn escape_text(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -303,7 +304,7 @@ pub fn sql_format_with(
 ) -> Result<String, String> {
     use sqlformat::{Dialect, FormatOptions, Indent, QueryParams};
     let dialect = match dialect {
-        2 | 10 => Dialect::PostgreSql,
+        2 => Dialect::PostgreSql,
         5 => Dialect::SQLServer,
         _ => Dialect::Generic,
     };
@@ -605,14 +606,14 @@ fn serialize_xml_element(
         }
     }
     if children.is_empty() {
-        out.push_str(if minify { "/>" } else { " />" });
+        out.push_str(" />");
         return;
     }
     out.push('>');
     let inline_text = children.len() == 1 && matches!(children[0], XmlNode::Text(_));
     if inline_text {
         if let XmlNode::Text(text) = &children[0] {
-            out.push_str(&xml_escape_text(text));
+            out.push_str(&xml_escape_text(text.trim()));
         }
         out.push_str("</");
         out.push_str(name);
@@ -660,7 +661,7 @@ fn serialize_xml_node(
             minify,
             out,
         ),
-        XmlNode::Text(text) => out.push_str(&xml_escape_text(text)),
+        XmlNode::Text(text) => out.push_str(&xml_escape_text(text.trim())),
         XmlNode::Comment(content) => {
             if !minify {
                 out.push_str(&indent.repeat(depth));
@@ -1215,6 +1216,13 @@ pub fn toml_format_with(
     reorder: bool,
     input: &str,
 ) -> Result<String, String> {
+    const MAX_INPUT_BYTES: usize = 10 * 1024 * 1024;
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "input too large: {} bytes, max {MAX_INPUT_BYTES} bytes",
+            input.len()
+        ));
+    }
     let mut document = input.parse::<toml_edit::DocumentMut>().map_err(|e| {
         let span = e.span();
         let offset = span.as_ref().map_or(0, |range| range.start);
@@ -1242,6 +1250,46 @@ pub fn toml_format_with(
         output = align_toml_entries(&output);
     }
     Ok(output)
+}
+
+/// 统计 YAML 文档数、键数与最大嵌套深度；空输入或解析失败返回零值。
+#[must_use]
+pub fn yaml_stats(input: &str) -> (usize, usize, usize) {
+    if input.trim().is_empty() {
+        return (0, 0, 0);
+    }
+    let mut documents = 0_usize;
+    let mut keys = 0_usize;
+    let mut depth = 0_usize;
+    for document in serde_yaml::Deserializer::from_str(input) {
+        let Ok(value) = serde_yaml::Value::deserialize(document) else {
+            return (0, 0, 0);
+        };
+        documents += 1;
+        yaml_walk_stats(&value, 0, &mut keys, &mut depth);
+    }
+    (documents, keys, depth)
+}
+
+fn yaml_walk_stats(value: &serde_yaml::Value, level: usize, keys: &mut usize, depth: &mut usize) {
+    *depth = (*depth).max(level);
+    match value {
+        serde_yaml::Value::Mapping(mapping) => {
+            *keys += mapping.len();
+            for value in mapping.values() {
+                yaml_walk_stats(value, level + 1, keys, depth);
+            }
+        }
+        serde_yaml::Value::Sequence(sequence) => {
+            for value in sequence {
+                yaml_walk_stats(value, level + 1, keys, depth);
+            }
+        }
+        serde_yaml::Value::Tagged(tagged) => {
+            yaml_walk_stats(&tagged.value, level, keys, depth);
+        }
+        _ => {}
+    }
 }
 
 /// 正则测试：`replace` 为 `None` 时返回全部匹配，否则返回替换结果。
@@ -2019,6 +2067,21 @@ mod tests {
     }
 
     #[test]
+    fn yaml_stats_counts_documents_keys_and_depth() {
+        assert_eq!(yaml_stats(""), (0, 0, 0));
+        assert_eq!(yaml_stats("a: 1\nb:\n  c: 2\n"), (1, 3, 2));
+        assert_eq!(yaml_stats("a: 1\n---\nb: [x, y]\n"), (2, 2, 2));
+        assert_eq!(yaml_stats("a: ["), (0, 0, 0));
+    }
+
+    #[test]
+    fn toml_format_rejects_inputs_over_ten_megabytes() {
+        let big = "x".repeat(10 * 1024 * 1024 + 1);
+        let error = toml_format_with(0, false, false, &big).expect_err("too large");
+        assert!(error.starts_with("input too large: "), "{error}");
+    }
+
+    #[test]
     fn sql_xml_yaml_toml_formatters_work() {
         assert!(sql_format(0, "select * from users where id=1").contains("SELECT"));
         let xml = "<root><a>1</a></root>";
@@ -2131,10 +2194,13 @@ mod tests {
         assert!(xml.contains("a=\"1\"\n  b=\"2\""));
         assert!(xml.contains("<x>1</x>"));
         assert!(xml.contains("<empty />"));
-        assert!(
-            xml_format_with(3, false, "<a><b/></a>")
-                .expect("minify")
-                .contains("<a><b/></a>")
+        assert_eq!(
+            xml_format_with(3, false, "<a><b></b><c> x </c></a>").expect("minify text"),
+            "<a><b /><c>x</c></a>"
+        );
+        assert_eq!(
+            xml_format_with(3, false, "<a><b/></a>").expect("minify"),
+            "<a><b /></a>"
         );
         assert!(xml_format_with(0, false, "<a><b></a>").is_err());
         // 完整良构性校验：重复属性、多根、未定义实体都必须报错，而不是被静默规整。

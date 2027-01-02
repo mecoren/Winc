@@ -70,6 +70,7 @@ tools-json-bytes = { $input } → { $output } bytes · { $ms }ms
 tools-json-error-chip = L{ $line }:C{ $column }
 tools-json-unescape-failed = Unescape failed: input is not a valid JSON string
 tools-execute = Run
+tools-yaml-stats = { $docs } docs · { $keys } keys · depth { $depth }
 tools-base64-config = Configuration
 tools-base64-config-desc = Direction, mode and output format options
 tools-base64-direction = Direction

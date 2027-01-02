@@ -1552,12 +1552,12 @@ fn conditional_config_rows_follow_mode_selection() {
     let mut app = toolkit_app();
     open_generic(&mut app, "sql_formatter");
     paint(&mut app);
-    assert!(has_hit(&app, ToolkitHit::SimpleField(1)));
+    assert!(has_hit(&app, ToolkitHit::SqlSelect(1)));
     press(&mut app, ToolkitHit::SimpleToggle(0));
     paint(&mut app);
     assert!(
-        !has_hit(&app, ToolkitHit::SimpleField(1)),
-        "压缩模式隐藏缩进输入"
+        !has_hit(&app, ToolkitHit::SqlSelect(1)),
+        "压缩模式隐藏缩进选择"
     );
 
     let mut app = toolkit_app();
@@ -4120,4 +4120,67 @@ fn json_formatter_slot_preserves_other_preferences_when_saving_indent() {
         .and_then(|v| v.as_object())
         .expect("indent");
     assert_eq!(indent.get("size").and_then(|v| v.as_u64()), Some(8));
+}
+
+#[test]
+fn sql_formatter_uses_dialect_and_indent_dropdowns() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "sql_formatter");
+    app.run(winc_editor::Command::Insert(
+        "select id, name from users where age > 18".into(),
+    ));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SqlSelect(0)));
+    assert!(has_hit(&app, ToolkitHit::SqlSelect(1)));
+    assert!(!has_hit(&app, ToolkitHit::SimpleField(0)));
+
+    // 打开方言下拉，选择 PostgreSQL（索引 2）。
+    press(&mut app, ToolkitHit::SqlSelect(0));
+    paint(&mut app);
+    assert!(has_hit(&app, ToolkitHit::SqlPick(0, 2)));
+    assert!(has_hit(&app, ToolkitHit::SqlPick(0, 11)));
+    assert!(has_hit(&app, ToolkitHit::SqlMenuDismiss));
+    press(&mut app, ToolkitHit::SqlPick(0, 2));
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.fields[0].text(), "postgresql");
+    assert!(app.toolkit.sql_menu.is_none());
+
+    // 打开缩进下拉，选择 4 空格（索引 1）。
+    press(&mut app, ToolkitHit::SqlSelect(1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SqlPick(1, 1));
+    paint(&mut app);
+    assert_eq!(app.toolkit.simple.fields[1].text(), "4");
+    let output = app.toolkit.generic.output.expect("SQL 输出");
+    let sql = text(&app, output);
+    assert!(sql.contains("\n    id"), "{sql}");
+
+    // 再次打开菜单后点击遮罩关闭。
+    press(&mut app, ToolkitHit::SqlSelect(0));
+    paint(&mut app);
+    app.toolkit_click(ToolkitHit::SqlMenuDismiss);
+    paint(&mut app);
+    assert!(app.toolkit.sql_menu.is_none());
+}
+
+#[test]
+fn yaml_formatter_shows_document_stats() {
+    use winc_i18n::t;
+
+    let mut app = toolkit_app();
+    open_generic(&mut app, "yaml_formatter");
+    app.run(winc_editor::Command::Insert("a: 1\nb:\n  c: 2\n".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::Run);
+    paint(&mut app);
+    let meta = app.toolkit.simple_meta.clone().expect("YAML 统计信息");
+    assert_eq!(
+        meta,
+        t!(
+            "tools-yaml-stats",
+            docs = 1_u64,
+            keys = 3_u64,
+            depth = 2_u64
+        )
+    );
 }

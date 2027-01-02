@@ -352,6 +352,12 @@ pub(crate) enum ToolkitHit {
     ToolIdentity,
     /// 工具页顶部当前工具标识旁的新窗口打开按钮。
     PopOutTool,
+    /// SQL 格式化器配置下拉按钮：0 方言、1 缩进。
+    SqlSelect(usize),
+    /// SQL 格式化器下拉选项：`(0 方言 / 1 缩进, 选项下标)`。
+    SqlPick(usize, usize),
+    /// SQL 格式化器下拉菜单外的遮罩：关闭菜单。
+    SqlMenuDismiss,
     /// 通用工具页的分段选项：选项下标与选中项。
     SimpleOption(usize, usize),
     /// 通用工具页的单行文本选项。
@@ -793,6 +799,8 @@ pub(crate) struct ToolkitState {
     pub regex_highlight_marks: Vec<Selection>,
     /// 颜色转换工具取色器按钮的矩形（绘制时更新，作为取色器浮窗锚点）。
     pub simple_color_picker_anchor: Option<Rect>,
+    /// SQL 格式化器下拉菜单：`(0 方言 / 1 缩进, 锚点 x, 锚点 y)`；`None` 时收起。
+    pub sql_menu: Option<(usize, f32, f32)>,
     /// 文件类工具（PDF / Office）的多文档标签。
     pub simple_file_tabs: HashMap<&'static str, simple::SimpleFileTabs>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
@@ -1390,6 +1398,11 @@ impl App {
         {
             self.toolkit.send_open = false;
         }
+        if self.toolkit.sql_menu.is_some()
+            && !matches!(hit, ToolkitHit::SqlSelect(_) | ToolkitHit::SqlPick(..))
+        {
+            self.toolkit.sql_menu = None;
+        }
         if self.toolkit.regex_panel.is_some()
             && !matches!(
                 hit,
@@ -1528,6 +1541,12 @@ impl App {
             ToolkitHit::ClipboardDetect(index) => self.toolkit_detect_open(index),
             ToolkitHit::ClipboardDismiss => self.toolkit.detect_dismissed = true,
             ToolkitHit::ClipboardBar => {}
+            ToolkitHit::SqlSelect(kind) => self.simple_sql_select(kind),
+            ToolkitHit::SqlPick(kind, value) => self.simple_sql_pick(kind, value),
+            ToolkitHit::SqlMenuDismiss => {
+                self.toolkit.sql_menu = None;
+                self.request_redraw();
+            }
             ToolkitHit::SimpleOption(option, value) => self.simple_choose_option(option, value),
             ToolkitHit::SimpleField(index) => self.set_focus(Focus::ToolkitOption(index)),
             ToolkitHit::SimpleToggle(index) => self.simple_toggle(index),
@@ -1815,6 +1834,7 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
+        self.toolkit.sql_menu = None;
         self.toolkit.regex_panel_rect = None;
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;
@@ -2108,6 +2128,7 @@ impl App {
         self.toolkit.json_menu = None;
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
+        self.toolkit.sql_menu = None;
         self.toolkit.regex_panel_rect = None;
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;

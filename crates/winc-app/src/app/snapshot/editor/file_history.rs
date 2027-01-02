@@ -64,6 +64,17 @@ fn save_snapshots_open_history_restore_and_clear() {
         app.overlays.local_history.as_ref().unwrap().snapshots.len(),
         2
     );
+    // 键盘 Home/End 跳首末版本，方向键循环移动。
+    use winit::keyboard::{Key, NamedKey};
+    app.local_history_key(&Key::Named(NamedKey::End));
+    assert_eq!(app.overlays.local_history.as_ref().unwrap().selected, 1);
+    app.local_history_key(&Key::Named(NamedKey::ArrowDown));
+    assert_eq!(app.overlays.local_history.as_ref().unwrap().selected, 0);
+    app.local_history_key(&Key::Named(NamedKey::ArrowUp));
+    assert_eq!(app.overlays.local_history.as_ref().unwrap().selected, 1);
+    app.local_history_key(&Key::Named(NamedKey::Home));
+    assert_eq!(app.overlays.local_history.as_ref().unwrap().selected, 0);
+    paint(&mut app);
     click_layout(&mut app, |layout| layout.restore);
     paint(&mut app);
     assert!(app.overlays.local_history.is_none());

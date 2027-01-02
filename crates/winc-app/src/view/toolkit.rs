@@ -183,6 +183,9 @@ pub(in crate::view) fn draw_page_overlay(app: &mut App, frame: &mut Frame<'_>) {
     {
         simple::draw_markdown_outline(app, frame);
     }
+    if matches!(app.toolkit_page(), Some(ToolId::Generic(_))) && app.toolkit.sql_menu.is_some() {
+        simple::draw_sql_menu(app, frame);
+    }
     if app.toolkit_page() == Some(ToolId::Generic("regex_tester"))
         && app.toolkit.regex_panel.is_some()
     {
