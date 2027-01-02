@@ -301,6 +301,8 @@ impl App {
             Focus::ToolkitTabRename => self.on_key_toolkit_tab_rename(event, &base, cmd),
             Focus::ToolkitOption(_) => self.on_key_field(event, &base, cmd),
             Focus::ToolkitCell => self.on_key_toolkit_cell(event, &base, cmd),
+            Focus::ToolkitPdfInput(_) => self.on_key_field(event, &base, cmd),
+            Focus::ToolkitPdfForm(_) => self.on_key_toolkit_pdf_form(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
                 self.on_key_search_dialog(event, &base, cmd)
@@ -1219,6 +1221,34 @@ impl App {
                 }
                 Key::Named(NamedKey::Tab) => {
                     self.workbook_commit_edit(Some((0, if shift { -1 } else { 1 })));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.on_key_field(event, base, cmd);
+    }
+
+    /// PDF 表单文本域输入框的按键：Enter 提交、Tab 切到下一个文本域、Esc 恢复原值。
+    pub(in crate::app) fn on_key_toolkit_pdf_form(
+        &mut self,
+        event: &KeyEvent,
+        base: &str,
+        cmd: bool,
+    ) {
+        if !cmd {
+            let shift = self.pointer.modifiers.shift_key();
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.pdf_form_cancel_edit();
+                    return;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.pdf_form_commit_edit(None);
+                    return;
+                }
+                Key::Named(NamedKey::Tab) => {
+                    self.pdf_form_commit_edit(Some(if shift { -1 } else { 1 }));
                     return;
                 }
                 _ => {}

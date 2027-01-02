@@ -59,6 +59,22 @@ impl App {
                 .workbook_edit
                 .as_mut()
                 .map(|edit| &mut edit.field),
+            Focus::ToolkitPdfInput(slot) => {
+                self.toolkit
+                    .pdf_workspace
+                    .as_mut()
+                    .and_then(|workspace| match slot {
+                        0 => Some(&mut workspace.pending_text),
+                        _ => workspace.overlay_text_field.as_mut(),
+                    })
+            }
+            Focus::ToolkitPdfForm(index) => self
+                .toolkit
+                .pdf_workspace
+                .as_mut()
+                .and_then(|workspace| workspace.form_edit.as_mut())
+                .filter(|edit| edit.index == index)
+                .map(|edit| &mut edit.field),
             Focus::ToolkitTabRename => {
                 if self.toolkit.json_tab_rename.is_some() {
                     self.toolkit
@@ -186,6 +202,14 @@ impl App {
                 Focus::Toolkit => self.toolkit_refresh_query(),
                 Focus::ToolkitOption(_) => self.simple_field_edited(),
                 Focus::ToolkitCell => self.workbook_cell_edited(),
+                Focus::ToolkitPdfInput(slot) => {
+                    if slot == 0 {
+                        self.pdf_pending_text_edited();
+                    } else {
+                        self.pdf_overlay_text_edited();
+                    }
+                }
+                Focus::ToolkitPdfForm(_) => self.pdf_form_field_edited(),
                 Focus::ToolkitSearch | Focus::ToolkitTabRename => {}
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {

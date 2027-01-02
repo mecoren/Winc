@@ -190,7 +190,12 @@ fn draw_simple_file_tabs(
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or(tab.path.as_str());
-        let text_w = frame.measure(Font::ui(app.fonts.ui_small), name);
+        let display_name = if tool == "pdf_editor" && tab.dirty {
+            format!("{name} ●")
+        } else {
+            name.to_owned()
+        };
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &display_name);
         let width = (text_w + 42.0).clamp(88.0, 190.0).min(max_x - cx);
         let rect = Rect::new(cx, top, width, height);
         let active = state.active == index;
@@ -221,7 +226,7 @@ fn draw_simple_file_tabs(
         let close = Rect::new(rect.right() - 22.0, rect.y + 3.0, 18.0, 18.0);
         let label = ellipsize(
             frame,
-            name,
+            &display_name,
             app.fonts.ui_small,
             (close.x - rect.x - 14.0).max(1.0),
         );
@@ -1145,6 +1150,11 @@ fn simple_input_rect(app: &App) -> Rect {
 
 /// 在输出窗格上绘制通用工具的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
 pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
+    if matches!(app.toolkit.simple_preview, Some(SimplePreview::Pdf { .. })) {
+        let area = app.layout.editor;
+        super::pdf_workspace::draw_pdf_workspace(app, frame, area);
+        return;
+    }
     let Some(preview) = app.toolkit.simple_preview.clone() else {
         return;
     };
@@ -1517,6 +1527,7 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
         SimplePreview::Workbook(workbook) => {
             draw_workbook_preview(app, frame, area, &workbook);
         }
+        SimplePreview::Pdf { .. } => {}
         SimplePreview::Table(table) => {
             let pad = 10.0_f32;
             let inner = Rect::new(

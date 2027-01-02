@@ -809,6 +809,30 @@ impl App {
         y: f32,
         delta: MouseScrollDelta,
     ) -> bool {
+        if matches!(self.toolkit.simple_preview, Some(SimplePreview::Pdf { .. })) {
+            let (dx, dy) = self.wheel_distance(delta, false);
+            let mut handled = false;
+            if let Some(workspace) = self.toolkit.pdf_workspace.as_mut() {
+                if workspace.panel_rect.is_some_and(|rect| rect.contains(x, y)) {
+                    workspace.panel_scroll = (workspace.panel_scroll - dy)
+                        .clamp(0.0, workspace.panel_max_scroll.max(0.0));
+                    handled = true;
+                } else if workspace
+                    .viewer_rect
+                    .is_some_and(|rect| rect.contains(x, y))
+                    || workspace.pane_rect.is_some_and(|rect| rect.contains(x, y))
+                {
+                    let scroll_delta = if dx.abs() > dy.abs() { dx } else { dy };
+                    workspace.scroll =
+                        (workspace.scroll - scroll_delta).clamp(0.0, workspace.max_scroll.max(0.0));
+                    handled = true;
+                }
+            }
+            if handled {
+                self.request_redraw();
+                return true;
+            }
+        }
         if matches!(
             self.toolkit.simple_preview,
             Some(SimplePreview::Table(_) | SimplePreview::Rows { .. } | SimplePreview::Workbook(_))

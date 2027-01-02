@@ -2668,6 +2668,123 @@ fn office_docx_paragraph_mode_edits_and_export_preserves_package() {
 
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
+fn pdf_workspace_renders_places_annotations_and_confirms_close() {
+    use crate::app::toolkit::{PdfMode, SimplePreview};
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let source = dir.path().join("doc.pdf");
+    std::fs::write(&source, super::pdf_preview::minimal_pdf()).expect("write pdf");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "pdf_editor");
+    app.toolkit_file_opened(&source);
+    paint(&mut app);
+    assert!(matches!(
+        app.toolkit.simple_preview,
+        Some(SimplePreview::Pdf { pages: 1 })
+    ));
+    let workspace = app.toolkit.pdf_workspace.as_ref().expect("PDF 工作区");
+    assert!(!workspace.rendered.is_empty(), "首页应已渲染缓存");
+    let page_rect = workspace.page_rects[0];
+
+    // 文本模式：输入标注文字并点击页面放置（归一化坐标）。
+    press(&mut app, ToolkitHit::PdfMode(PdfMode::Text));
+    paint(&mut app);
+    assert!(
+        has_hit(&app, ToolkitHit::PdfInput),
+        "文本模式应显示文字输入框"
+    );
+    app.toolkit
+        .pdf_workspace
+        .as_mut()
+        .expect("workspace")
+        .pending_text
+        .set_text("Note here");
+    paint(&mut app);
+    click(
+        &mut app,
+        (
+            page_rect.x + page_rect.w * 0.4,
+            page_rect.y + page_rect.h * 0.3,
+        ),
+    );
+    paint(&mut app);
+    let workspace = app.toolkit.pdf_workspace.as_ref().expect("workspace");
+    assert_eq!(workspace.overlays.len(), 1);
+    assert_eq!(
+        workspace.overlays[0].kind,
+        winc_toolkit::pdf_overlay::OverlayKind::Text
+    );
+    assert_eq!(workspace.overlays[0].text, "Note here");
+    assert!(workspace.overlays[0].x > 0.2 && workspace.overlays[0].x < 0.6);
+    assert!(app.toolkit.simple.fields[5].text().contains("Note here"));
+    assert!(app.toolkit.simple_file_tabs["pdf_editor"].tabs[0].dirty);
+
+    // 删除标注。
+    assert!(has_hit(&app, ToolkitHit::PdfOverlayRemove(0)));
+    press(&mut app, ToolkitHit::PdfOverlayRemove(0));
+    paint(&mut app);
+    assert!(
+        app.toolkit
+            .pdf_workspace
+            .as_ref()
+            .expect("workspace")
+            .overlays
+            .is_empty()
+    );
+
+    // 高亮模式点击放置并保存回原文件。
+    press(&mut app, ToolkitHit::PdfMode(PdfMode::Highlight));
+    paint(&mut app);
+    click(
+        &mut app,
+        (
+            page_rect.x + page_rect.w * 0.5,
+            page_rect.y + page_rect.h * 0.5,
+        ),
+    );
+    paint(&mut app);
+    assert_eq!(
+        app.toolkit
+            .pdf_workspace
+            .as_ref()
+            .expect("workspace")
+            .overlays
+            .len(),
+        1
+    );
+    assert!(has_hit(&app, ToolkitHit::PdfSave));
+    press(&mut app, ToolkitHit::PdfSave);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("PDF 输出");
+    assert!(text(&app, output).contains("Saved in place"));
+    assert!(!app.toolkit.simple_file_tabs["pdf_editor"].tabs[0].dirty);
+
+    // 再次修改后关闭标签：弹出保存 / 不保存 / 取消确认框，选择不保存关闭。
+    press(&mut app, ToolkitHit::PdfMode(PdfMode::Strike));
+    paint(&mut app);
+    click(
+        &mut app,
+        (
+            page_rect.x + page_rect.w * 0.5,
+            page_rect.y + page_rect.h * 0.6,
+        ),
+    );
+    paint(&mut app);
+    assert!(app.toolkit.simple_file_tabs["pdf_editor"].tabs[0].dirty);
+    press(&mut app, ToolkitHit::SimpleTabClose(0));
+    paint(&mut app);
+    assert!(app.overlays.alert.is_some(), "未保存修改关闭时应确认");
+    press_alert_button(&mut app, 1);
+    assert!(
+        app.toolkit
+            .simple_file_tabs
+            .get("pdf_editor")
+            .is_none_or(|tabs| tabs.tabs.is_empty())
+    );
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
 fn pdf_editor_exports_text_layer() {
     let dir = tempfile::tempdir().expect("临时目录");
     let source = dir.path().join("doc.pdf");

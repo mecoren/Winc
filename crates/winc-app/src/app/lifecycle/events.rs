@@ -731,6 +731,31 @@ impl App {
         {
             self.focus = Focus::Editor;
         }
+        if matches!(
+            self.focus,
+            Focus::ToolkitPdfInput(_) | Focus::ToolkitPdfForm(_)
+        ) && self.toolkit.pdf_workspace.is_none()
+        {
+            self.focus = Focus::Editor;
+        }
+        if matches!(self.focus, Focus::ToolkitPdfForm(_))
+            && !self
+                .toolkit
+                .pdf_workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.form_edit.is_some())
+        {
+            self.focus = Focus::Editor;
+        }
+        if self.focus == Focus::ToolkitPdfInput(1)
+            && !self
+                .toolkit
+                .pdf_workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.overlay_text_field.is_some())
+        {
+            self.focus = Focus::Editor;
+        }
         if self.focus == Focus::TerminalRename && self.terminal.rename.is_none() {
             self.focus = Focus::Terminal;
         }
@@ -874,6 +899,8 @@ impl App {
             UserEvent::ToolkitMarkdownSaveClose(id) => {
                 self.toolkit_markdown_save_close_by_id(&id);
             }
+            UserEvent::ToolkitPdfClose(index) => self.toolkit_pdf_close_by_index(index),
+            UserEvent::ToolkitPdfSaveClose(index) => self.toolkit_pdf_save_close_by_index(index),
             UserEvent::ToolkitSimpleDone {
                 tool,
                 result,
@@ -881,6 +908,12 @@ impl App {
                 started,
                 record,
             } => self.toolkit_simple_finished(tool, result, input, started, record),
+            UserEvent::ToolkitPdfPage {
+                generation,
+                page,
+                width,
+                result,
+            } => self.pdf_page_rendered(generation, page, width, result),
             UserEvent::RemoteStage => self.remote_stage_changed(),
             UserEvent::RemoteHealth => self.request_redraw(),
             UserEvent::RemoteClosed(target) => self.check_remote(Some(&target)),

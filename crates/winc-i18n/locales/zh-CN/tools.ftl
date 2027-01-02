@@ -327,3 +327,23 @@ tools-workbook-empty = 空工作表
 
 tools-office-paragraph-unsupported = 仅 docx 文档支持段落编辑
 tools-office-paragraph-mode = 段落模式：每行一个段落，保存/导出只改写变更的段落
+
+tools-pdf-mode-select = 选择
+tools-pdf-mode-text = 文本
+tools-pdf-mode-note = 便签
+tools-pdf-mode-highlight = 高亮
+tools-pdf-mode-strike = 删除线
+tools-pdf-pending-text = 标注文字
+tools-pdf-save = 保存
+tools-pdf-form-section = 表单 ({ $count })
+tools-pdf-no-form = 无表单字段
+tools-pdf-overlay-section = 标注 ({ $count })
+tools-pdf-no-overlays = 暂无标注
+tools-pdf-loading = 正在渲染…
+tools-pdf-render-failed = 页面渲染失败: { $reason }
+tools-pdf-text-required = 请先输入标注文字
+tools-pdf-checked = 已选中
+tools-pdf-unchecked = 未选中
+tools-pdf-close-title = 关闭 PDF「{ $title }」？
+tools-pdf-close-dirty-desc = 表单或标注有未保存的修改。
+tools-pdf-discard = 不保存

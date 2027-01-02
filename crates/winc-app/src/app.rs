@@ -509,6 +509,10 @@ pub enum UserEvent {
     ToolkitMarkdownClose(String),
     /// Markdown 文档关闭确认框选择了保存并关闭：文档标识。
     ToolkitMarkdownSaveClose(String),
+    /// PDF 标签关闭确认框选择不保存并关闭：标签下标。
+    ToolkitPdfClose(usize),
+    /// PDF 标签关闭确认框选择保存并关闭：标签下标。
+    ToolkitPdfSaveClose(usize),
     /// 通用工具的长任务（文件夹扫描 / 批量图像处理）在后台完成。
     ToolkitSimpleDone {
         /// 触发任务的工具。
@@ -521,6 +525,19 @@ pub enum UserEvent {
         started: std::time::Instant,
         /// 是否写入执行历史。
         record: bool,
+    },
+    /// PDF 工具页的一页预览已在后台渲染完成。
+    ToolkitPdfPage {
+        /// 工作区代次（切换文档后丢弃旧结果）。
+        generation: u64,
+        /// 页下标（从 0 起）。
+        page: usize,
+        /// 请求的位图宽度（像素）。
+        width: u32,
+        /// 后台写入的渲染结果（界面线程取走）。
+        result: std::sync::Arc<
+            std::sync::Mutex<Option<Result<std::sync::Arc<winc_preview::image::Pixels>, String>>>,
+        >,
     },
     /// 远程选择面板在后台读好了一个目录。
     RemoteListed,
@@ -1326,6 +1343,12 @@ impl App {
                 started,
                 record,
             } => self.toolkit_simple_finished(tool, result, input, started, record),
+            UserEvent::ToolkitPdfPage {
+                generation,
+                page,
+                width,
+                result,
+            } => self.pdf_page_rendered(generation, page, width, result),
             other => debug_assert!(false, "{other:?} 不是后台任务做完的事件"),
         }
     }

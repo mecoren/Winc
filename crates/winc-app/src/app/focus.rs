@@ -23,6 +23,10 @@ pub enum Focus {
     ToolkitOption(usize),
     /// 通用工具页工作簿网格中的单元格输入框。
     ToolkitCell,
+    /// PDF 工具页预览中的文本框（`0` 新标注文字，`1` 选中标注文字）。
+    ToolkitPdfInput(usize),
+    /// PDF 工具页表单面板中的第 `n` 个文本域输入框。
+    ToolkitPdfForm(usize),
     /// 侧栏搜索面板的查找输入。
     GlobalQuery,
     /// 侧栏搜索面板的替换输入。

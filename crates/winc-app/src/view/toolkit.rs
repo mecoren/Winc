@@ -9,6 +9,7 @@ mod codec;
 mod compare;
 mod json_formatter;
 mod json_menu;
+mod pdf_workspace;
 mod sidebar;
 mod simple;
 use winc_theme::{RADIUS_ROW, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W};

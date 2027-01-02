@@ -327,3 +327,23 @@ tools-workbook-empty = Empty sheet
 
 tools-office-paragraph-unsupported = Paragraph editing supports docx documents only
 tools-office-paragraph-mode = Paragraph mode: one paragraph per line; saving/exporting rewrites only changed paragraphs
+
+tools-pdf-mode-select = Select
+tools-pdf-mode-text = Text
+tools-pdf-mode-note = Note
+tools-pdf-mode-highlight = Highlight
+tools-pdf-mode-strike = Strike
+tools-pdf-pending-text = Annotation text
+tools-pdf-save = Save
+tools-pdf-form-section = Form ({ $count })
+tools-pdf-no-form = No form fields
+tools-pdf-overlay-section = Annotations ({ $count })
+tools-pdf-no-overlays = No annotations
+tools-pdf-loading = Rendering…
+tools-pdf-render-failed = Page render failed: { $reason }
+tools-pdf-text-required = Enter annotation text first
+tools-pdf-checked = Checked
+tools-pdf-unchecked = Unchecked
+tools-pdf-close-title = Close PDF "{ $title }"?
+tools-pdf-close-dirty-desc = The form or annotations have unsaved changes.
+tools-pdf-discard = Discard

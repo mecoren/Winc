@@ -17,9 +17,11 @@ mod json_docs;
 mod json_formatter;
 mod markdown_docs;
 pub(super) mod media;
+mod pdf_workspace;
 mod prefs;
 pub(crate) mod simple;
 mod text_compare;
+pub(crate) use pdf_workspace::{PdfMode, PdfWorkspace};
 use simple::SimpleToolState;
 use std::collections::{HashMap, HashSet};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -223,6 +225,11 @@ pub(crate) enum SimplePreview {
         /// 统计信息（帧数 / FPS / 范围）。
         info: String,
     },
+    /// PDF 工具页的页级可视化工作区（详细状态在 `ToolkitState::pdf_workspace`）。
+    Pdf {
+        /// 文档页数。
+        pages: usize,
+    },
 }
 
 /// 「发送到」菜单的目标工具。
@@ -378,6 +385,30 @@ pub(crate) enum ToolkitHit {
     SimpleTableCopyMarkdown,
     /// 表格预览：按当前排序导出 CSV。
     SimpleTableExportCsv,
+    /// PDF 预览：切换标注模式。
+    PdfMode(PdfMode),
+    /// PDF 预览：聚焦新标注文字输入框。
+    PdfInput,
+    /// PDF 预览：缩小。
+    PdfZoomOut,
+    /// PDF 预览：放大。
+    PdfZoomIn,
+    /// PDF 预览：保存表单值与标注。
+    PdfSave,
+    /// PDF 预览：点击页面（坐标为当前指针位置换算）。
+    PdfPage(usize),
+    /// PDF 预览：选中一条标注。
+    PdfOverlaySelect(usize),
+    /// PDF 预览：删除一条标注。
+    PdfOverlayRemove(usize),
+    /// PDF 预览：聚焦选中标注的文字编辑框。
+    PdfOverlayTextInput,
+    /// PDF 表单：聚焦并编辑文本域。
+    PdfFormEdit(usize),
+    /// PDF 表单：切换复选框或循环切换选项。
+    PdfFormToggle(usize),
+    /// PDF 预览空白区域：遮挡与滚动。
+    PdfPane,
     /// Markdown 文档标签：切换到对应文档。
     MarkdownTab(usize),
     /// Markdown 文档标签的关闭按钮。
@@ -733,6 +764,10 @@ pub(crate) struct ToolkitState {
     pub simple_file_tabs: HashMap<&'static str, simple::SimpleFileTabs>,
     /// 通用工具输出区的原生图片预览（二维码 / 色盲四宫格 / PNG 压缩对比）。
     pub simple_preview: Option<SimplePreview>,
+    /// PDF 工具页的页级可视化工作区（预览渲染、表单面板与标注）。
+    pub pdf_workspace: Option<PdfWorkspace>,
+    /// PDF 工作区代次计数（切换文档时递增以丢弃旧渲染结果）。
+    pub pdf_generation: u64,
     /// 通用工具最近一次成功执行的输出元信息（输入/输出字节数与耗时）。
     pub simple_meta: Option<String>,
     /// 表格预览当前排序列与方向：`(列下标, true 为降序)`。
@@ -1204,6 +1239,11 @@ impl App {
         {
             self.workbook_commit_edit(None);
         }
+        if matches!(self.focus, Focus::ToolkitPdfForm(_))
+            && !matches!(hit, ToolkitHit::PdfFormEdit(_))
+        {
+            self.pdf_form_commit_edit(None);
+        }
         if self.toolkit.mode_open && !matches!(hit, ToolkitHit::ModeMenu | ToolkitHit::ModePick(_))
         {
             self.toolkit.mode_open = false;
@@ -1460,6 +1500,18 @@ impl App {
             ToolkitHit::SimpleTableCopyTsv => self.simple_table_copy(false),
             ToolkitHit::SimpleTableCopyMarkdown => self.simple_table_copy(true),
             ToolkitHit::SimpleTableExportCsv => self.simple_table_export_csv(),
+            ToolkitHit::PdfMode(_)
+            | ToolkitHit::PdfInput
+            | ToolkitHit::PdfZoomOut
+            | ToolkitHit::PdfZoomIn
+            | ToolkitHit::PdfSave
+            | ToolkitHit::PdfPage(_)
+            | ToolkitHit::PdfOverlaySelect(_)
+            | ToolkitHit::PdfOverlayRemove(_)
+            | ToolkitHit::PdfOverlayTextInput
+            | ToolkitHit::PdfFormEdit(_)
+            | ToolkitHit::PdfFormToggle(_)
+            | ToolkitHit::PdfPane => self.pdf_click(hit),
             ToolkitHit::MarkdownTab(index) => self.markdown_switch_doc(index),
             ToolkitHit::MarkdownTabClose(index) => self.markdown_request_close_doc(index),
             ToolkitHit::MarkdownTabNew => self.markdown_new_doc(),
@@ -1695,6 +1747,7 @@ impl App {
         self.toolkit.regex_panel_rect = None;
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;
+        self.toolkit.pdf_workspace = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;
@@ -1985,6 +2038,7 @@ impl App {
         self.toolkit.regex_panel_rect = None;
         self.reset_workbook_state();
         self.toolkit.simple_preview = None;
+        self.toolkit.pdf_workspace = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
         self.toolkit.simple_table_rect = None;

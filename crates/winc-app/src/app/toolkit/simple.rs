@@ -932,6 +932,8 @@ pub(crate) struct SimpleFileTab {
     pub output: String,
     /// Word 文档是否处于「编辑段落」模式（每行一个真实段落）。
     pub paragraph_mode: bool,
+    /// 是否有未保存的表单 / 标注修改（PDF 关闭前确认）。
+    pub dirty: bool,
 }
 
 /// 文件类工具的多文档工作区。
@@ -4215,6 +4217,7 @@ pub(crate) fn picks_folder(tool_id: &str, choices: &[usize; MAX_CHOICES]) -> boo
 impl App {
     /// 计算当前通用工具的图片 / 表格预览，并更新输出区预览状态。
     pub(super) fn simple_refresh_preview(&mut self) {
+        self.pdf_sync_workspace();
         let preview = self.compute_simple_preview();
         if !matches!(
             preview,
@@ -4570,6 +4573,15 @@ impl App {
                 let shades = preview_shades(&hex)?;
                 Some(SimplePreview::Color { hex, shades, rows })
             }
+            "pdf_editor" => {
+                let workspace = self.toolkit.pdf_workspace.as_ref()?;
+                if workspace.pages.is_empty() {
+                    return None;
+                }
+                Some(SimplePreview::Pdf {
+                    pages: workspace.pages.len(),
+                })
+            }
             "office_editor" => {
                 let source = self.toolkit.simple.fields[0].text().trim().to_owned();
                 let ext = std::path::Path::new(&source)
@@ -4895,6 +4907,7 @@ impl App {
         self.toolkit.simple_table_rect = None;
         self.toolkit.simple_matrix = false;
         self.toolkit.simple_table_export = false;
+        self.toolkit.pdf_workspace = None;
         if id == "markdown_editor" {
             self.markdown_ensure_docs();
             if let Some(doc) = self.markdown_active_doc() {
@@ -5139,6 +5152,11 @@ impl App {
 
     /// 输入框内容变化后触发自动执行（由字段编辑逻辑调用）。
     pub(crate) fn simple_field_edited(&mut self) {
+        if self.toolkit.active == Some(ToolId::Generic("pdf_editor"))
+            && matches!(self.focus, Focus::ToolkitOption(4 | 5))
+        {
+            self.mark_pdf_tab_dirty();
+        }
         self.simple_auto_run();
     }
 
@@ -5249,7 +5267,11 @@ impl App {
             };
             Ok(format!("Saved in place: {source}{suffix}"))
         })();
+        let saved = result.is_ok();
         self.pdf_finish_action(tool, result);
+        if saved {
+            self.clear_pdf_tab_dirty();
+        }
     }
 
     /// 导出 PDF 文本层为文本文件（默认源文件旁 `-text.txt` 或输出字段指定）。
@@ -5411,7 +5433,6 @@ impl App {
         })();
         self.pdf_finish_action(tool, result);
     }
-
     /// PDF 页面导出为图片：按页面范围与倍率渲染并写到 PDF 同目录的 `-page-N.png/.jpg`。
     pub(super) fn pdf_export_pages(&mut self) {
         let Some(tool) = self.toolkit.active else {
@@ -5837,6 +5858,7 @@ impl App {
     /// 打开文件类工具（PDF / Office）的文档标签：同路径复用并激活，否则新建标签。
     pub(super) fn simple_file_tab_open(&mut self, tool: &'static str, path: &std::path::Path) {
         self.reset_workbook_state();
+        self.toolkit.pdf_workspace = None;
         self.simple_file_tab_sync(tool);
         let path_text = path.to_string_lossy().into_owned();
         let mut state = SimpleToolState::default();
@@ -5856,6 +5878,7 @@ impl App {
                 fields: state.fields,
                 output: String::new(),
                 paragraph_mode: false,
+                dirty: false,
             });
             entry.tabs.len() - 1
         };
@@ -5867,7 +5890,7 @@ impl App {
     }
 
     /// 把当前字段与输出写回当前活动标签，供切换或关闭前保存。
-    fn simple_file_tab_sync(&mut self, tool: &'static str) {
+    pub(super) fn simple_file_tab_sync(&mut self, tool: &'static str) {
         let fields = self.toolkit.simple.fields.clone();
         let output = self
             .toolkit
@@ -5884,7 +5907,7 @@ impl App {
     }
 
     /// 把活动标签的字段与输出加载回工具状态。
-    fn simple_file_tab_apply(&mut self, tool: &'static str) {
+    pub(super) fn simple_file_tab_apply(&mut self, tool: &'static str) {
         let Some(tab) = self
             .toolkit
             .simple_file_tabs
@@ -5920,11 +5943,13 @@ impl App {
             return;
         }
         self.reset_workbook_state();
+        self.toolkit.pdf_workspace = None;
         self.simple_file_tab_sync(id);
         if let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) {
             tabs.active = index;
         }
         self.simple_file_tab_apply(id);
+        self.simple_refresh_preview();
         self.request_redraw();
     }
 
@@ -5936,7 +5961,60 @@ impl App {
         if !uses_file_tabs(id) {
             return;
         }
+        if id == "pdf_editor" {
+            self.simple_file_tab_sync(id);
+            let dirty = self
+                .toolkit
+                .simple_file_tabs
+                .get(id)
+                .and_then(|tabs| tabs.tabs.get(index))
+                .is_some_and(|tab| tab.dirty);
+            if dirty {
+                let path = self
+                    .toolkit
+                    .simple_file_tabs
+                    .get(id)
+                    .and_then(|tabs| tabs.tabs.get(index))
+                    .map_or(String::new(), |tab| tab.path.clone());
+                let title = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or(path);
+                let message = t!("tools-pdf-close-title", title = title.as_str());
+                let detail = t!("tools-pdf-close-dirty-desc");
+                let buttons = vec![
+                    crate::app::lifecycle::alert::AlertButton::new(t!("tools-pdf-save")),
+                    crate::app::lifecycle::alert::AlertButton::destructive(t!("tools-pdf-discard")),
+                    crate::app::lifecycle::alert::AlertButton::cancel(t!("common-cancel")),
+                ];
+                self.show_alert(
+                    &message,
+                    &detail,
+                    buttons,
+                    None,
+                    move |choice, _| match choice {
+                        0 => Some(crate::app::UserEvent::ToolkitPdfSaveClose(index)),
+                        1 => Some(crate::app::UserEvent::ToolkitPdfClose(index)),
+                        _ => None,
+                    },
+                );
+                self.request_redraw();
+                return;
+            }
+        }
+        self.simple_file_tab_close_now(index);
+    }
+
+    /// 直接关闭文件类工具的标签（不弹未保存确认）。
+    pub(super) fn simple_file_tab_close_now(&mut self, index: usize) {
+        let Some(ToolId::Generic(id)) = self.toolkit.active else {
+            return;
+        };
+        if !uses_file_tabs(id) {
+            return;
+        }
         self.reset_workbook_state();
+        self.toolkit.pdf_workspace = None;
         self.simple_file_tab_sync(id);
         let remaining = {
             let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) else {
@@ -5971,6 +6049,7 @@ impl App {
         } else {
             self.simple_file_tab_apply(id);
         }
+        self.simple_refresh_preview();
         self.request_redraw();
     }
 
