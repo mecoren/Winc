@@ -142,12 +142,21 @@ impl App {
     ///
     /// 文件树、快速打开等窗口内的入口将项目文件作为文本打开。
     pub(in crate::app) fn open_from_outside(&mut self, path: &Path) {
+        self.open_from_outside_with(path, true);
+    }
+
+    /// 同 [`Self::open_from_outside`]；`allow_markdown` 为 `false` 时 `.md` 留在编辑器中打开。
+    pub(in crate::app) fn open_from_outside_with(&mut self, path: &Path, allow_markdown: bool) {
         if is_project(path) {
             self.open_folder(path);
             return;
         }
         let mapped = (self.link.shared).wsl_project_file(path, self.link.key);
         let path = mapped.as_deref().unwrap_or(path);
+        if self.toolkit_open_external_path(path, allow_markdown) {
+            self.note_opened_file(path);
+            return;
+        }
         self.open_path(path);
         self.note_opened_file(path);
     }

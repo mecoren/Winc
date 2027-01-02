@@ -244,6 +244,10 @@ impl App {
     /// 在编辑区的落点 `drop` 打开文件 `path`：贴近窗格的一边时在那一侧拆出的新窗格里打开，否则在
     /// 落点所在的窗格里打开。
     pub(super) fn open_dropped(&mut self, path: &Path, drop: PaneDrop) {
+        if self.toolkit_open_external_path(path, false) {
+            self.note_opened_file(path);
+            return;
+        }
         if let Some(edge) = drop.edge {
             self.open_dropped_in_split(path, drop.pane, edge);
         } else {
@@ -258,7 +262,8 @@ impl App {
     /// 选中它。
     pub(in crate::app) fn drop_plain(&mut self, path: &Path, into: Option<PathBuf>) {
         let Some(dir) = into else {
-            self.open_from_outside(path);
+            // 拖入编辑区：`.md` 保持编辑器打开，`.pdf` / Office 仍分流到对应工具。
+            self.open_from_outside_with(path, false);
             return;
         };
         // 文件树里的路径是打开时的写法，比较之前换成同一写法（见 `Editor::document_path`）。

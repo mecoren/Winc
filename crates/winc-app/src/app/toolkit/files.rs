@@ -16,6 +16,23 @@ fn extension_allowed(path: &Path, extensions: &[&str]) -> bool {
         .any(|allowed| ext.eq_ignore_ascii_case(allowed))
 }
 
+/// 从窗口外打开的文件按扩展名映射到对应工具（与 qraft 的 `open-file-routing` 同口径）。
+///
+/// `allow_markdown` 为 `false` 时 `.md` 不映射，留在编辑器中打开（拖入编辑区时用户意图直接编辑）。
+fn external_tool_for_path(path: &Path, allow_markdown: bool) -> Option<ToolId> {
+    let ext = path.extension().and_then(|ext| ext.to_str())?;
+    let ext = ext.to_ascii_lowercase();
+    let id = match ext.as_str() {
+        "md" | "markdown" | "mdx" if allow_markdown => "markdown_editor",
+        "pdf" => "pdf_editor",
+        "docx" | "docm" | "xlsx" | "xlsm" | "pptx" | "pptm" | "doc" | "xls" | "ppt" => {
+            "office_editor"
+        }
+        _ => return None,
+    };
+    ToolId::from_id(id)
+}
+
 impl App {
     /// 图片 / 视频类通用工具：把剪贴板中的图片文件或原始图片粘贴为工具输入源。
     ///
@@ -116,6 +133,33 @@ impl App {
             return None;
         }
         Some(path)
+    }
+
+    /// 从窗口外打开的文件按扩展名分流到 Markdown / PDF / Office 工具。
+    ///
+    /// `allow_markdown` 为 `false` 时 `.md` 仍交给编辑器（拖入编辑区时用户意图直接编辑）；
+    /// 远端路径与未启用工具箱时不分流，保持原有编辑器打开路径。返回是否已交给工具打开。
+    pub(in crate::app) fn toolkit_open_external_path(
+        &mut self,
+        path: &Path,
+        allow_markdown: bool,
+    ) -> bool {
+        if !self.tools_enabled() || self.toolkit.standalone || winc_backend::is_remote(path) {
+            return false;
+        }
+        let Some(tool) = external_tool_for_path(path, allow_markdown) else {
+            return false;
+        };
+        if !winc_backend::fs::is_file(path) {
+            return false;
+        }
+        if self.toolkit.active != Some(tool) {
+            self.toolkit_open(tool);
+        }
+        self.toolkit_file_opened(path);
+        self.relayout();
+        self.request_redraw();
+        true
     }
 
     /// 文件选择完成：JSON 读入文本、Base64 读入字节并立即编码。

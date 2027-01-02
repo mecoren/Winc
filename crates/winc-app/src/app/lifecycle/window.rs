@@ -164,6 +164,15 @@ impl App {
                     continue;
                 }
             }
+            if target.pos.is_none() && self.toolkit_open_external_path(&target.path, true) {
+                self.note_opened_file(&target.path);
+                if answer.is_some()
+                    && let Some(doc) = self.editor.active()
+                {
+                    ids.push(doc.id);
+                }
+                continue;
+            }
             self.open_path_or_new(&target.path, target.pos);
             if answer.is_some()
                 && let Some(doc) = self.editor.active()
