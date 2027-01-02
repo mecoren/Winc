@@ -300,6 +300,7 @@ impl App {
             Focus::ToolkitSearch => self.on_key_toolkit_search(event, &base, cmd),
             Focus::ToolkitTabRename => self.on_key_toolkit_tab_rename(event, &base, cmd),
             Focus::ToolkitOption(_) => self.on_key_field(event, &base, cmd),
+            Focus::ToolkitCell => self.on_key_toolkit_cell(event, &base, cmd),
             Focus::Picker => self.on_key_picker(event, &base, cmd),
             Focus::SearchDialog | Focus::SearchMask | Focus::SearchExclude => {
                 self.on_key_search_dialog(event, &base, cmd)
@@ -1203,6 +1204,29 @@ impl App {
     /// `Shift` 扩展选区。
     ///
     /// `⌘V` 粘贴（Windows 和 Linux 上还有 `⇧Insert`）按焦点分派，见 `App::paste`。
+    /// 处理工作簿单元格输入框的按键：Enter 提交、Tab 提交并移到相邻单元格、Esc 取消。
+    pub(in crate::app) fn on_key_toolkit_cell(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
+        if !cmd {
+            let shift = self.pointer.modifiers.shift_key();
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.workbook_cancel_edit();
+                    return;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    self.workbook_commit_edit(None);
+                    return;
+                }
+                Key::Named(NamedKey::Tab) => {
+                    self.workbook_commit_edit(Some((0, if shift { -1 } else { 1 })));
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.on_key_field(event, base, cmd);
+    }
+
     pub(in crate::app) fn on_key_field(&mut self, event: &KeyEvent, base: &str, cmd: bool) {
         let shift = self.pointer.modifiers.shift_key();
         let mac = cfg!(target_os = "macos");

@@ -811,15 +811,17 @@ impl App {
     ) -> bool {
         if matches!(
             self.toolkit.simple_preview,
-            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. })
+            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. } | SimplePreview::Workbook(_))
         ) && self
             .toolkit
             .simple_table_rect
             .is_some_and(|rect| rect.contains(x, y))
         {
             let (dx, dy) = self.wheel_distance(delta, false);
-            if matches!(self.toolkit.simple_preview, Some(SimplePreview::Table(_)))
-                && (self.pointer.modifiers.shift_key() || dx.abs() > dy.abs())
+            if matches!(
+                self.toolkit.simple_preview,
+                Some(SimplePreview::Table(_) | SimplePreview::Workbook(_))
+            ) && (self.pointer.modifiers.shift_key() || dx.abs() > dy.abs())
             {
                 let delta = if self.pointer.modifiers.shift_key() && dy != 0.0 {
                     dy

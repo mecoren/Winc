@@ -320,3 +320,7 @@ tools-markdown-rich-copied = Copied as rich text
 tools-markdown-html-copied = Copied HTML source
 tools-markdown-copy-failed = Copy failed
 tools-markdown-print-failed = Could not open the browser to print: { $error }
+
+tools-workbook-sheet-stats = { $rows } rows × { $cols } columns
+tools-workbook-readonly-large = Sheet exceeds 2000 rows or 100 columns; editing disabled
+tools-workbook-empty = Empty sheet

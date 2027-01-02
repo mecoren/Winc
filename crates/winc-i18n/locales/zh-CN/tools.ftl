@@ -320,3 +320,7 @@ tools-markdown-rich-copied = 已复制为富文本
 tools-markdown-html-copied = 已复制 HTML 源码
 tools-markdown-copy-failed = 复制失败
 tools-markdown-print-failed = 无法打开浏览器打印: { $error }
+
+tools-workbook-sheet-stats = { $rows } 行 × { $cols } 列
+tools-workbook-readonly-large = 表格超出 2000 行或 100 列，已切换为只读
+tools-workbook-empty = 空工作表

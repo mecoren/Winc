@@ -6,7 +6,7 @@ use crate::app::toolkit::simple::{
     ACTIONS_PER_ROW, FIELDS_PER_ROW, SIMPLE_PAD_Y, SIMPLE_ROW_H, TOGGLES_PER_ROW, action_visible,
     actions, config_h, extras, field_visible, option_visible, spec, toggle_visible, uses_file_tabs,
 };
-use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H};
+use crate::app::toolkit::{RegexPanel, SimplePreview, TOOL_HEADER_H, WorkbookPreview};
 use winc_i18n::Locale;
 use winc_theme::RADIUS_ROW;
 
@@ -1514,6 +1514,9 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
                 area,
             );
         }
+        SimplePreview::Workbook(workbook) => {
+            draw_workbook_preview(app, frame, area, &workbook);
+        }
         SimplePreview::Table(table) => {
             let pad = 10.0_f32;
             let inner = Rect::new(
@@ -1745,6 +1748,274 @@ pub(super) fn draw_simple_preview(app: &mut App, frame: &mut Frame<'_>) {
     app.hits
         .toolkit_overlay
         .push((area, ToolkitHit::SimplePreviewPane));
+}
+
+/// 工作簿网格的布局尺寸（逻辑像素）。
+const WORKBOOK_COL_W: f32 = 112.0;
+const WORKBOOK_ROW_H: f32 = 24.0;
+const WORKBOOK_HEADER_H: f32 = 24.0;
+const WORKBOOK_INDEX_W: f32 = 44.0;
+const WORKBOOK_TAB_H: f32 = 28.0;
+const WORKBOOK_FOOTER_H: f32 = 22.0;
+
+/// 列序号转为 Excel 列标（0 → A，25 → Z，26 → AA）。
+fn workbook_column_label(index: usize) -> String {
+    let mut label = String::new();
+    let mut n = index as i64;
+    while n >= 0 {
+        label.insert(0, (b'A' + (n % 26) as u8) as char);
+        n = n / 26 - 1;
+    }
+    label
+}
+
+/// 绘制 Office 工作簿网格：工作表标签、行列标题、可滚动单元格与底部状态。
+fn draw_workbook_preview(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    workbook: &WorkbookPreview,
+) {
+    let palette = std::sync::Arc::clone(&app.palette);
+    let p = &*palette;
+    let pad = 10.0_f32;
+    let inner = Rect::new(
+        area.x + pad,
+        area.y + pad,
+        (area.w - pad * 2.0).max(1.0),
+        (area.h - pad * 2.0).max(1.0),
+    );
+
+    // 工作表标签栏。
+    let tabs = Rect::new(inner.x, inner.y, inner.w, WORKBOOK_TAB_H);
+    let mut tx = tabs.x;
+    let button_h = 22.0_f32;
+    for (index, sheet) in workbook.sheets.iter().enumerate() {
+        if tx + 48.0 > tabs.right() {
+            break;
+        }
+        let text_w = frame.measure(Font::ui(app.fonts.ui_small), &sheet.name);
+        let width = (text_w + 22.0).clamp(56.0, 160.0).min(tabs.right() - tx);
+        let rect = Rect::new(tx, tabs.y + (tabs.h - button_h) / 2.0, width, button_h);
+        let active = index == workbook.active;
+        let hit = ToolkitHit::WorkbookSheet(index);
+        let hovered = app.pointer.hover == Hover::Toolkit(hit);
+        let fill = if active {
+            p.selected
+        } else if hovered {
+            p.hover
+        } else {
+            p.sidebar_bg
+        };
+        frame.rect_clipped(rect, RADIUS_ROW, fill, area);
+        let border = Stroke::rounded_rect(rect, RADIUS_ROW);
+        frame.stroke(
+            &border,
+            1.0,
+            if active || hovered {
+                p.accent
+            } else {
+                p.border
+            },
+            area,
+        );
+        let label = ellipsize(
+            frame,
+            &sheet.name,
+            app.fonts.ui_small,
+            (rect.w - 12.0).max(1.0),
+        );
+        ui_text_small(
+            frame,
+            app,
+            rect.x + 6.0,
+            rect,
+            &label,
+            if active { p.text } else { p.text_muted },
+            area,
+        );
+        let hit_rect = rect.intersect(area);
+        if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+            app.hits.toolkit_overlay.push((hit_rect, hit));
+        }
+        tx += width + 4.0;
+    }
+
+    // 底部状态摘要。
+    let footer = Rect::new(
+        inner.x,
+        inner.bottom() - WORKBOOK_FOOTER_H,
+        inner.w,
+        WORKBOOK_FOOTER_H,
+    );
+    let summary = ellipsize(frame, &workbook.summary, app.fonts.ui_small, footer.w);
+    ui_text_small(frame, app, footer.x, footer, &summary, p.text_muted, area);
+
+    // 网格区域。
+    let grid = Rect::new(
+        inner.x,
+        tabs.bottom() + 4.0,
+        inner.w,
+        (footer.y - tabs.bottom() - 8.0).max(1.0),
+    );
+    frame.rect_clipped(grid, RADIUS_ROW, p.editor_bg, area);
+    let border = Stroke::rounded_rect(grid, RADIUS_ROW);
+    frame.stroke(&border, 1.0, p.border, area);
+    let Some(sheet) = workbook.sheets.get(workbook.active) else {
+        return;
+    };
+    let rows = sheet.rows.len();
+    let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
+    if rows == 0 || cols == 0 {
+        let empty = t!("tools-workbook-empty");
+        ui_text_small(frame, app, grid.x + 12.0, grid, empty, p.text_dim, grid);
+        app.hits
+            .toolkit_overlay
+            .push((grid.intersect(area), ToolkitHit::SimplePreviewPane));
+        return;
+    }
+    let header_h = WORKBOOK_HEADER_H;
+    let body = Rect::new(
+        grid.x,
+        grid.y + header_h,
+        grid.w,
+        (grid.h - header_h).max(1.0),
+    );
+    let visible_w = (body.w - WORKBOOK_INDEX_W).max(1.0);
+    let max_scroll_x = (cols as f32 * WORKBOOK_COL_W - visible_w).max(0.0);
+    let max_scroll_y = (rows as f32 * WORKBOOK_ROW_H - body.h).max(0.0);
+    app.toolkit.simple_table_max_scroll_x = max_scroll_x;
+    app.toolkit.simple_table_max_scroll = max_scroll_y;
+    let scroll_x = app.toolkit.simple_table_scroll_x.clamp(0.0, max_scroll_x);
+    app.toolkit.simple_table_scroll_x = scroll_x;
+    let scroll_y = app.toolkit.simple_table_scroll.clamp(0.0, max_scroll_y);
+    app.toolkit.simple_table_scroll = scroll_y;
+    app.toolkit.simple_table_rect = Some(grid);
+
+    let first_col = (scroll_x / WORKBOOK_COL_W).floor() as usize;
+    let col_offset = scroll_x - first_col as f32 * WORKBOOK_COL_W;
+
+    // 左上角与列标题。
+    let corner = Rect::new(grid.x, grid.y, WORKBOOK_INDEX_W, header_h);
+    frame.rect_clipped(corner, 0.0, p.sidebar_bg, grid);
+    for column in first_col..cols {
+        let cx =
+            grid.x + WORKBOOK_INDEX_W + (column - first_col) as f32 * WORKBOOK_COL_W - col_offset;
+        if cx >= grid.right() {
+            break;
+        }
+        let left = cx.max(grid.x + WORKBOOK_INDEX_W);
+        let right = (cx + WORKBOOK_COL_W).min(grid.right());
+        if right <= left {
+            continue;
+        }
+        let cell = Rect::new(left, grid.y, right - left, header_h);
+        frame.rect_clipped(cell, 0.0, p.sidebar_bg, grid);
+        let label = workbook_column_label(column);
+        ui_text_small(frame, app, cell.x + 6.0, cell, &label, p.text_muted, grid);
+        frame.rect_clipped(
+            Rect::new(cell.right() - 1.0, cell.y, 1.0, cell.h),
+            0.0,
+            p.border,
+            grid,
+        );
+    }
+
+    // 行与单元格。
+    let first_row = (scroll_y / WORKBOOK_ROW_H).floor() as usize;
+    let row_offset = scroll_y - first_row as f32 * WORKBOOK_ROW_H;
+    let mut y = body.y - row_offset;
+    for row in first_row..rows {
+        if y >= body.bottom() {
+            break;
+        }
+        if y + WORKBOOK_ROW_H <= body.y {
+            y += WORKBOOK_ROW_H;
+            continue;
+        }
+        let row_cells = &sheet.rows[row];
+        let index_cell = Rect::new(grid.x, y, WORKBOOK_INDEX_W, WORKBOOK_ROW_H);
+        frame.rect_clipped(index_cell, 0.0, p.sidebar_bg, body);
+        let number = (row + 1).to_string();
+        ui_text_small(
+            frame,
+            app,
+            index_cell.x + 6.0,
+            index_cell,
+            &number,
+            p.text_muted,
+            body,
+        );
+        frame.rect_clipped(
+            Rect::new(index_cell.right() - 1.0, index_cell.y, 1.0, index_cell.h),
+            0.0,
+            p.border,
+            body,
+        );
+        for column in first_col..cols {
+            let cx = grid.x + WORKBOOK_INDEX_W + (column - first_col) as f32 * WORKBOOK_COL_W
+                - col_offset;
+            if cx >= grid.right() {
+                break;
+            }
+            let left = cx.max(grid.x + WORKBOOK_INDEX_W);
+            let right = (cx + WORKBOOK_COL_W).min(grid.right());
+            if right <= left {
+                continue;
+            }
+            let cell = Rect::new(left, y, right - left, WORKBOOK_ROW_H);
+            let hit = ToolkitHit::WorkbookCell(row, column);
+            let selected = workbook.selected == Some((row, column));
+            let editing = app
+                .toolkit
+                .workbook_edit
+                .as_ref()
+                .is_some_and(|edit| edit.row == row && edit.col == column);
+            if editing {
+                if let Some(mut edit) = app.toolkit.workbook_edit.take() {
+                    frame.rect_clipped(cell, 0.0, p.editor_bg, body);
+                    let field_rect = Rect::new(
+                        cell.x + 1.0,
+                        cell.y + 1.0,
+                        (cell.w - 2.0).max(1.0),
+                        (cell.h - 2.0).max(1.0),
+                    );
+                    let caret = draw_bar_field(app, frame, field_rect, &mut edit.field, "", true);
+                    frame.stroke(&Stroke::rounded_rect(cell, 0.0), 1.0, p.accent, body);
+                    app.toolkit.workbook_edit = Some(edit);
+                    if let Some(caret) = caret {
+                        app.ime.cursor = Some(caret);
+                    }
+                }
+            } else {
+                if selected {
+                    frame.rect_clipped(cell, 0.0, p.selected, body);
+                } else if app.pointer.hover == Hover::Toolkit(hit) {
+                    frame.rect_clipped(cell, 0.0, p.hover, body);
+                }
+                let value = row_cells.get(column).map_or("", String::as_str);
+                let text = ellipsize(frame, value, app.fonts.ui_small, (cell.w - 12.0).max(1.0));
+                ui_text_small(frame, app, cell.x + 5.0, cell, &text, p.text, body);
+            }
+            frame.rect_clipped(
+                Rect::new(cell.right() - 1.0, cell.y, 1.0, cell.h),
+                0.0,
+                p.border,
+                body,
+            );
+            let hit_rect = cell.intersect(body);
+            if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
+                app.hits.toolkit_overlay.push((hit_rect, hit));
+            }
+        }
+        frame.rect_clipped(
+            Rect::new(body.x, y + WORKBOOK_ROW_H - 1.0, body.w, 1.0),
+            0.0,
+            p.border,
+            body,
+        );
+        y += WORKBOOK_ROW_H;
+    }
 }
 
 /// 绘制单个预览卡片：标题 + 居中缩放后的图片。

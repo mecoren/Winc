@@ -54,6 +54,11 @@ impl App {
             Focus::Toolkit => Some(&mut self.toolkit.query_field),
             Focus::ToolkitSearch => Some(&mut self.toolkit.search),
             Focus::ToolkitOption(index) => self.toolkit.simple.fields.get_mut(index),
+            Focus::ToolkitCell => self
+                .toolkit
+                .workbook_edit
+                .as_mut()
+                .map(|edit| &mut edit.field),
             Focus::ToolkitTabRename => {
                 if self.toolkit.json_tab_rename.is_some() {
                     self.toolkit
@@ -180,6 +185,7 @@ impl App {
                 Focus::PageField => self.page_field_edited(),
                 Focus::Toolkit => self.toolkit_refresh_query(),
                 Focus::ToolkitOption(_) => self.simple_field_edited(),
+                Focus::ToolkitCell => self.workbook_cell_edited(),
                 Focus::ToolkitSearch | Focus::ToolkitTabRename => {}
                 // 筛选后列表变短，滚动位置回到顶部。
                 Focus::KeySearch => {

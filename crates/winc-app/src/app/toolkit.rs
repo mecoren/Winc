@@ -117,6 +117,43 @@ pub(crate) struct SimpleTable {
     pub sortable: bool,
 }
 
+/// Office 工作簿网格预览中的一张工作表。
+#[derive(Debug, Clone)]
+pub(crate) struct WorkbookSheet {
+    /// 工作表名称。
+    pub name: String,
+    /// 行 × 列单元格文本。
+    pub rows: Vec<Vec<String>>,
+}
+
+/// 通用工具输出区的原生工作簿网格预览（对应 qraft 的 `ExcelView`）。
+#[derive(Debug, Clone)]
+pub(crate) struct WorkbookPreview {
+    /// 全部工作表。
+    pub sheets: Vec<WorkbookSheet>,
+    /// 当前激活的工作表下标。
+    pub active: usize,
+    /// 当前选中的单元格（行、列，从 0 起）。
+    pub selected: Option<(usize, usize)>,
+    /// 底部工作表状态摘要。
+    pub summary: String,
+    /// 当前工作表是否超出可编辑上限（2000 行或 100 列）。
+    pub read_only: bool,
+}
+
+/// 正在编辑的工作簿单元格状态。
+#[derive(Debug)]
+pub(crate) struct WorkbookCellEdit {
+    /// 行下标（从 0 起）。
+    pub row: usize,
+    /// 列下标（从 0 起）。
+    pub col: usize,
+    /// 编辑前的单元格文本（Esc 取消时恢复）。
+    pub original: String,
+    /// 单元格输入框。
+    pub field: TextField,
+}
+
 /// 通用工具输出区的原生预览（对应 qraft 的图片卡片 / 表格面板）。
 #[derive(Debug, Clone)]
 pub(crate) enum SimplePreview {
@@ -161,6 +198,8 @@ pub(crate) enum SimplePreview {
     },
     /// 原生表格预览：JSON 数组表格与重复检测统计表。
     Table(SimpleTable),
+    /// Office 工作簿网格预览：多个工作表与可编辑单元格。
+    Workbook(WorkbookPreview),
     /// 结构化字段卡片：标签与值成对展示，点击行复制值。
     Rows {
         /// 字段行（标签、值）。
@@ -325,6 +364,10 @@ pub(crate) enum ToolkitHit {
     SimplePreviewPane,
     /// 颜色转换预览：点击取值行复制对应文本。
     SimplePreviewCopy(usize),
+    /// 工作簿网格：切换工作表。
+    WorkbookSheet(usize),
+    /// 工作簿网格：选中/编辑单元格（行、列）。
+    WorkbookCell(usize, usize),
     /// 时间戳转换器：复制当前毫秒时间戳。
     TimestampCopyNow,
     /// 表格预览：点击第 `col` 列表头排序（升序 → 降序 → 取消）。
@@ -708,6 +751,12 @@ pub(crate) struct ToolkitState {
     pub simple_table_max_scroll_x: f32,
     /// 表格预览的屏幕矩形（绘制时更新，滚轮命中用）。
     pub simple_table_rect: Option<Rect>,
+    /// Office 工作簿网格当前激活的工作表下标。
+    pub workbook_sheet: usize,
+    /// Office 工作簿网格当前选中的单元格。
+    pub workbook_selected: Option<(usize, usize)>,
+    /// 正在编辑的单元格（输入框、原始值与坐标）。
+    pub workbook_edit: Option<WorkbookCellEdit>,
     /// 文本比较打开文件的目标侧：`true` 为文本 B。
     pub compare_open_side: Option<bool>,
     /// Base64 的转换方向。
@@ -1147,6 +1196,14 @@ impl App {
 
     /// 处理工具箱面板、工具标签与工具页上的点击。
     pub(in crate::app) fn toolkit_click(&mut self, hit: ToolkitHit) {
+        if self.focus == Focus::ToolkitCell
+            && !matches!(
+                hit,
+                ToolkitHit::WorkbookCell(..) | ToolkitHit::WorkbookSheet(_)
+            )
+        {
+            self.workbook_commit_edit(None);
+        }
         if self.toolkit.mode_open && !matches!(hit, ToolkitHit::ModeMenu | ToolkitHit::ModePick(_))
         {
             self.toolkit.mode_open = false;
@@ -1396,6 +1453,8 @@ impl App {
             ToolkitHit::RegexPanelBlock => {}
             ToolkitHit::SimplePreviewPane => {}
             ToolkitHit::SimplePreviewCopy(index) => self.simple_preview_copy(index),
+            ToolkitHit::WorkbookSheet(index) => self.workbook_select_sheet(index),
+            ToolkitHit::WorkbookCell(row, col) => self.workbook_select_cell(row, col),
             ToolkitHit::TimestampCopyNow => self.timestamp_copy_now(),
             ToolkitHit::SimpleTableSort(index) => self.simple_preview_sort(index),
             ToolkitHit::SimpleTableCopyTsv => self.simple_table_copy(false),
@@ -1634,6 +1693,7 @@ impl App {
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
         self.toolkit.regex_panel_rect = None;
+        self.reset_workbook_state();
         self.toolkit.simple_preview = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;
@@ -1923,6 +1983,7 @@ impl App {
         self.toolkit.json_history_open = false;
         self.toolkit.send_open = false;
         self.toolkit.regex_panel_rect = None;
+        self.reset_workbook_state();
         self.toolkit.simple_preview = None;
         self.toolkit.simple_meta = None;
         self.toolkit.simple_table_max_scroll = 0.0;

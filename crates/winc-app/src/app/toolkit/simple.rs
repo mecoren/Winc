@@ -93,6 +93,11 @@ pub(crate) const MAX_FIELDS: usize = 6;
 /// 开关选项的最大数量。
 pub(crate) const MAX_TOGGLES: usize = 8;
 
+/// 工作簿网格可编辑的最大行数（超出后只读）。
+pub(crate) const WORKBOOK_MAX_ROWS: usize = 2_000;
+/// 工作簿网格可编辑的最大列数（超出后只读）。
+pub(crate) const WORKBOOK_MAX_COLS: usize = 100;
+
 /// 分段选项当前是否显示（部分工具在特定模式下隐藏无关配置行）。
 pub(crate) fn option_visible(tool_id: &str, index: usize, choices: &[usize; MAX_CHOICES]) -> bool {
     match tool_id {
@@ -4033,6 +4038,33 @@ fn office_table_from_text(text: &str) -> Result<winc_preview::table::Table, Stri
     Ok(Table { sheets })
 }
 
+/// 把工作表模型写回 Office 工具的 TSV 输出文本（每个 `## 工作表名` 起一张表）。
+fn office_text_from_workbook(sheets: &[WorkbookSheet]) -> String {
+    let mut out = String::new();
+    for sheet in sheets {
+        use std::fmt::Write as _;
+        let _ = writeln!(out, "## {}", sheet.name);
+        for row in &sheet.rows {
+            let _ = writeln!(out, "{}", row.join("\t"));
+        }
+    }
+    out
+}
+
+/// 工作簿网格底部状态摘要。
+fn workbook_summary(rows: usize, cols: usize, read_only: bool) -> String {
+    let mut summary = t!(
+        "tools-workbook-sheet-stats",
+        rows = rows as u64,
+        cols = cols as u64
+    );
+    if read_only {
+        summary.push_str(" · ");
+        summary.push_str(t!("tools-workbook-readonly-large"));
+    }
+    summary
+}
+
 fn office_view(path: &str) -> Result<String, String> {
     let path = std::path::Path::new(path.trim());
     let ext = path
@@ -4177,7 +4209,7 @@ impl App {
         let preview = self.compute_simple_preview();
         if !matches!(
             preview,
-            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. })
+            Some(SimplePreview::Table(_) | SimplePreview::Rows { .. } | SimplePreview::Workbook(_))
         ) {
             self.toolkit.simple_table_scroll = 0.0;
             self.toolkit.simple_table_max_scroll = 0.0;
@@ -4185,7 +4217,186 @@ impl App {
             self.toolkit.simple_table_max_scroll_x = 0.0;
             self.toolkit.simple_table_rect = None;
         }
+        if !matches!(preview, Some(SimplePreview::Workbook(_))) {
+            self.toolkit.workbook_sheet = 0;
+            self.toolkit.workbook_selected = None;
+            self.toolkit.workbook_edit = None;
+            if self.focus == crate::app::Focus::ToolkitCell {
+                self.set_focus(crate::app::Focus::Editor);
+            }
+        }
         self.toolkit.simple_preview = preview;
+        self.request_redraw();
+    }
+
+    /// 重置工作簿网格的选中与编辑状态（切换文件或关闭工具时）。
+    pub(in crate::app) fn reset_workbook_state(&mut self) {
+        self.toolkit.workbook_sheet = 0;
+        self.toolkit.workbook_selected = None;
+        self.toolkit.workbook_edit = None;
+        self.toolkit.simple_table_scroll = 0.0;
+        self.toolkit.simple_table_scroll_x = 0.0;
+        if self.focus == crate::app::Focus::ToolkitCell {
+            self.set_focus(crate::app::Focus::Editor);
+        }
+    }
+
+    /// 把工作簿某个单元格的值写入预览模型，并同步到可编辑的 TSV 输出文档。
+    fn workbook_set_cell(&mut self, row: usize, col: usize, value: &str) {
+        let text = {
+            let Some(SimplePreview::Workbook(workbook)) = self.toolkit.simple_preview.as_mut()
+            else {
+                return;
+            };
+            let Some(sheet) = workbook.sheets.get_mut(workbook.active) else {
+                return;
+            };
+            while sheet.rows.len() <= row {
+                sheet.rows.push(Vec::new());
+            }
+            if sheet.rows[row].len() <= col {
+                sheet.rows[row].resize(col + 1, String::new());
+            }
+            if sheet.rows[row][col] == value {
+                return;
+            }
+            sheet.rows[row][col] = value.to_owned();
+            let rows = sheet.rows.len();
+            let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
+            workbook.read_only = rows > WORKBOOK_MAX_ROWS || cols > WORKBOOK_MAX_COLS;
+            workbook.summary = workbook_summary(rows, cols, workbook.read_only);
+            office_text_from_workbook(&workbook.sheets)
+        };
+        if let Some(id) = self.toolkit.generic.output {
+            self.doc_replace(id, &text);
+        }
+    }
+
+    /// 单元格输入框文字变化：即时写回模型与输出文档（与 qraft 输入框即时生效一致）。
+    pub(in crate::app) fn workbook_cell_edited(&mut self) {
+        let Some((row, col, value)) = self
+            .toolkit
+            .workbook_edit
+            .as_ref()
+            .map(|edit| (edit.row, edit.col, edit.field.text().to_owned()))
+        else {
+            return;
+        };
+        self.workbook_set_cell(row, col, &value);
+    }
+
+    /// 切换工作簿网格当前激活的工作表。
+    pub(in crate::app) fn workbook_select_sheet(&mut self, index: usize) {
+        self.workbook_commit_edit(None);
+        let changed = {
+            let Some(SimplePreview::Workbook(workbook)) = self.toolkit.simple_preview.as_mut()
+            else {
+                return;
+            };
+            if index >= workbook.sheets.len() {
+                return;
+            }
+            workbook.active = index;
+            workbook.selected = None;
+            let sheet = &workbook.sheets[index];
+            let rows = sheet.rows.len();
+            let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0);
+            workbook.read_only = rows > WORKBOOK_MAX_ROWS || cols > WORKBOOK_MAX_COLS;
+            workbook.summary = workbook_summary(rows, cols, workbook.read_only);
+            true
+        };
+        if changed {
+            self.toolkit.workbook_sheet = index;
+            self.toolkit.workbook_selected = None;
+            self.toolkit.simple_table_scroll = 0.0;
+            self.toolkit.simple_table_scroll_x = 0.0;
+            self.request_redraw();
+        }
+    }
+
+    /// 选中工作簿网格中的单元格；可编辑时立即开始编辑（全选原值便于直接替换）。
+    pub(in crate::app) fn workbook_select_cell(&mut self, row: usize, col: usize) {
+        let state = match self.toolkit.simple_preview.as_ref() {
+            Some(SimplePreview::Workbook(workbook)) => {
+                let Some(sheet) = workbook.sheets.get(workbook.active) else {
+                    return;
+                };
+                if row >= sheet.rows.len() {
+                    return;
+                }
+                let cols = sheet.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+                if col >= cols {
+                    return;
+                }
+                let value = sheet
+                    .rows
+                    .get(row)
+                    .and_then(|cells| cells.get(col))
+                    .cloned()
+                    .unwrap_or_default();
+                Some((workbook.read_only, value))
+            }
+            _ => None,
+        };
+        let Some((read_only, value)) = state else {
+            return;
+        };
+        if read_only {
+            self.toolkit.workbook_selected = Some((row, col));
+            self.request_redraw();
+            return;
+        }
+        if self
+            .toolkit
+            .workbook_edit
+            .as_ref()
+            .is_some_and(|edit| edit.row == row && edit.col == col)
+        {
+            self.set_focus(crate::app::Focus::ToolkitCell);
+            return;
+        }
+        self.workbook_commit_edit(None);
+        let mut field = TextField::default();
+        field.set_text(&value);
+        field.select_all();
+        self.toolkit.workbook_selected = Some((row, col));
+        self.toolkit.workbook_edit = Some(WorkbookCellEdit {
+            row,
+            col,
+            original: value,
+            field,
+        });
+        self.set_focus(crate::app::Focus::ToolkitCell);
+        self.request_redraw();
+    }
+
+    /// 提交当前单元格编辑；`next` 给出提交后相对移动的行列（Tab 切换到相邻单元格）。
+    pub(in crate::app) fn workbook_commit_edit(&mut self, next: Option<(isize, isize)>) {
+        let Some(edit) = self.toolkit.workbook_edit.take() else {
+            return;
+        };
+        let value = edit.field.text().to_owned();
+        self.workbook_set_cell(edit.row, edit.col, &value);
+        if self.focus == crate::app::Focus::ToolkitCell {
+            self.set_focus(crate::app::Focus::Editor);
+        }
+        if let Some((dr, dc)) = next {
+            let row = (edit.row as isize + dr).max(0) as usize;
+            let col = (edit.col as isize + dc).max(0) as usize;
+            self.workbook_select_cell(row, col);
+        }
+        self.request_redraw();
+    }
+
+    /// 取消当前单元格编辑并恢复编辑前的文本。
+    pub(in crate::app) fn workbook_cancel_edit(&mut self) {
+        let Some(edit) = self.toolkit.workbook_edit.take() else {
+            return;
+        };
+        self.workbook_set_cell(edit.row, edit.col, &edit.original);
+        if self.focus == crate::app::Focus::ToolkitCell {
+            self.set_focus(crate::app::Focus::Editor);
+        }
         self.request_redraw();
     }
 
@@ -4349,6 +4560,53 @@ impl App {
                     .map(|(_, value)| value.clone())?;
                 let shades = preview_shades(&hex)?;
                 Some(SimplePreview::Color { hex, shades, rows })
+            }
+            "office_editor" => {
+                let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+                let ext = std::path::Path::new(&source)
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if !matches!(ext.as_str(), "xlsx" | "xlsm") {
+                    return None;
+                }
+                if !output.lines().any(|line| line.starts_with("## ")) {
+                    return None;
+                }
+                let table = office_table_from_text(&output).ok()?;
+                let sheets: Vec<WorkbookSheet> = table
+                    .sheets
+                    .into_iter()
+                    .map(|sheet| {
+                        let rows: Vec<Vec<String>> = (0..sheet.row_count())
+                            .map(|row| sheet.row(row).map(str::to_owned).collect())
+                            .collect();
+                        WorkbookSheet {
+                            name: sheet.name,
+                            rows,
+                        }
+                    })
+                    .collect();
+                if sheets.is_empty() {
+                    return None;
+                }
+                let active = self.toolkit.workbook_sheet.min(sheets.len() - 1);
+                let (rows, cols) = {
+                    let sheet = &sheets[active];
+                    (
+                        sheet.rows.len(),
+                        sheet.rows.iter().map(Vec::len).max().unwrap_or(0),
+                    )
+                };
+                let read_only = rows > WORKBOOK_MAX_ROWS || cols > WORKBOOK_MAX_COLS;
+                Some(SimplePreview::Workbook(WorkbookPreview {
+                    sheets,
+                    active,
+                    selected: self.toolkit.workbook_selected,
+                    summary: workbook_summary(rows, cols, read_only),
+                    read_only,
+                }))
             }
             "json_array_table" => {
                 let input = self.toolkit_docs_text(tool)?;
@@ -5458,6 +5716,7 @@ impl App {
 
     /// 打开文件类工具（PDF / Office）的文档标签：同路径复用并激活，否则新建标签。
     pub(super) fn simple_file_tab_open(&mut self, tool: &'static str, path: &std::path::Path) {
+        self.reset_workbook_state();
         self.simple_file_tab_sync(tool);
         let path_text = path.to_string_lossy().into_owned();
         let mut state = SimpleToolState::default();
@@ -5539,6 +5798,7 @@ impl App {
         if index >= tabs.tabs.len() || index == tabs.active {
             return;
         }
+        self.reset_workbook_state();
         self.simple_file_tab_sync(id);
         if let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) {
             tabs.active = index;
@@ -5555,6 +5815,7 @@ impl App {
         if !uses_file_tabs(id) {
             return;
         }
+        self.reset_workbook_state();
         self.simple_file_tab_sync(id);
         let remaining = {
             let Some(tabs) = self.toolkit.simple_file_tabs.get_mut(id) else {

@@ -21,6 +21,8 @@ pub enum Focus {
     ToolkitTabRename,
     /// 通用工具页第 `n` 个单行文本选项。
     ToolkitOption(usize),
+    /// 通用工具页工作簿网格中的单元格输入框。
+    ToolkitCell,
     /// 侧栏搜索面板的查找输入。
     GlobalQuery,
     /// 侧栏搜索面板的替换输入。

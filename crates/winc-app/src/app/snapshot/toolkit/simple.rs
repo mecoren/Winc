@@ -2267,6 +2267,140 @@ fn office_editor_exports_xlsx_and_docx() {
 }
 
 #[test]
+fn office_xlsx_grid_edits_cells_switches_sheets_and_exports() {
+    use crate::app::toolkit::SimplePreview;
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let table = winc_preview::table::Table {
+        sheets: vec![
+            winc_preview::table::Sheet::from_rows(
+                "Data",
+                &[
+                    vec!["name".into(), "qty".into()],
+                    vec!["alpha".into(), "2".into()],
+                ],
+            ),
+            winc_preview::table::Sheet::from_rows("Other", &[vec!["x".into()], vec!["1".into()]]),
+        ],
+    };
+    let xlsx = dir.path().join("book.xlsx");
+    std::fs::write(
+        &xlsx,
+        winc_preview::table::write_xlsx(&table).expect("write xlsx"),
+    )
+    .expect("write book");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&xlsx);
+    paint(&mut app);
+    match app.toolkit.simple_preview.as_ref() {
+        Some(SimplePreview::Workbook(workbook)) => {
+            assert_eq!(workbook.sheets.len(), 2);
+            assert_eq!(workbook.active, 0);
+            assert!(!workbook.read_only);
+            assert_eq!(workbook.sheets[0].rows[1][1], "2");
+        }
+        other => panic!("应显示工作簿网格，实际为 {other:?}"),
+    }
+    assert!(has_hit(&app, ToolkitHit::WorkbookSheet(0)));
+    assert!(has_hit(&app, ToolkitHit::WorkbookSheet(1)));
+    assert!(has_hit(&app, ToolkitHit::WorkbookCell(1, 1)));
+
+    // 切换工作表后保持选择空态，切回原表。
+    press(&mut app, ToolkitHit::WorkbookSheet(1));
+    paint(&mut app);
+    match app.toolkit.simple_preview.as_ref() {
+        Some(SimplePreview::Workbook(workbook)) => assert_eq!(workbook.active, 1),
+        other => panic!("应仍为工作簿网格：{other:?}"),
+    }
+    assert!(has_hit(&app, ToolkitHit::WorkbookCell(1, 0)));
+    assert!(!has_hit(&app, ToolkitHit::WorkbookCell(1, 1)));
+    press(&mut app, ToolkitHit::WorkbookSheet(0));
+    paint(&mut app);
+
+    // 点击单元格开始编辑，输入即时写回输出 TSV 与预览模型。
+    press(&mut app, ToolkitHit::WorkbookCell(1, 1));
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::ToolkitCell);
+    assert!(app.toolkit.workbook_edit.is_some());
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("9")
+    });
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(
+        text(&app, output).contains("alpha\t9"),
+        "{}",
+        text(&app, output)
+    );
+    match app.toolkit.simple_preview.as_ref() {
+        Some(SimplePreview::Workbook(workbook)) => {
+            assert_eq!(workbook.sheets[0].rows[1][1], "9");
+        }
+        other => panic!("应仍为工作簿网格：{other:?}"),
+    }
+    app.workbook_commit_edit(None);
+    paint(&mut app);
+    assert!(app.toolkit.workbook_edit.is_none());
+    assert_eq!(app.focus, Focus::Editor);
+
+    // 再次编辑后 Esc 取消恢复原值。
+    press(&mut app, ToolkitHit::WorkbookCell(1, 1));
+    paint(&mut app);
+    app.edit_field(|field| {
+        field.select_all();
+        field.insert("77")
+    });
+    paint(&mut app);
+    assert!(text(&app, output).contains("alpha\t77"));
+    app.workbook_cancel_edit();
+    paint(&mut app);
+    assert!(text(&app, output).contains("alpha\t9"));
+    assert!(app.toolkit.workbook_edit.is_none());
+
+    // 切换工作表后编辑仍在，导出 xlsx 读取新值。
+    press(&mut app, ToolkitHit::WorkbookSheet(1));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::WorkbookSheet(0));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(1));
+    paint(&mut app);
+    let exported =
+        winc_preview::table::load_workbook(&dir.path().join("book-export.xlsx")).expect("reload");
+    let rows: Vec<String> = exported.sheets[0].row(1).map(str::to_owned).collect();
+    assert_eq!(rows, vec!["alpha".to_owned(), "9".to_owned()]);
+    let other: Vec<String> = exported.sheets[1].row(0).map(str::to_owned).collect();
+    assert_eq!(other, vec!["x".to_owned()]);
+
+    // 超出 100 列的表格只读：仍可选中但不能编辑。
+    let wide = winc_preview::table::Table {
+        sheets: vec![winc_preview::table::Sheet::from_rows(
+            "Wide",
+            &[vec!["v".into(); 101]],
+        )],
+    };
+    let wide_path = dir.path().join("wide.xlsx");
+    std::fs::write(
+        &wide_path,
+        winc_preview::table::write_xlsx(&wide).expect("write wide"),
+    )
+    .expect("write wide");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&wide_path);
+    paint(&mut app);
+    match app.toolkit.simple_preview.as_ref() {
+        Some(SimplePreview::Workbook(workbook)) => assert!(workbook.read_only),
+        other => panic!("应显示只读工作簿网格：{other:?}"),
+    }
+    press(&mut app, ToolkitHit::WorkbookCell(0, 0));
+    paint(&mut app);
+    assert!(app.toolkit.workbook_edit.is_none());
+    assert_eq!(app.toolkit.workbook_selected, Some((0, 0)));
+}
+
+#[test]
 fn office_editor_output_is_editable_and_writes_back_changes() {
     let dir = tempfile::tempdir().expect("临时目录");
     let table = winc_preview::table::Table {
