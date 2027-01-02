@@ -82,6 +82,80 @@ pub fn markdown_document_with_theme_index(input: &str, title: &str, theme: usize
     )
 }
 
+/// 把渲染后的 HTML 转成复制到剪贴板的纯文本回退（与 qraft 的富文本复制同口径）。
+#[must_use]
+pub fn markdown_plain_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    let mut in_style = false;
+    while let Some(start) = rest.find('<') {
+        let before = &rest[..start];
+        if !in_style {
+            out.push_str(before);
+        }
+        let Some(end) = rest[start..].find('>') else {
+            break;
+        };
+        let tag = rest[start + 1..start + end].trim();
+        let lower = tag.to_ascii_lowercase();
+        if lower.starts_with("style") {
+            in_style = true;
+        } else if lower.starts_with("/style") {
+            in_style = false;
+            out.push(' ');
+        } else if !in_style {
+            out.push(' ');
+        }
+        rest = &rest[start + end + 1..];
+    }
+    if !in_style {
+        out.push_str(rest);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// 返回 Markdown 中第一个标题的文本（跳过围栏代码块）。
+#[must_use]
+pub fn markdown_first_heading(input: &str) -> Option<String> {
+    let mut fence: Option<&str> = None;
+    for line in input.lines() {
+        let trimmed = line.trim_start();
+        if let Some(marker) = fence {
+            if trimmed.starts_with(marker) {
+                fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") {
+            fence = Some("```");
+            continue;
+        }
+        if trimmed.starts_with("~~~") {
+            fence = Some("~~~");
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+        if (1..=6).contains(&hashes) {
+            let rest = &trimmed[hashes..];
+            if !rest.starts_with([' ', '\t']) {
+                continue;
+            }
+            let text = rest.trim().trim_end_matches('#').trim();
+            if !text.is_empty() {
+                return Some(text.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// 把 Markdown 生成为自动弹出打印对话框的独立 HTML（qraft 的 `window.print()` 等价物）。
+#[must_use]
+pub fn markdown_print_document_with_theme_index(input: &str, title: &str, theme: usize) -> String {
+    let document = markdown_document_with_theme_index(input, title, theme);
+    document.replacen("</body>", "<script>window.print();</script>\n</body>", 1)
+}
+
 /// 列表比对：输入以单独一行 `---` 分成 A、B 两段，输出仅加/仅删/共有行。
 #[must_use]
 pub fn list_compare(input: &str) -> String {
@@ -1379,5 +1453,24 @@ mod tests {
         );
         assert!(markdown_document_with_theme_index("# Hi", "Doc", 5).contains("color:#0000ee"));
         assert_eq!(MARKDOWN_EXPORT_THEMES, 6);
+    }
+    #[test]
+    fn markdown_export_helpers_extract_heading_plain_text_and_print() {
+        assert_eq!(
+            markdown_first_heading("# Hello\nbody"),
+            Some("Hello".to_owned())
+        );
+        assert_eq!(
+            markdown_first_heading("```\n# not heading\n```\n## Real ##\n"),
+            Some("Real".to_owned())
+        );
+        assert_eq!(markdown_first_heading("no heading"), None);
+        let html = markdown_html("# Title\n\n**bold** text");
+        assert!(markdown_plain_text(&html).contains("Title"));
+        assert!(markdown_plain_text(&html).contains("bold text"));
+        assert!(!markdown_plain_text(&html).contains('<'));
+        let print = markdown_print_document_with_theme_index("# Hi", "Hi", 0);
+        assert!(print.contains("window.print()"), "{print}");
+        assert!(print.contains("<h1>Hi</h1>"));
     }
 }

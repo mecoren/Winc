@@ -314,3 +314,9 @@ tools-markdown-close-title = Close "{ $title }"?
 tools-markdown-close-pinned-desc = This tab is pinned and closing it cannot be undone.
 tools-markdown-close-dirty-desc = This document has unsaved changes.
 tools-preview-achromatopsia = Achromatopsia
+
+tools-markdown-untitled-doc = Untitled document
+tools-markdown-rich-copied = Copied as rich text
+tools-markdown-html-copied = Copied HTML source
+tools-markdown-copy-failed = Copy failed
+tools-markdown-print-failed = Could not open the browser to print: { $error }

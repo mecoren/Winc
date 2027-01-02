@@ -464,6 +464,41 @@ const MARKDOWN_ACTIONS: &[SimpleAction] = &[
         },
         op: 7,
     },
+    SimpleAction {
+        label: Localized {
+            zh: "复制富文本",
+            en: "Copy rich text",
+        },
+        op: 8,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "复制 HTML 源码",
+            en: "Copy HTML source",
+        },
+        op: 9,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出 HTML",
+            en: "Export HTML",
+        },
+        op: 10,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "导出 Markdown",
+            en: "Export Markdown",
+        },
+        op: 11,
+    },
+    SimpleAction {
+        label: Localized {
+            zh: "打印",
+            en: "Print",
+        },
+        op: 12,
+    },
 ];
 
 const PDF_ACTIONS: &[SimpleAction] = &[
@@ -5798,6 +5833,26 @@ impl App {
                     }
                     return;
                 }
+                8 => {
+                    self.markdown_copy_rich();
+                    return;
+                }
+                9 => {
+                    self.markdown_copy_html();
+                    return;
+                }
+                10 => {
+                    self.markdown_export_html();
+                    return;
+                }
+                11 => {
+                    self.markdown_export_markdown();
+                    return;
+                }
+                12 => {
+                    self.markdown_print();
+                    return;
+                }
                 _ => {}
             }
         }
@@ -6048,6 +6103,7 @@ impl App {
             return;
         };
         self.toolkit.markdown_save_doc = false;
+        self.toolkit.markdown_export_text = None;
         // 方向/输出格式改变时默认文件名跟随扩展名，避免 CSV→JSON 仍保存为 .csv。
         let name: String = match id {
             "image_converter" => match self.toolkit.simple.choices[0] {

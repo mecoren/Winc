@@ -314,3 +314,9 @@ tools-markdown-close-title = 关闭"{ $title }"？
 tools-markdown-close-pinned-desc = 该标签已固定，关闭后无法恢复。
 tools-markdown-close-dirty-desc = 该文档有未保存的修改。
 tools-preview-achromatopsia = 全色盲
+
+tools-markdown-untitled-doc = 未命名文档
+tools-markdown-rich-copied = 已复制为富文本
+tools-markdown-html-copied = 已复制 HTML 源码
+tools-markdown-copy-failed = 复制失败
+tools-markdown-print-failed = 无法打开浏览器打印: { $error }

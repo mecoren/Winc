@@ -816,6 +816,8 @@ pub(crate) struct ToolkitState {
     pub markdown_doc_seq: u64,
     /// 当前另存为是否用于保存 Markdown 文档内容（而非输出 HTML）。
     pub markdown_save_doc: bool,
+    /// Markdown 导出（HTML / Markdown）待写入的文本，选择保存位置后写出。
+    pub markdown_export_text: Option<String>,
     /// 保存完成后需要关闭的 Markdown 文档标识。
     pub markdown_pending_close: Option<String>,
     /// Markdown 文档标签的右键菜单。
@@ -1930,6 +1932,7 @@ impl App {
         self.toolkit.compare_tab_rect = None;
         self.toolkit.compare_tab_max_scroll = 0.0;
         self.toolkit.markdown_save_doc = false;
+        self.toolkit.markdown_export_text = None;
         self.toolkit.markdown_pending_close = None;
         self.toolkit.markdown_tab_menu = None;
         self.toolkit.markdown_tab_rename = None;

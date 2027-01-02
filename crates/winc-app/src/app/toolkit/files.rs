@@ -263,6 +263,22 @@ impl App {
         reason = "只访问本机：工具箱的保存路径来自本机文件对话框"
     )]
     pub(in crate::app) fn toolkit_file_saved(&mut self, path: &Path) {
+        if let Some(text) = self.toolkit.markdown_export_text.take() {
+            match winc_config::files::write_private(path, &text) {
+                Ok(()) => {
+                    let text = t!("tools-base64-saved-to", path = path.display().to_string());
+                    self.flash(text.clone());
+                    self.toolkit.message = Some(ToolMessage { text, error: false });
+                }
+                Err(error) => {
+                    let prefix = t!("tools-base64-save-failed");
+                    self.flash(format!("{prefix}{error}"));
+                    self.toolkit.message = Some(toolkit_error(format!("{prefix}{error}")));
+                }
+            }
+            self.request_redraw();
+            return;
+        }
         if let Some(ToolId::Generic(id)) = self.toolkit.active {
             if id == "markdown_editor" && self.toolkit.markdown_save_doc {
                 self.markdown_file_saved(path);

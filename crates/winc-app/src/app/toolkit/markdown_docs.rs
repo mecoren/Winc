@@ -331,6 +331,121 @@ impl App {
         self.request_redraw();
     }
 
+    /// 当前激活 Markdown 文档的正文；先同步输入文档。
+    fn markdown_active_text(&mut self) -> String {
+        self.markdown_sync_active_content();
+        self.toolkit
+            .generic
+            .input
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default()
+    }
+
+    /// 导出文件名的基名：去掉文件系统不允许的字符，最多 40 个字符，空时回退 `document`。
+    fn markdown_export_base(title: &str) -> String {
+        let cleaned: String = title
+            .chars()
+            .filter(|ch| !matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+            .take(40)
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            "document".to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    }
+
+    /// 复制当前 Markdown 文档的富文本（HTML 与纯文本回退同时写入剪贴板）。
+    pub(super) fn markdown_copy_rich(&mut self) {
+        let input = self.markdown_active_text();
+        if input.trim().is_empty() {
+            return;
+        }
+        let html = winc_toolkit::extra_tools::markdown_html(&input);
+        let plain = winc_toolkit::extra_tools::markdown_plain_text(&html);
+        if self.set_clipboard_rich_html(plain, html) {
+            self.flash(t!("tools-markdown-rich-copied"));
+        } else {
+            self.flash(t!("tools-markdown-copy-failed"));
+        }
+        self.request_redraw();
+    }
+
+    /// 复制当前 Markdown 文档渲染后的 HTML 源码。
+    pub(super) fn markdown_copy_html(&mut self) {
+        let input = self.markdown_active_text();
+        if input.trim().is_empty() {
+            return;
+        }
+        let html = winc_toolkit::extra_tools::markdown_html(&input);
+        self.set_clipboard(html, false);
+        self.flash(t!("tools-markdown-html-copied"));
+        self.request_redraw();
+    }
+
+    /// 导出当前 Markdown 文档为独立 HTML 文件（主题跟随当前选择）。
+    pub(super) fn markdown_export_html(&mut self) {
+        let input = self.markdown_active_text();
+        if input.trim().is_empty() {
+            return;
+        }
+        let title = winc_toolkit::extra_tools::markdown_first_heading(&input)
+            .unwrap_or_else(|| t!("tools-markdown-untitled-doc").to_owned());
+        let theme = self.toolkit.simple.choices[1];
+        let html =
+            winc_toolkit::extra_tools::markdown_document_with_theme_index(&input, &title, theme);
+        let base = Self::markdown_export_base(&title);
+        self.toolkit.markdown_save_doc = false;
+        self.toolkit.markdown_export_text = Some(html);
+        self.pick(crate::app::Pick::ToolkitSave {
+            name: format!("{base}.html").into(),
+        });
+    }
+
+    /// 导出当前 Markdown 文档为 `.md` 文件（不改变文档路径与脏状态）。
+    pub(super) fn markdown_export_markdown(&mut self) {
+        self.markdown_sync_active_content();
+        let Some(index) = self.markdown_active_index() else {
+            return;
+        };
+        let content = self.toolkit.markdown_docs[index].content.clone();
+        if content.trim().is_empty() {
+            return;
+        }
+        let base = Self::markdown_export_base(&self.toolkit.markdown_docs[index].title);
+        self.toolkit.markdown_save_doc = false;
+        self.toolkit.markdown_export_text = Some(content);
+        self.pick(crate::app::Pick::ToolkitSave {
+            name: format!("{base}.md").into(),
+        });
+    }
+
+    /// 打印当前 Markdown 文档：写出自动弹出打印对话框的独立 HTML 并在浏览器中打开。
+    pub(super) fn markdown_print(&mut self) {
+        let input = self.markdown_active_text();
+        if input.trim().is_empty() {
+            return;
+        }
+        let title = winc_toolkit::extra_tools::markdown_first_heading(&input)
+            .or_else(|| self.markdown_active_doc().map(|doc| doc.title.clone()))
+            .unwrap_or_else(|| t!("tools-markdown-untitled-doc").to_owned());
+        let theme = self.toolkit.simple.choices[1];
+        let html = winc_toolkit::extra_tools::markdown_print_document_with_theme_index(
+            &input, &title, theme,
+        );
+        let path = std::env::temp_dir()
+            .join("winc-print")
+            .join("markdown-print.html");
+        if let Err(error) = winc_config::files::write_private(&path, &html) {
+            self.flash(t!("tools-markdown-print-failed", error = error.to_string()));
+            return;
+        }
+        if let Err(error) = crate::system::open_in_browser(&path) {
+            self.flash(t!("tools-markdown-print-failed", error = error.to_string()));
+        }
+    }
+
     /// 开始重命名 Markdown 文档标签。
     pub(super) fn markdown_start_rename(&mut self, index: usize) {
         let Some(doc) = self.toolkit.markdown_docs.get(index) else {

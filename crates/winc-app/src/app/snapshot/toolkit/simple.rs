@@ -2134,6 +2134,85 @@ fn markdown_live_split_editor_opens_new_tabs() {
 }
 
 #[test]
+fn markdown_actions_copy_export_and_print() {
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().expect("临时目录");
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert(
+        "# Print Me\n\n**bold** body".into(),
+    ));
+    paint(&mut app);
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    paint(&mut app);
+    for action in 8..=12 {
+        assert!(
+            has_hit(&app, ToolkitHit::SimpleAction(action)),
+            "缺少 Markdown 动作 {action}"
+        );
+    }
+
+    // 复制富文本：纯文本回退与 HTML 同时写入剪贴板。
+    press(&mut app, ToolkitHit::SimpleAction(8));
+    paint(&mut app);
+    assert!(app.clipboard_text().unwrap().contains("Print Me"));
+    let html = app.clipboard.copied_html.clone().expect("富文本 HTML");
+    assert!(html.contains("<h1>Print Me</h1>"), "{html}");
+    assert!(html.contains("<strong>bold</strong>"), "{html}");
+
+    // 复制 HTML 源码：只写纯文本。
+    press(&mut app, ToolkitHit::SimpleAction(9));
+    paint(&mut app);
+    let source = app.clipboard_text().unwrap();
+    assert!(source.contains("<h1>Print Me</h1>"), "{source}");
+    assert!(app.clipboard.copied_html.is_none());
+
+    // 导出 HTML：写出独立 HTML 文档，不改变文档路径。
+    press(&mut app, ToolkitHit::SimpleAction(10));
+    paint(&mut app);
+    let html_path = dir.path().join("out.html");
+    app.on_picked(
+        crate::app::Pick::ToolkitSave {
+            name: "Print Me.html".into(),
+        },
+        Some(html_path.clone()),
+    );
+    let exported = std::fs::read_to_string(&html_path).unwrap();
+    assert!(exported.contains("<!DOCTYPE html>"), "{exported}");
+    assert!(exported.contains("<h1>Print Me</h1>"), "{exported}");
+    assert!(app.toolkit.markdown_docs[0].path.is_none());
+
+    // 导出 Markdown：写出正文，不改变文档路径与脏状态。
+    press(&mut app, ToolkitHit::SimpleAction(11));
+    paint(&mut app);
+    let md_path = dir.path().join("out.md");
+    app.on_picked(
+        crate::app::Pick::ToolkitSave {
+            name: "Print Me.md".into(),
+        },
+        Some(md_path.clone()),
+    );
+    assert_eq!(
+        std::fs::read_to_string(&md_path).unwrap(),
+        "# Print Me\n\n**bold** body"
+    );
+    assert!(app.toolkit.markdown_docs[0].is_dirty());
+
+    // 打印：写出带自动打印脚本的独立 HTML，并在浏览器中打开。
+    press(&mut app, ToolkitHit::SimpleAction(12));
+    paint(&mut app);
+    let print_path = std::env::temp_dir()
+        .join("winc-print")
+        .join("markdown-print.html");
+    let printed = std::fs::read_to_string(&print_path).unwrap();
+    assert!(printed.contains("window.print()"), "{printed}");
+    assert!(printed.contains("<h1>Print Me</h1>"), "{printed}");
+}
+
+#[test]
 fn office_editor_exports_xlsx_and_docx() {
     let dir = tempfile::tempdir().expect("临时目录");
 
