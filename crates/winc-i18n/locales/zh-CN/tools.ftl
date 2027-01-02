@@ -324,3 +324,6 @@ tools-markdown-print-failed = 无法打开浏览器打印: { $error }
 tools-workbook-sheet-stats = { $rows } 行 × { $cols } 列
 tools-workbook-readonly-large = 表格超出 2000 行或 100 列，已切换为只读
 tools-workbook-empty = 空工作表
+
+tools-office-paragraph-unsupported = 仅 docx 文档支持段落编辑
+tools-office-paragraph-mode = 段落模式：每行一个段落，保存/导出只改写变更的段落

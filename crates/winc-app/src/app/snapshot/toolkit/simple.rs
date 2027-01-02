@@ -2610,6 +2610,62 @@ fn office_editor_saves_xlsx_and_docx_back_in_place() {
     assert!(converted.markdown.contains("Title"));
 }
 
+#[test]
+fn office_docx_paragraph_mode_edits_and_export_preserves_package() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let docx = dir.path().join("note.docx");
+    let original = winc_preview::docx::write_docx_from_markdown("# Title\n\nBody").expect("docx");
+    std::fs::write(&docx, &original).expect("write docx");
+
+    // 未修改直接保存：原包保持不变（不会把多 run 样式压平）。
+    let mut app = toolkit_app();
+    open_generic(&mut app, "office_editor");
+    app.toolkit_file_opened(&docx);
+    paint(&mut app);
+    let output = app.toolkit.generic.output.expect("Office 输出");
+    assert!(has_hit(&app, ToolkitHit::SimpleAction(4)), "编辑段落动作");
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert_eq!(std::fs::read(&docx).expect("read"), original);
+
+    // 进入段落模式：输出每行一个真实段落。
+    press(&mut app, ToolkitHit::SimpleAction(4));
+    paint(&mut app);
+    let expected = winc_preview::docx::extract_paragraphs(&original)
+        .expect("extract")
+        .join("\n");
+    assert_eq!(text(&app, output), expected);
+    focus_tool_doc(&mut app, output);
+    app.set_focus(Focus::Editor);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert("Title\n\nChanged body".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(3));
+    paint(&mut app);
+    assert!(text(&app, output).contains("Saved in place"));
+    let paragraphs = winc_preview::docx::extract_paragraphs(&std::fs::read(&docx).expect("read"))
+        .expect("extract");
+    assert_eq!(paragraphs, vec!["Title", "", "Changed body"]);
+
+    // 导出 docx 同样改写原包，而非生成最小包。
+    press(&mut app, ToolkitHit::SimpleAction(4));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(4));
+    paint(&mut app);
+    focus_tool_doc(&mut app, output);
+    app.set_focus(Focus::Editor);
+    app.run(Command::SelectAll);
+    app.run(Command::Insert("Title\n\nExported body".into()));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(2));
+    paint(&mut app);
+    let exported = dir.path().join("note-export.docx");
+    let exported_paragraphs =
+        winc_preview::docx::extract_paragraphs(&std::fs::read(&exported).expect("read"))
+            .expect("extract exported");
+    assert_eq!(exported_paragraphs, vec!["Title", "", "Exported body"]);
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn pdf_editor_exports_text_layer() {

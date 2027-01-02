@@ -324,3 +324,6 @@ tools-markdown-print-failed = Could not open the browser to print: { $error }
 tools-workbook-sheet-stats = { $rows } rows × { $cols } columns
 tools-workbook-readonly-large = Sheet exceeds 2000 rows or 100 columns; editing disabled
 tools-workbook-empty = Empty sheet
+
+tools-office-paragraph-unsupported = Paragraph editing supports docx documents only
+tools-office-paragraph-mode = Paragraph mode: one paragraph per line; saving/exporting rewrites only changed paragraphs

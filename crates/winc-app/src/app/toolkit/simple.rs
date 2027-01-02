@@ -410,6 +410,13 @@ const OFFICE_ACTIONS: &[SimpleAction] = &[
         },
         op: 3,
     },
+    SimpleAction {
+        label: Localized {
+            zh: "编辑段落",
+            en: "Edit paragraphs",
+        },
+        op: 4,
+    },
 ];
 
 const MARKDOWN_ACTIONS: &[SimpleAction] = &[
@@ -923,6 +930,8 @@ pub(crate) struct SimpleFileTab {
     pub fields: [TextField; MAX_FIELDS],
     /// 该文档最近一次输出文本。
     pub output: String,
+    /// Word 文档是否处于「编辑段落」模式（每行一个真实段落）。
+    pub paragraph_mode: bool,
 }
 
 /// 文件类工具的多文档工作区。
@@ -5060,6 +5069,9 @@ impl App {
                     return;
                 }
                 self.toolkit.message = None;
+                if id == "office_editor" {
+                    self.office_set_paragraph_mode(false);
+                }
                 self.toolkit_write_output(tool, t!("tools-output"), &output, None);
                 let elapsed = started.elapsed();
                 self.toolkit.simple_meta = if id == "password_generator" {
@@ -5266,6 +5278,79 @@ impl App {
         self.pdf_finish_action(tool, result);
     }
 
+    /// 当前 Office 文档是否处于段落编辑模式。
+    fn office_paragraph_mode(&self) -> bool {
+        self.toolkit
+            .simple_file_tabs
+            .get("office_editor")
+            .and_then(|tabs| tabs.tabs.get(tabs.active))
+            .is_some_and(|tab| tab.paragraph_mode)
+    }
+
+    /// 设置当前 Office 文档的段落编辑模式。
+    fn office_set_paragraph_mode(&mut self, mode: bool) {
+        if let Some(tab) = self
+            .toolkit
+            .simple_file_tabs
+            .get_mut("office_editor")
+            .and_then(|tabs| tabs.tabs.get_mut(tabs.active))
+        {
+            tab.paragraph_mode = mode;
+        }
+    }
+
+    /// 在 Word 的 Markdown 输出与段落列表（每行一个真实段落）之间切换。
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "只访问本机：Office 文件来自用户输入的本机路径"
+    )]
+    pub(super) fn office_toggle_paragraph_edit(&mut self) {
+        let Some(tool) = self.toolkit.active else {
+            return;
+        };
+        if tool != ToolId::Generic("office_editor") {
+            return;
+        }
+        let source = self.toolkit.simple.fields[0].text().trim().to_owned();
+        let enter = !self.office_paragraph_mode();
+        let result: Result<String, String> = (|| {
+            if source.is_empty() {
+                return Err("choose an Office file first".into());
+            }
+            let path = std::path::Path::new(&source);
+            let ext = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm") {
+                return Err(t!("tools-office-paragraph-unsupported").to_owned());
+            }
+            let bytes = std::fs::read(path).map_err(|error| format!("read docx: {error}"))?;
+            if enter {
+                Ok(winc_preview::docx::extract_paragraphs(&bytes)?.join("\n"))
+            } else {
+                Ok(winc_preview::docx::convert(&bytes)?.markdown)
+            }
+        })();
+        match result {
+            Ok(output) => {
+                self.office_set_paragraph_mode(enter);
+                self.toolkit.message = enter.then(|| ToolMessage {
+                    text: t!("tools-office-paragraph-mode").to_owned(),
+                    error: false,
+                });
+                self.toolkit_write_output(tool, t!("tools-output"), &output, None);
+                self.toolkit.simple_meta = None;
+                self.simple_refresh_preview();
+            }
+            Err(error) => {
+                self.toolkit.message = Some(toolkit_error(error));
+            }
+        }
+        self.request_redraw();
+    }
+
     /// Office 原位写回：xlsx 由可编辑输出重建工作簿，docx 由可编辑文本输出重建文档。
     #[allow(
         clippy::disallowed_methods,
@@ -5299,13 +5384,24 @@ impl App {
                     winc_preview::table::write_xlsx(&table)
                         .ok_or_else(|| "failed to encode xlsx".to_owned())?
                 }
-                "docx" | "docm" | "dotx" => {
+                "docx" | "docm" | "dotx" | "dotm" => {
                     if text.trim().is_empty() {
                         return Err("no text output to save back".into());
                     }
                     let original =
                         std::fs::read(path).map_err(|error| format!("read docx: {error}"))?;
-                    winc_preview::docx::patch_docx(&original, &text)?
+                    if self.office_paragraph_mode() {
+                        let paragraphs: Vec<String> = text.split('\n').map(str::to_owned).collect();
+                        winc_preview::docx::rewrite_paragraphs(&original, &paragraphs)?
+                    } else {
+                        let converted = winc_preview::docx::convert(&original)?;
+                        if text.trim_end_matches('\n') == converted.markdown.trim_end_matches('\n')
+                        {
+                            original
+                        } else {
+                            winc_preview::docx::patch_docx(&original, &text)?
+                        }
+                    }
                 }
                 _ => return Err(format!("in-place save is not supported for .{ext}")),
             };
@@ -5649,8 +5745,32 @@ impl App {
             if text.trim().is_empty() {
                 return Err("no text output to export; open a docx file first".into());
             }
-            let bytes = winc_preview::docx::write_docx_from_markdown(&text)
-                .ok_or_else(|| "failed to encode docx".to_owned())?;
+            let source_path = std::path::Path::new(&source);
+            let ext = source_path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let bytes = if matches!(ext.as_str(), "docx" | "docm" | "dotx" | "dotm")
+                && source_path.is_file()
+            {
+                let original =
+                    std::fs::read(source_path).map_err(|error| format!("read docx: {error}"))?;
+                if self.office_paragraph_mode() {
+                    let paragraphs: Vec<String> = text.split('\n').map(str::to_owned).collect();
+                    winc_preview::docx::rewrite_paragraphs(&original, &paragraphs)?
+                } else {
+                    let converted = winc_preview::docx::convert(&original)?;
+                    if text.trim_end_matches('\n') == converted.markdown.trim_end_matches('\n') {
+                        original
+                    } else {
+                        winc_preview::docx::patch_docx(&original, &text)?
+                    }
+                }
+            } else {
+                winc_preview::docx::write_docx_from_markdown(&text)
+                    .ok_or_else(|| "failed to encode docx".to_owned())?
+            };
             let dest = pdf_output_path(&source, &output, "-export.docx");
             winc_config::files::write_private(&dest, &bytes)
                 .map_err(|error| format!("write docx: {error}"))?;
@@ -5735,6 +5855,7 @@ impl App {
                 path: path_text,
                 fields: state.fields,
                 output: String::new(),
+                paragraph_mode: false,
             });
             entry.tabs.len() - 1
         };
@@ -6116,6 +6237,10 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        if tool.id() == "office_editor" && action.op == 4 {
+            self.office_toggle_paragraph_edit();
+            return;
         }
         if tool.id() == "office_editor" && action.op == 3 {
             self.office_save_in_place();

@@ -1267,6 +1267,276 @@ fn find_wt(rest: &str) -> Option<usize> {
     None
 }
 
+struct ParagraphSpan {
+    start: usize,
+    end: usize,
+    text: String,
+}
+
+fn decode_entities(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        rest = &rest[amp..];
+        let Some(semi) = rest.find(';') else {
+            out.push_str(rest);
+            return out;
+        };
+        let entity = &rest[1..semi];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+            rest = &rest[semi + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
+        }
+    }
+    if !rest.is_empty() {
+        out.push_str(rest);
+    }
+    out
+}
+
+/// 段落内部文本：按顺序拼接 `<w:t>` 文本节点。
+fn paragraph_text(inner: &str) -> String {
+    let mut out = String::new();
+    let bytes = inner.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = inner[from..].find("<w:t") {
+        let start = from + rel;
+        let next = bytes.get(start + 4).copied().unwrap_or(b' ');
+        if !matches!(next, b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/') {
+            from = start + 4;
+            continue;
+        }
+        let Some(open_end_rel) = inner[start..].find('>') else {
+            break;
+        };
+        let open_end = start + open_end_rel + 1;
+        if inner[start..open_end].trim_end().ends_with("/>") {
+            from = open_end;
+            continue;
+        }
+        let Some(close_rel) = inner[open_end..].find("</w:t>") else {
+            break;
+        };
+        let content_end = open_end + close_rel;
+        out.push_str(&decode_entities(&inner[open_end..content_end]));
+        from = content_end + "</w:t>".len();
+    }
+    out
+}
+
+/// 扫描 `<w:p>` 块；跳过自闭合 `<w:p/>`，返回含起止标签的字节区间与段落纯文本。
+fn paragraph_spans(xml: &str) -> Vec<ParagraphSpan> {
+    let mut result = Vec::new();
+    let bytes = xml.as_bytes();
+    let mut cursor = 0;
+    while let Some(offset) = xml[cursor..].find("<w:p") {
+        let start = cursor + offset;
+        let after = bytes.get(start + 4).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+            cursor = start + 4;
+            continue;
+        }
+        let Some(tag_end_rel) = xml[start..].find('>') else {
+            break;
+        };
+        let tag_end = start + tag_end_rel + 1;
+        if xml[start..tag_end].trim_end().ends_with("/>") {
+            cursor = tag_end;
+            continue;
+        }
+        let Some(close_rel) = xml[tag_end..].find("</w:p>") else {
+            break;
+        };
+        let content_end = tag_end + close_rel;
+        let end = content_end + "</w:p>".len();
+        result.push(ParagraphSpan {
+            start,
+            end,
+            text: paragraph_text(&xml[tag_end..content_end]),
+        });
+        cursor = end;
+    }
+    result
+}
+
+/// 取 `inner` 中第一个 `<name>` 元素的完整 XML；`exclude` 区间内的匹配跳过。
+fn extract_element_outside(
+    inner: &str,
+    name: &str,
+    exclude: Option<(usize, usize)>,
+) -> Option<String> {
+    let open = format!("<{name}");
+    let close = format!("</{name}>");
+    let bytes = inner.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = inner[from..].find(&open) {
+        let start = from + rel;
+        let after = bytes.get(start + open.len()).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')) {
+            from = start + open.len();
+            continue;
+        }
+        let Some(open_end_rel) = inner[start..].find('>') else {
+            return None;
+        };
+        let open_end = start + open_end_rel + 1;
+        if inner[start..open_end].trim_end().ends_with("/>") {
+            if exclude.is_none_or(|(x, y)| open_end <= x || start >= y) {
+                return Some(inner[start..open_end].to_owned());
+            }
+            from = open_end;
+            continue;
+        }
+        let Some(close_rel) = inner[open_end..].find(&close) else {
+            return None;
+        };
+        let end = open_end + close_rel + close.len();
+        if exclude.is_none_or(|(x, y)| end <= x || start >= y) {
+            return Some(inner[start..end].to_owned());
+        }
+        from = end;
+    }
+    None
+}
+
+/// 保留 pPr 与首个 run 的 rPr，其余 run 收敛为单个文本 run。
+fn render_paragraph_xml(original: &str, text: &str) -> String {
+    let Some(open_end_rel) = original.find('>') else {
+        return original.to_owned();
+    };
+    let open_end = open_end_rel + 1;
+    let open_tag = &original[..open_end];
+    let inner = original
+        .strip_suffix("</w:p>")
+        .map_or("", |body| &body[open_end..]);
+    let p_pr_span = extract_element_outside(inner, "w:pPr", None)
+        .and_then(|p_pr| inner.find(&p_pr).map(|start| (start, start + p_pr.len())));
+    let p_pr = p_pr_span
+        .map(|(start, end)| inner[start..end].to_owned())
+        .unwrap_or_default();
+    let r_pr = extract_element_outside(inner, "w:rPr", p_pr_span).unwrap_or_default();
+    let escaped = docx_escape(text);
+    format!("{open_tag}{p_pr}<w:r>{r_pr}<w:t xml:space=\"preserve\">{escaped}</w:t></w:r></w:p>")
+}
+
+fn read_document_xml(package: &[u8]) -> Result<String, String> {
+    let archive =
+        crate::zip::Archive::open(package).map_err(|error| format!("open docx: {error:?}"))?;
+    let name = archive
+        .names()
+        .find(|name| name.eq_ignore_ascii_case("word/document.xml"))
+        .ok_or_else(|| "docx has no word/document.xml".to_owned())?
+        .to_owned();
+    let bytes = archive
+        .read_exact(&name)
+        .ok_or_else(|| "missing zip entry".to_owned())?
+        .map_err(|error| format!("read {name}: {error:?}"))?;
+    String::from_utf8(bytes).map_err(|_| "word/document.xml is not UTF-8".to_owned())
+}
+
+fn rewrite_document_xml_package(
+    original: &[u8],
+    transform: impl FnOnce(&str) -> String,
+) -> Result<Vec<u8>, String> {
+    let archive =
+        crate::zip::Archive::open(original).map_err(|error| format!("open docx: {error:?}"))?;
+    let count = archive.names().count();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(count);
+    for index in 0..count {
+        let name = archive
+            .names()
+            .nth(index)
+            .ok_or_else(|| "missing zip entry".to_owned())?
+            .to_owned();
+        let bytes = archive
+            .read_at(index)
+            .ok_or_else(|| "missing zip entry".to_owned())?
+            .map_err(|error| format!("read {name}: {error:?}"))?;
+        files.push((name, bytes));
+    }
+    let mut patched = false;
+    let mut transform = Some(transform);
+    for (name, bytes) in &mut files {
+        if name.eq_ignore_ascii_case("word/document.xml") {
+            let xml = std::str::from_utf8(bytes)
+                .map_err(|_| "word/document.xml is not UTF-8".to_owned())?;
+            if let Some(transform) = transform.take() {
+                *bytes = transform(xml).into_bytes();
+            }
+            patched = true;
+        }
+    }
+    if !patched {
+        return Err("docx has no word/document.xml".to_owned());
+    }
+    let refs: Vec<(&str, &[u8], bool)> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), false))
+        .collect();
+    crate::zip::write(&refs).ok_or_else(|| "failed to write docx zip".to_owned())
+}
+
+/// 提取按文档顺序排列的段落纯文本（表格内段落也计入，自闭合 `<w:p/>` 跳过）。
+///
+/// # Errors
+///
+/// docx 包损坏、缺少 `word/document.xml` 或不是 UTF-8 时返回错误。
+pub fn extract_paragraphs(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let xml = read_document_xml(bytes)?;
+    Ok(paragraph_spans(&xml)
+        .into_iter()
+        .map(|span| span.text)
+        .collect())
+}
+
+/// 按段落顺序写回文本：与原文相同的段落原样保留（不压平多 run 样式），
+/// `texts` 少于段落数时其余段落保持不变。
+///
+/// # Errors
+///
+/// docx 包损坏、缺少 `word/document.xml` 或无法重新打包时返回错误。
+pub fn rewrite_paragraphs(original: &[u8], texts: &[String]) -> Result<Vec<u8>, String> {
+    let xml = read_document_xml(original)?;
+    let spans = paragraph_spans(&xml);
+    if spans.is_empty() {
+        return Err("docx has no paragraphs".to_owned());
+    }
+    let mut out = String::with_capacity(xml.len());
+    let mut cursor = 0;
+    for (index, span) in spans.iter().enumerate() {
+        out.push_str(&xml[cursor..span.start]);
+        match texts.get(index) {
+            Some(text) if text != &span.text => {
+                out.push_str(&render_paragraph_xml(&xml[span.start..span.end], text));
+            }
+            _ => out.push_str(&xml[span.start..span.end]),
+        }
+        cursor = span.end;
+    }
+    out.push_str(&xml[cursor..]);
+    rewrite_document_xml_package(original, |_| out)
+}
+
 fn replace_paragraph_text(block: &str, text: &str) -> String {
     let escaped = docx_escape(text);
     let mut out = String::new();
@@ -1368,39 +1638,7 @@ fn patch_document_xml(original: &str, markdown: &str) -> String {
 ///
 /// 原文件不是有效 zip / docx 或写入失败时返回错误。
 pub fn patch_docx(original: &[u8], markdown: &str) -> Result<Vec<u8>, String> {
-    let archive =
-        crate::zip::Archive::open(original).map_err(|error| format!("open docx: {error:?}"))?;
-    let count = archive.names().count();
-    let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(count);
-    for index in 0..count {
-        let name = archive
-            .names()
-            .nth(index)
-            .ok_or_else(|| "missing zip entry".to_owned())?
-            .to_owned();
-        let bytes = archive
-            .read_at(index)
-            .ok_or_else(|| "missing zip entry".to_owned())?
-            .map_err(|error| format!("read {name}: {error:?}"))?;
-        files.push((name, bytes));
-    }
-    let mut patched = false;
-    for (name, bytes) in &mut files {
-        if name.eq_ignore_ascii_case("word/document.xml") {
-            let xml = std::str::from_utf8(bytes)
-                .map_err(|_| "word/document.xml is not UTF-8".to_owned())?;
-            *bytes = patch_document_xml(xml, markdown).into_bytes();
-            patched = true;
-        }
-    }
-    if !patched {
-        return Err("docx has no word/document.xml".to_owned());
-    }
-    let refs: Vec<(&str, &[u8], bool)> = files
-        .iter()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice(), false))
-        .collect();
-    crate::zip::write(&refs).ok_or_else(|| "failed to write docx zip".to_owned())
+    rewrite_document_xml_package(original, |xml| patch_document_xml(xml, markdown))
 }
 
 /// 把 Markdown/纯文本写成最小可用的 docx（标题加粗、段落、简单表格行转段落），用于导出编辑结果。
@@ -1551,6 +1789,48 @@ mod tests {
         assert!(!xml.contains("Old title"), "{xml}");
         assert!(xml.contains("Heading1"), "原有样式属性保留: {xml}");
         assert!(xml.contains("<w:b/>"), "原有运行属性保留: {xml}");
+        let styles_out = archive
+            .read_exact("word/styles.xml")
+            .expect("styles")
+            .expect("read");
+        assert_eq!(styles_out, styles);
+    }
+
+    #[test]
+    fn extract_and_rewrite_paragraphs_preserves_unchanged_runs_and_parts() {
+        let content_types = br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+        let root_rels = br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+        let document = br#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:rPr><w:sz w:val="28"/></w:rPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Old &amp; title</w:t></w:r></w:p><w:p/><w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Body</w:t></w:r><w:r><w:t> tail</w:t></w:r></w:p></w:body></w:document>"#;
+        let styles = b"<styles>preserved</styles>";
+        let original = crate::zip::build(
+            &[
+                ("[Content_Types].xml", content_types.as_slice()),
+                ("_rels/.rels", root_rels.as_slice()),
+                ("word/document.xml", document.as_slice()),
+                ("word/styles.xml", styles.as_slice()),
+            ],
+            false,
+        );
+        let paragraphs = extract_paragraphs(&original).expect("extract");
+        assert_eq!(paragraphs, vec!["Old & title", "Body tail"]);
+
+        // 未改动第一段应逐字节保留（多 run 与 pPr 内的 rPr 不串位），只重写第二段。
+        let rewritten = rewrite_paragraphs(
+            &original,
+            &["Old & title".to_owned(), "New body".to_owned()],
+        )
+        .expect("rewrite");
+        let archive = crate::zip::Archive::open(&rewritten).expect("open rewritten");
+        let xml = String::from_utf8(
+            archive
+                .read_exact("word/document.xml")
+                .expect("document")
+                .expect("read"),
+        )
+        .expect("utf8");
+        assert!(xml.contains("<w:rPr><w:sz w:val=\"28\"/></w:rPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Old &amp; title</w:t></w:r>"), "{xml}");
+        assert!(xml.contains("<w:p><w:r><w:rPr><w:i/></w:rPr><w:t xml:space=\"preserve\">New body</w:t></w:r></w:p>"), "{xml}");
+        assert!(!xml.contains("Body tail"), "{xml}");
         let styles_out = archive
             .read_exact("word/styles.xml")
             .expect("styles")
