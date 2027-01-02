@@ -439,8 +439,8 @@ const OFFICE_ACTIONS: &[SimpleAction] = &[
 const MARKDOWN_ACTIONS: &[SimpleAction] = &[
     SimpleAction {
         label: Localized {
-            zh: "在编辑器中打开",
-            en: "Open in editor",
+            zh: "所见即所得编辑",
+            en: "WYSIWYG editor",
         },
         op: 0,
     },

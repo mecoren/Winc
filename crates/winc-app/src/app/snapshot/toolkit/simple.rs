@@ -1749,6 +1749,51 @@ fn regex_session_persists_across_restart() {
 }
 
 #[test]
+fn markdown_tool_wysiwyg_editor_opens_live_editable_preview() {
+    let mut app = toolkit_app();
+    open_generic(&mut app, "markdown_editor");
+    app.run(winc_editor::Command::Insert(
+        "# Title\n\nhello world\n".into(),
+    ));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleAction(0));
+    paint(&mut app);
+    assert_eq!(app.toolkit_page(), None);
+    let doc = app.editor.active().expect("编辑器文档");
+    assert_eq!(
+        doc.preview_mode(),
+        winc_editor::PreviewMode::Preview,
+        "所见即所得入口打开仅预览模式"
+    );
+    assert!(app.markdown_live(), "仅预览的 Markdown 文档应可编辑");
+    let content = app
+        .editor
+        .active()
+        .expect("文档")
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    let start = content.find("hello").expect("正文");
+    let char_start = content[..start].chars().count();
+    app.editor.active_mut().unwrap().selection = winc_core::Selection::point(char_start + 5);
+    app.start_live_editing();
+    app.wait_for_markdown();
+    paint(&mut app);
+    assert!(app.live_editing());
+    app.insert_typed_text("X".into());
+    let after = app
+        .editor
+        .active()
+        .expect("文档")
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert_eq!(after, "# Title\n\nhelloX world\n");
+}
+
+#[test]
 fn xml_xsd_tester_validates_with_line_numbers_and_limits() {
     let dir = tempfile::tempdir().expect("临时目录");
     let schema = dir.path().join("qty.xsd");
