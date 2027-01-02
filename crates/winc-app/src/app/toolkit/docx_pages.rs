@@ -187,32 +187,41 @@ fn collect_blocks(blocks: &[Block], width: f32, lines: &mut Vec<DocxLine>) {
 }
 
 /// 把转换后的 Markdown 排成分页的纸张预览；没有可显示内容时返回 `None`。
+///
+/// 转换结果中的显式分页标记（[`winc_preview::docx::PAGE_BREAK_MARKER`]）处强制另起一页。
 pub(crate) fn build(markdown: &str) -> Option<DocxPages> {
-    let parsed = winc_preview::markdown::parse(markdown);
-    let mut lines = Vec::new();
-    collect_blocks(&parsed.blocks, DOCX_PAGE_W - DOCX_PAD * 2.0, &mut lines);
-    if lines.is_empty() {
-        return None;
-    }
+    use winc_preview::docx::PAGE_BREAK_MARKER;
     let capacity = DOCX_PAGE_H - DOCX_PAD * 2.0;
     let mut pages: Vec<Vec<DocxLine>> = Vec::new();
     let mut page: Vec<DocxLine> = Vec::new();
     let mut used = 0.0_f32;
-    for line in lines {
-        let height = if line.kind == DocxLineKind::Heading {
-            DOCX_HEADING_H
-        } else {
-            DOCX_LINE_H
-        };
-        if used + height > capacity && !page.is_empty() {
+    for (index, chunk) in markdown.split(PAGE_BREAK_MARKER).enumerate() {
+        let parsed = winc_preview::markdown::parse(chunk);
+        let mut lines = Vec::new();
+        collect_blocks(&parsed.blocks, DOCX_PAGE_W - DOCX_PAD * 2.0, &mut lines);
+        if index > 0 && !lines.is_empty() && !page.is_empty() {
             pages.push(std::mem::take(&mut page));
             used = 0.0;
         }
-        page.push(line);
-        used += height;
+        for line in lines {
+            let height = if line.kind == DocxLineKind::Heading {
+                DOCX_HEADING_H
+            } else {
+                DOCX_LINE_H
+            };
+            if used + height > capacity && !page.is_empty() {
+                pages.push(std::mem::take(&mut page));
+                used = 0.0;
+            }
+            page.push(line);
+            used += height;
+        }
     }
     if !page.is_empty() {
         pages.push(page);
+    }
+    if pages.is_empty() {
+        return None;
     }
     Some(DocxPages {
         pages,
@@ -262,5 +271,28 @@ impl App {
             next.max_scroll = existing.max_scroll;
         }
         self.toolkit.docx_pages = pages;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use winc_preview::docx::PAGE_BREAK_MARKER;
+
+    use super::*;
+
+    #[test]
+    fn explicit_page_break_marker_starts_a_new_page() {
+        let markdown = format!(
+            "first paragraph
+
+{PAGE_BREAK_MARKER}
+
+second paragraph
+"
+        );
+        let pages = build(&markdown).expect("pages");
+        assert_eq!(pages.pages.len(), 2);
+        assert!(pages.pages[0][0].text.contains("first paragraph"));
+        assert!(pages.pages[1][0].text.contains("second paragraph"));
     }
 }

@@ -23,6 +23,9 @@ use crate::zip::{self, Archive};
 /// 包关系中没有主文档时的默认位置。
 const DEFAULT_DOCUMENT: &str = "word/document.xml";
 
+/// 显式分页符在转换后的 Markdown 中的标记行：预览按它强制换页，不显示为正文。
+pub const PAGE_BREAK_MARKER: &str = "<!-- winc:pagebreak -->";
+
 /// 能读的 docx 文件的大小上限（字节）：与 xlsx 预览使用同一上限，两种 Office 文档包的读取
 /// 方式相同。
 const MAX_FILE: u64 = crate::table::MAX_FILE;
@@ -651,8 +654,25 @@ impl<'a, 'i> Converter<'a, 'i> {
         let has_page_break = p
             .descendants()
             .any(|n| n.tag_name().name() == "br" && attr(n, "type") == Some("page"));
+        let page_break_before = ppr
+            .and_then(|n| child(n, "pageBreakBefore"))
+            .is_some_and(|n| !matches!(attr(n, "val"), Some("0" | "false" | "off")));
+        let section_break = ppr.and_then(|n| child(n, "sectPr")).is_some_and(|sect| {
+            !matches!(
+                child(sect, "type").and_then(|n| attr(n, "val")),
+                Some("continuous" | "nextColumn")
+            )
+        });
         let content = self.inline(p, Format::default());
         let pending = std::mem::take(&mut self.pending);
+        if page_break_before
+            && self
+                .blocks
+                .last()
+                .is_some_and(|b| b.text != PAGE_BREAK_MARKER)
+        {
+            self.push(PAGE_BREAK_MARKER.to_owned(), None);
+        }
         let label = self.number_label(ppr, style);
         let outline = ppr
             .and_then(|n| child(n, "outlineLvl"))
@@ -662,10 +682,16 @@ impl<'a, 'i> Converter<'a, 'i> {
         let heading = outline.or_else(|| self.styles.heading(style));
         let text = content.trim();
         if text.is_empty() && label.is_none() {
-            if (has_bottom_rule || has_page_break)
-                && self.blocks.last().is_some_and(|b| b.text != "---")
-            {
+            if has_bottom_rule && self.blocks.last().is_some_and(|b| b.text != "---") {
                 self.push("---".to_owned(), None);
+            }
+            if (has_page_break || section_break)
+                && self
+                    .blocks
+                    .last()
+                    .is_some_and(|b| b.text != PAGE_BREAK_MARKER)
+            {
+                self.push(PAGE_BREAK_MARKER.to_owned(), None);
             }
             self.blocks.extend(pending);
             return;
@@ -714,6 +740,14 @@ impl<'a, 'i> Converter<'a, 'i> {
             self.push(format!("> {text}"), None);
         } else {
             self.push(aligned_block(align, text.to_owned()), None);
+        }
+        if (has_page_break || section_break)
+            && self
+                .blocks
+                .last()
+                .is_some_and(|b| b.text != PAGE_BREAK_MARKER)
+        {
+            self.push(PAGE_BREAK_MARKER.to_owned(), None);
         }
         if has_bottom_rule
             && heading.is_none()
@@ -1645,6 +1679,10 @@ pub fn write_docx_from_markdown(markdown: &str) -> Option<Vec<u8>> {
     let mut body = String::new();
     for line in markdown.lines() {
         let trimmed = line.trim_end();
+        if trimmed.trim() == PAGE_BREAK_MARKER {
+            body.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
+            continue;
+        }
         let (bold, text) = if let Some(rest) = trimmed.strip_prefix("### ") {
             (true, rest)
         } else if let Some(rest) = trimmed.strip_prefix("## ") {
@@ -1832,5 +1870,66 @@ mod tests {
             .expect("styles")
             .expect("read");
         assert_eq!(styles_out, styles);
+    }
+    #[test]
+    fn explicit_page_breaks_and_section_breaks_emit_markers() {
+        let rels_root = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+        let document = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>First</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
+    <w:p><w:r><w:t>Second</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Third</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/></w:sectPr></w:pPr></w:p>
+    <w:p><w:r><w:t>Fourth</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Same section</w:t></w:r></w:p>
+    <w:p><w:pPr><w:sectPr><w:type w:val="continuous"/></w:sectPr></w:pPr></w:p>
+    <w:p><w:r><w:t>Fifth</w:t></w:r></w:p>
+  </w:body>
+</w:document>"#;
+        let zip = crate::zip::build(
+            &[("_rels/.rels", rels_root), ("word/document.xml", document)],
+            false,
+        );
+        let converted = convert(&zip).expect("valid docx");
+        let marks: Vec<usize> = converted
+            .markdown
+            .match_indices(PAGE_BREAK_MARKER)
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(marks.len(), 3, "{}", converted.markdown);
+        let first = converted.markdown.find("First").unwrap();
+        let second = converted.markdown.find("Second").unwrap();
+        let third = converted.markdown.find("Third").unwrap();
+        let fourth = converted.markdown.find("Fourth").unwrap();
+        assert!(
+            first < marks[0] && marks[0] < second,
+            "{}",
+            converted.markdown
+        );
+        assert!(
+            second < marks[1] && marks[1] < third,
+            "{}",
+            converted.markdown
+        );
+        assert!(
+            third < marks[2] && marks[2] < fourth,
+            "{}",
+            converted.markdown
+        );
+        assert!(
+            !converted.markdown[marks[2] + PAGE_BREAK_MARKER.len()..].contains(PAGE_BREAK_MARKER)
+        );
+
+        // 导出回 docx 时标记还原为显式分页符，而不是正文文字。
+        let exported = write_docx_from_markdown(&converted.markdown).expect("export");
+        let archive = crate::zip::Archive::open(&exported).expect("open");
+        let xml =
+            String::from_utf8(archive.read_exact("word/document.xml").unwrap().unwrap()).unwrap();
+        assert!(xml.contains("w:br w:type=\"page\""), "{xml}");
+        assert!(!xml.contains("winc:pagebreak"), "{xml}");
     }
 }
