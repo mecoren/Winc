@@ -4116,7 +4116,7 @@ fn office_view(path: &str) -> Result<String, String> {
 /// 返回工具当前应弹出文件夹选择器还是文件选择器。
 /// 非 GIF 视频（mp4/mov/webm 等）：用系统媒体解码抽帧后编码为 GIF。
 ///
-/// 返回 `None` 表示交给纯逻辑层处理（空路径或动画 GIF）；非 Windows 平台返回明确错误。
+/// 返回 `None` 表示交给纯逻辑层处理（空路径或动画 GIF）；非 Windows 平台经 ffmpeg 抽帧。
 fn video_to_gif_media(
     fields: &[String; MAX_FIELDS],
     cancel: Option<&std::sync::atomic::AtomicBool>,

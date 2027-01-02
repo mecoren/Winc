@@ -4,9 +4,13 @@
 
 //! 工具箱内嵌媒体预览：音频用系统 MCI 播放，视频用 Windows Media Foundation 抽帧后逐帧播放。
 //!
-//! 非 Windows 平台只用系统默认播放器打开（[`decode_video`] 返回错误，调用方保留系统播放入口）。
+//! 非 Windows 平台（以及 Media Foundation 不可用时的回退）通过 ffmpeg 抽帧，需要系统安装
+//! ffmpeg 或通过 `WINC_FFMPEG` 指定可执行文件路径；两者都不可用时调用方保留系统播放入口。
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// 内嵌媒体预览状态。
@@ -335,37 +339,262 @@ pub(in crate::app) fn decode_video_segment(
         Ok(rgba)
     }
 
-    unsafe {
+    let result = unsafe {
         inner(
             path, fps, max_frames, max_width, start_sec, end_sec, cancel, progress,
         )
+    };
+    let force_ffmpeg =
+        std::env::var_os("WINC_MEDIA_DECODER").is_some_and(|value| value == "ffmpeg");
+    if force_ffmpeg {
+        return decode_video_ffmpeg(
+            &ffmpeg_program(),
+            path,
+            fps,
+            max_frames,
+            max_width,
+            start_sec,
+            end_sec,
+            cancel,
+            progress,
+        );
+    }
+    match result {
+        Ok(frames) => Ok(frames),
+        Err(error) => match decode_video_ffmpeg(
+            &ffmpeg_program(),
+            path,
+            fps,
+            max_frames,
+            max_width,
+            start_sec,
+            end_sec,
+            cancel,
+            progress,
+        ) {
+            Ok(frames) => Ok(frames),
+            Err(_) => Err(error),
+        },
     }
 }
 
-/// 非 Windows 平台不提供内嵌视频解码。
-#[cfg(not(windows))]
-pub(in crate::app) fn decode_video(
-    _path: &Path,
-    _fps: u32,
-    _max_frames: usize,
-    _max_width: u32,
-) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
-    Err("embedded video playback is only available on Windows".into())
+/// 返回 ffmpeg 可执行文件：优先使用 `WINC_FFMPEG`，否则取 PATH 中的 `ffmpeg`。
+fn ffmpeg_program() -> PathBuf {
+    std::env::var_os("WINC_FFMPEG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("ffmpeg"))
 }
 
-/// 非 Windows 平台不提供视频片段解码。
+/// 构造 ffmpeg 抽帧命令参数：按帧率抽帧、限制宽度、输出 PNG 序列到临时目录。
+fn ffmpeg_args(
+    input: &Path,
+    pattern: &Path,
+    fps: u32,
+    max_frames: usize,
+    max_width: u32,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y"]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+    if let Some(start) = start_sec {
+        args.push("-ss".into());
+        args.push(start.to_string().into());
+    }
+    args.push("-i".into());
+    args.push(input.as_os_str().to_os_string());
+    let duration = match (start_sec, end_sec) {
+        (Some(start), Some(end)) => Some((end - start).max(0.0)),
+        (None, Some(end)) => Some(end.max(0.0)),
+        _ => None,
+    };
+    if let Some(duration) = duration {
+        args.push("-t".into());
+        args.push(duration.to_string().into());
+    }
+    args.push("-vf".into());
+    args.push(format!("fps={fps},scale=w='min(iw,{max_width})':h=-2").into());
+    args.push("-frames:v".into());
+    args.push(max_frames.to_string().into());
+    args.push(pattern.as_os_str().to_os_string());
+    args
+}
+
+/// 列出 ffmpeg 写出的 PNG 帧文件，按文件名（帧序号）排序。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：ffmpeg 临时帧目录位于系统临时目录"
+)]
+fn ffmpeg_frame_files(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("frame-") && name.ends_with(".png"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// 用 ffmpeg 抽取片段帧序列：按 `fps` 抽帧、限制最大宽度与帧数，支持取消与进度回调。
+#[allow(
+    clippy::disallowed_methods,
+    reason = "只访问本机：ffmpeg 临时帧目录位于系统临时目录"
+)]
+#[allow(clippy::too_many_arguments)]
+fn decode_video_ffmpeg(
+    program: &Path,
+    path: &Path,
+    fps: u32,
+    max_frames: usize,
+    max_width: u32,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
+) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let fps = fps.max(1);
+    let max_frames = max_frames.max(1);
+    let dir = std::env::temp_dir().join(format!(
+        "winc-ffmpeg-{}-{}",
+        std::process::id(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|error| format!("ffmpeg temp dir: {error}"))?;
+    let pattern = dir.join("frame-%06d.png");
+    let args = ffmpeg_args(
+        path, &pattern, fps, max_frames, max_width, start_sec, end_sec,
+    );
+    let result = (|| -> Result<Vec<winc_preview::image::Pixels>, String> {
+        let mut child = Command::new(program)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("ffmpeg not available: {error}"))?;
+        let expected = match (start_sec, end_sec) {
+            (Some(start), Some(end)) => {
+                (((end - start).max(0.0) * f64::from(fps)).ceil().max(1.0) as usize).min(max_frames)
+            }
+            (None, Some(end)) => {
+                ((end.max(0.0) * f64::from(fps)).ceil().max(1.0) as usize).min(max_frames)
+            }
+            _ => max_frames,
+        };
+        let mut cancelled = false;
+        let status = loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                cancelled = true;
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            match child
+                .try_wait()
+                .map_err(|error| format!("wait ffmpeg: {error}"))?
+            {
+                Some(status) => break Some(status),
+                None => {
+                    if let Some(progress) = progress {
+                        let count = ffmpeg_frame_files(&dir).len().min(max_frames);
+                        if count > 0 {
+                            progress(count, expected);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            }
+        };
+        let mut stderr = String::new();
+        if let Some(mut pipe) = child.stderr.take() {
+            use std::io::Read as _;
+            let _ = pipe.read_to_string(&mut stderr);
+        }
+        let files = ffmpeg_frame_files(&dir);
+        let mut frames = Vec::new();
+        for file in files.into_iter().take(max_frames) {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                cancelled = true;
+                break;
+            }
+            let bytes =
+                std::fs::read(&file).map_err(|error| format!("read ffmpeg frame: {error}"))?;
+            let pixels = winc_preview::image::decode_bytes(&bytes)
+                .map_err(|error| format!("decode ffmpeg frame: {error}"))?;
+            frames.push(pixels);
+            if let Some(progress) = progress {
+                progress(frames.len(), expected);
+            }
+        }
+        if frames.is_empty() {
+            if cancelled {
+                return Err("cancelled".into());
+            }
+            if status.is_some_and(|status| !status.success()) {
+                let detail = stderr.trim();
+                return Err(if detail.is_empty() {
+                    "ffmpeg failed".into()
+                } else {
+                    format!("ffmpeg failed: {detail}")
+                });
+            }
+            return Err("no decodable video frames".into());
+        }
+        Ok(frames)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    let frames = result?;
+    Ok((
+        frames,
+        Duration::from_millis((1000 / fps.max(1)).max(10) as u64),
+    ))
+}
+
+/// 非 Windows 平台通过 ffmpeg 提供内嵌视频解码。
+#[cfg(not(windows))]
+pub(in crate::app) fn decode_video(
+    path: &Path,
+    fps: u32,
+    max_frames: usize,
+    max_width: u32,
+) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
+    decode_video_segment(path, fps, max_frames, max_width, None, None, None, None)
+}
+
+/// 非 Windows 平台通过 ffmpeg 提供视频片段解码。
+#[allow(clippy::too_many_arguments)]
 #[cfg(not(windows))]
 pub(in crate::app) fn decode_video_segment(
-    _path: &Path,
-    _fps: u32,
-    _max_frames: usize,
-    _max_width: u32,
-    _start_sec: Option<f64>,
-    _end_sec: Option<f64>,
-    _cancel: Option<&std::sync::atomic::AtomicBool>,
-    _progress: Option<&(dyn Fn(usize, usize) + Sync)>,
+    path: &Path,
+    fps: u32,
+    max_frames: usize,
+    max_width: u32,
+    start_sec: Option<f64>,
+    end_sec: Option<f64>,
+    cancel: Option<&AtomicBool>,
+    progress: Option<&(dyn Fn(usize, usize) + Sync)>,
 ) -> Result<(Vec<winc_preview::image::Pixels>, Duration), String> {
-    Err("embedded video decoding is only available on Windows".into())
+    decode_video_ffmpeg(
+        &ffmpeg_program(),
+        path,
+        fps,
+        max_frames,
+        max_width,
+        start_sec,
+        end_sec,
+        cancel,
+        progress,
+    )
 }
 
 /// 播放音频（首次调用打开并播放）。
@@ -433,3 +662,94 @@ pub(in crate::app) fn audio_pause() -> Result<(), String> {
 /// 非 Windows 平台无需关闭音频设备。
 #[cfg(not(windows))]
 pub(in crate::app) fn audio_close() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ffmpeg_ready() -> bool {
+        Command::new(ffmpeg_program())
+            .arg("-version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    fn sample_video(dir: &Path) -> Option<PathBuf> {
+        if !ffmpeg_ready() {
+            return None;
+        }
+        let video = dir.join("sample.mp4");
+        let status = Command::new(ffmpeg_program())
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc=duration=1:size=64x48:rate=10",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:v",
+                "mpeg4",
+            ])
+            .arg(&video)
+            .status()
+            .ok()?;
+        status.success().then_some(video)
+    }
+
+    #[test]
+    fn ffmpeg_decoder_extracts_resized_frames_and_ranges() {
+        let dir = std::env::temp_dir().join(format!("winc-media-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let Some(video) = sample_video(&dir) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        };
+        // 片段 0.2..0.6 秒、5 FPS 应得到 2 帧，宽度限制在 32 内。
+        let (frames, delay) = decode_video_ffmpeg(
+            &ffmpeg_program(),
+            &video,
+            5,
+            20,
+            32,
+            Some(0.2),
+            Some(0.6),
+            None,
+            None,
+        )
+        .expect("decode range");
+        assert!((2..=3).contains(&frames.len()), "{}", frames.len());
+        assert!(frames.iter().all(|frame| frame.width <= 32));
+        assert_eq!(delay, Duration::from_millis(200));
+
+        // 取消立即返回取消错误。
+        let cancel = AtomicBool::new(true);
+        let error = decode_video_ffmpeg(
+            &ffmpeg_program(),
+            &video,
+            5,
+            20,
+            32,
+            None,
+            None,
+            Some(&cancel),
+            None,
+        )
+        .expect_err("cancelled");
+        assert!(error.contains("cancelled"), "{error}");
+
+        // 非视频输入给出可读错误。
+        let bad = dir.join("bad.mp4");
+        std::fs::write(&bad, b"not a video").expect("write");
+        let error = decode_video_ffmpeg(&ffmpeg_program(), &bad, 5, 5, 32, None, None, None, None)
+            .expect_err("bad input");
+        assert!(error.contains("ffmpeg"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
