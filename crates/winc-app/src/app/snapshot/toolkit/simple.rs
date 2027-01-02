@@ -1706,6 +1706,49 @@ fn regex_tester_supports_explain_debug_codegen_and_unit_tests() {
 }
 
 #[test]
+fn regex_session_persists_across_restart() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let prefs = dir.path().join("tool_prefs.json");
+    let mut app = toolkit_app();
+    app.toolkit.prefs_path = Some(prefs.clone());
+    open_generic(&mut app, "regex_tester");
+    app.toolkit.simple.fields[0].set_text(r"\d+");
+    app.simple_field_edited();
+    app.toolkit.simple.fields[1].set_text("NUM");
+    app.simple_field_edited();
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleToggle(0));
+    paint(&mut app);
+    press(&mut app, ToolkitHit::SimpleOption(0, 1));
+    paint(&mut app);
+    app.run(winc_editor::Command::Insert("abc 123 456".into()));
+    let now = Instant::now();
+    app.toolkit_tick(now);
+    app.toolkit_tick(now + Duration::from_millis(450));
+    app.toolkit_flush_prefs();
+
+    let saved = app.toolkit.regex_session.clone();
+    assert_eq!(saved.pattern, r"\d+");
+    assert_eq!(saved.flags, "gi");
+    assert_eq!(saved.test_text, "abc 123 456");
+    assert_eq!(saved.substitution, "NUM");
+    assert_eq!(saved.mode, "substitution");
+
+    let mut restored = toolkit_app();
+    restored.toolkit.prefs_path = Some(prefs);
+    restored.toolkit_load_prefs();
+    open_generic(&mut restored, "regex_tester");
+    paint(&mut restored);
+    assert_eq!(restored.toolkit.simple.fields[0].text(), r"\d+");
+    assert_eq!(restored.toolkit.simple.fields[1].text(), "NUM");
+    assert!(restored.toolkit.simple.toggles[0], "i 标志应恢复");
+    assert!(!restored.toolkit.simple.toggles[1], "m 标志保持关闭");
+    assert_eq!(restored.toolkit.simple.choices[0], 1, "替换模式应恢复");
+    let input = restored.toolkit.generic.input.expect("输入文档");
+    assert_eq!(text(&restored, input), "abc 123 456");
+}
+
+#[test]
 fn xml_xsd_tester_validates_with_line_numbers_and_limits() {
     let dir = tempfile::tempdir().expect("临时目录");
     let schema = dir.path().join("qty.xsd");

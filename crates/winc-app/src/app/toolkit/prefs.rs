@@ -79,6 +79,8 @@ pub(crate) fn load_prefs(app: &mut App) {
     let options =
         winc_toolkit::prefs::normalize_compare_options(root.get("text_compare_options_v1"));
     app.compare_apply_options(options);
+    app.toolkit.regex_session =
+        winc_toolkit::prefs::normalize_regex_session(root.get("regex_lab_session_v1"));
     let choice = winc_toolkit::json_ops::indent_choice_from_prefs(root.get("json_formatter"));
     app.toolkit.indent = indent_from_choice(choice);
     app.toolkit.indent_size = if (1..=8).contains(&choice.size) {
@@ -154,6 +156,10 @@ fn managed_values(app: &App) -> Map<String, Value> {
     values.insert(
         "tool_history_v1".into(),
         winc_toolkit::history::to_value(&app.toolkit.history),
+    );
+    values.insert(
+        "regex_lab_session_v1".into(),
+        winc_toolkit::prefs::regex_session_value(&app.toolkit.regex_session),
     );
     let choice = indent_to_choice(app.toolkit.indent, app.json_indent_size());
     values.insert(

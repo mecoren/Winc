@@ -2267,6 +2267,90 @@ pub(crate) fn regex_flags(toggles: &[bool; MAX_TOGGLES]) -> String {
 }
 
 impl App {
+    /// 返回正则工具当前模式对应的 qraft 会话模式名。
+    fn regex_mode_name(&self) -> &'static str {
+        let choices = self.toolkit.simple.choices;
+        if choices[1] == 4 {
+            "tests"
+        } else if choices[1] != 0 {
+            "tools"
+        } else if choices[0] == 1 {
+            "substitution"
+        } else {
+            "match"
+        }
+    }
+
+    /// 把正则工具当前状态写入会话槽，有变化时安排偏好写回。
+    pub(crate) fn regex_sync_session(&mut self) {
+        let test_text = self
+            .toolkit
+            .generic
+            .input
+            .and_then(|id| self.doc_text(id))
+            .unwrap_or_default();
+        let pattern = self.toolkit.simple.fields[0].text().to_owned();
+        let substitution = self.toolkit.simple.fields[1].text().to_owned();
+        let cases_text = self.toolkit.simple.fields[2].text().trim();
+        let cases = serde_json::from_str::<serde_json::Value>(cases_text)
+            .ok()
+            .filter(serde_json::Value::is_array)
+            .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+        let session = winc_toolkit::prefs::RegexSession {
+            pattern,
+            flags: regex_flags(&self.toolkit.simple.toggles),
+            test_text,
+            substitution,
+            mode: self.regex_mode_name().to_owned(),
+            cases,
+        };
+        if self.toolkit.regex_session != session {
+            self.toolkit.regex_session = session;
+            prefs::schedule_save(self);
+        }
+    }
+
+    /// 把保存的正则会话写回通用工具状态与输入文档初始文本。
+    fn regex_apply_saved_session(&mut self) {
+        let session = self.toolkit.regex_session.clone();
+        self.toolkit.simple.fields[0].set_text(&session.pattern);
+        self.toolkit.simple.fields[1].set_text(&session.substitution);
+        let cases_text = if session
+            .cases
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+        {
+            serde_json::to_string(&session.cases).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.toolkit.simple.fields[2].set_text(&cases_text);
+        self.toolkit.simple.toggles = [false; MAX_TOGGLES];
+        for (index, flag) in ['i', 'm', 's', 'x', 'U', 'R', 'u', 'y'].iter().enumerate() {
+            self.toolkit.simple.toggles[index] = session.flags.contains(*flag);
+        }
+        match session.mode.as_str() {
+            "substitution" => {
+                self.toolkit.simple.choices[0] = 1;
+                self.toolkit.simple.choices[1] = 0;
+            }
+            "tests" => {
+                self.toolkit.simple.choices[0] = 0;
+                self.toolkit.simple.choices[1] = 4;
+            }
+            "tools" => {
+                self.toolkit.simple.choices[0] = 0;
+                self.toolkit.simple.choices[1] = 1;
+            }
+            _ => {
+                self.toolkit.simple.choices[0] = 0;
+                self.toolkit.simple.choices[1] = 0;
+            }
+        }
+        self.toolkit.simple.tool = Some("regex_tester");
+        self.toolkit.generic.saved_input = session.test_text;
+    }
+
     /// 返回当前正则工具输入文档的匹配区间；表达式、标志或文本变化时重算。
     pub(crate) fn toolkit_regex_highlights(&mut self, doc_id: DocumentId) -> Vec<Selection> {
         let active = self.toolkit_page() == Some(ToolId::Generic("regex_tester"))
@@ -5017,6 +5101,7 @@ impl App {
     /// 打开一个通用纯文本工具。
     pub(super) fn simple_open(&mut self, tool: ToolId) {
         let id = tool.id();
+        let restored = self.toolkit.generic_states.contains_key(id);
         if let Some(snapshot) = self.toolkit.generic_states.get(id).cloned() {
             self.toolkit.simple = snapshot.simple;
             self.toolkit.simple.tool = Some(id);
@@ -5043,6 +5128,9 @@ impl App {
             if let Some(doc) = self.markdown_active_doc() {
                 self.toolkit.generic.saved_input = doc.content.clone();
             }
+        }
+        if id == "regex_tester" && !restored {
+            self.regex_apply_saved_session();
         }
         if matches!(id, "list_comparer" | "xml_xsd_tester") {
             self.toolkit_open_three_pane(tool);
@@ -5298,6 +5386,9 @@ impl App {
             && matches!(self.focus, Focus::ToolkitOption(4 | 5))
         {
             self.mark_pdf_tab_dirty();
+        }
+        if self.toolkit.active == Some(ToolId::Generic("regex_tester")) {
+            self.regex_sync_session();
         }
         self.simple_auto_run();
     }
@@ -6247,6 +6338,9 @@ impl App {
             let changed = self.toolkit.simple.choices[option] != value;
             self.toolkit.simple.choices[option] = value;
             self.relayout();
+            if self.toolkit.active == Some(ToolId::Generic("regex_tester")) {
+                self.regex_sync_session();
+            }
             // 哈希工具文件模式下换算法立即按新口径重算，与 qraft 一致。
             if changed
                 && option == 0
@@ -6668,6 +6762,9 @@ impl App {
         if index < MAX_TOGGLES {
             self.toolkit.simple.toggles[index] = !self.toolkit.simple.toggles[index];
             self.relayout();
+            if self.toolkit.active == Some(ToolId::Generic("regex_tester")) {
+                self.regex_sync_session();
+            }
             self.simple_auto_run();
         }
     }

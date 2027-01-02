@@ -135,6 +135,9 @@ impl App {
                     self.markdown_sync_active_content();
                     super::prefs::schedule_save(self);
                 }
+                if id == "regex_tester" {
+                    self.regex_sync_session();
+                }
                 if id == "json_array_table" {
                     let input = self
                         .toolkit

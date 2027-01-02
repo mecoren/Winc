@@ -659,3 +659,128 @@ mod tests {
         assert_eq!(normalize_collapsed(None, 3), vec![false; 3]);
     }
 }
+
+/// 正则测试工具跨重启保留的会话（对应 qraft `qraft.regex_lab.session.v1`）。
+#[derive(Debug, Clone, PartialEq)]
+pub struct RegexSession {
+    /// 正则表达式。
+    pub pattern: String,
+    /// 标志字符串（含 `g`）。
+    pub flags: String,
+    /// 待匹配文本。
+    pub test_text: String,
+    /// 替换模板。
+    pub substitution: String,
+    /// 当前模式：`match` / `substitution` / `tests` / `tools`。
+    pub mode: String,
+    /// 单元测试用例数组（与 qraft 的 `cases` 同形）。
+    pub cases: Value,
+}
+
+impl Default for RegexSession {
+    fn default() -> Self {
+        Self {
+            pattern: String::new(),
+            flags: "g".into(),
+            test_text: String::new(),
+            substitution: String::new(),
+            mode: "match".into(),
+            cases: Value::Array(Vec::new()),
+        }
+    }
+}
+
+/// 只允许 qraft 已知的正则标志字符。
+fn sanitize_regex_flags(raw: &str) -> String {
+    let mut flags = String::new();
+    for ch in raw.chars() {
+        if "gimsxURuy".contains(ch) && !flags.contains(ch) {
+            flags.push(ch);
+        }
+    }
+    if flags.is_empty() { "g".into() } else { flags }
+}
+
+/// 从持久化值还原正则测试会话；缺字段或类型错误时逐项回退默认值。
+#[must_use]
+pub fn normalize_regex_session(raw: Option<&Value>) -> RegexSession {
+    let Some(root) = raw.and_then(Value::as_object) else {
+        return RegexSession::default();
+    };
+    let string = |key: &str| {
+        root.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mode = match string("mode").as_str() {
+        "substitution" => "substitution",
+        "tests" => "tests",
+        "tools" => "tools",
+        _ => "match",
+    };
+    let cases = root
+        .get("cases")
+        .filter(|value| value.is_array())
+        .cloned()
+        .unwrap_or_else(|| Value::Array(Vec::new()));
+    RegexSession {
+        pattern: string("pattern"),
+        flags: sanitize_regex_flags(&string("flags")),
+        test_text: string("testText"),
+        substitution: string("substitution"),
+        mode: mode.to_owned(),
+        cases,
+    }
+}
+
+/// 序列化正则测试会话，字段名与 qraft 的 `RegexSession` 一致。
+#[must_use]
+pub fn regex_session_value(session: &RegexSession) -> Value {
+    json!({
+        "pattern": session.pattern,
+        "flags": session.flags,
+        "testText": session.test_text,
+        "substitution": session.substitution,
+        "mode": session.mode,
+        "cases": session.cases,
+    })
+}
+
+#[cfg(test)]
+mod regex_session_tests {
+    use super::*;
+
+    #[test]
+    fn regex_session_roundtrips_and_defaults_missing_fields() {
+        let session = RegexSession {
+            pattern: r"\d+".into(),
+            flags: "gim".into(),
+            test_text: "abc 123".into(),
+            substitution: "N".into(),
+            mode: "substitution".into(),
+            cases: json!([{"description": "digits", "text": "42", "shouldMatch": true}]),
+        };
+        let value = regex_session_value(&session);
+        assert_eq!(normalize_regex_session(Some(&value)), session);
+
+        let restored = normalize_regex_session(Some(&json!({
+            "pattern": "x",
+            "flags": "gqz",
+            "mode": "unknown",
+            "cases": "bad"
+        })));
+        assert_eq!(restored.pattern, "x");
+        assert_eq!(restored.flags, "g");
+        assert_eq!(restored.test_text, "");
+        assert_eq!(restored.substitution, "");
+        assert_eq!(restored.mode, "match");
+        assert_eq!(restored.cases, json!([]));
+
+        assert_eq!(normalize_regex_session(None), RegexSession::default());
+        assert_eq!(
+            normalize_regex_session(Some(&json!({"mode": "tests", "cases": []}))).mode,
+            "tests"
+        );
+    }
+}

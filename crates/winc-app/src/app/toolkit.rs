@@ -725,6 +725,8 @@ pub(crate) struct ToolkitState {
     pub menu: Option<ToolkitContextMenu>,
     /// 侧栏搜索框。
     pub search: TextField,
+    /// 正则测试工具跨重启保留的会话。
+    pub regex_session: winc_toolkit::prefs::RegexSession,
     /// JSON 的缩进方式。
     pub indent: json::Indent,
     /// JSON 使用空格缩进时的空格数（1..=8）；切换到制表符后再切回时沿用。
@@ -2186,6 +2188,9 @@ impl App {
         if tool == ToolId::Generic("markdown_editor") && self.markdown_active_index().is_some() {
             self.markdown_sync_active_content();
         }
+        if tool == ToolId::Generic("regex_tester") {
+            self.regex_sync_session();
+        }
         self.toolkit_save_text(tool);
         let docs = self.docs(tool);
         for id in [docs.input, docs.aux, docs.output].into_iter().flatten() {
@@ -2193,13 +2198,17 @@ impl App {
                 self.editor.close_everywhere(id);
             }
         }
-        if tool == ToolId::JsonFormatter {
-            self.json_mark_input_synced();
-            prefs::save_prefs(self);
-        } else if tool == ToolId::TextCompare {
-            self.compare_mark_synced();
-            prefs::save_prefs(self);
-        } else if tool == ToolId::Generic("markdown_editor") {
+        match tool {
+            ToolId::JsonFormatter => self.json_mark_input_synced(),
+            ToolId::TextCompare => self.compare_mark_synced(),
+            _ => {}
+        }
+        if matches!(
+            tool,
+            ToolId::JsonFormatter
+                | ToolId::TextCompare
+                | ToolId::Generic("markdown_editor" | "regex_tester")
+        ) {
             prefs::save_prefs(self);
         }
         let docs_mut = self.docs_mut(tool);
